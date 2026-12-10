@@ -88,3 +88,48 @@
 
 - non-erp 侧另开任务：用它自己仓库的流程修掉两个未跟踪任务副本，并把 workflow.md 的 worktree 人工条款压缩成工具语义
 - P2：.nonllis/worktree.json + nonllis_worktree up/merge/down，把 wt_up/wt_merge/wt_down 接进来
+
+
+## Session 3: worktree P2：nonllis_worktree up|merge|down 与 worktree.json
+<!-- nonllis:session 3 -->
+
+**Date**: 2026-12-10
+**Task**: 12-10-worktree-p2
+**Branch**: `feat/worktree-p2`
+
+### Summary
+
+新增 .nonllis/worktree.json 与 nonllis_worktree（up/merge/down/status）：建 worktree 与分支、rename 任务目录、合流核验、归档感知的回收、四段体检；守卫全部先于写盘，hook 契约只走 argv。
+
+### Decisions
+
+- 配置 create 两种模式：nonllis 自己 git worktree add；hook 交给项目脚本（non-erp 的 wt_up.py 自己做 worktree add），hook 成功并核验 git worktree list 后才搬任务目录
+- 只用 argv 占位符、不注入环境变量（pi.exec 的 ExecOptions 没有 env）；需要环境变量的项目用 bash -c
+- up 用 rename 搬任务目录（复制正是双副本 anomaly 的成因），成功后清本会话指针；merge 成功且任务目录回到主仓时才写指针
+- down 认「主仓已归档」为已收口；脏判定按「任务目录整体未跟踪才忽略，一旦有跟踪文件则目录内任何改动算脏」
+- hook 失败不回滚 worktree（remove --force 可能删掉 hook 写的 slot/env）；未注册残留在 down force 时清理
+- down 不删分支（删分支是项目脚本的保险丝）；locked worktree 需人工 unlock，写进 spec 已知限制
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `77e7650` | feat(worktree): nonllis_worktree up\|merge\|down + worktree.json 配置 |
+| `5f8c3ad` | docs: worktree P2 契约（README/design/workflow/prompts/skill/spec） |
+| `e7247c6` | chore(task): 12-10-worktree-p2 的 prd 与 design |
+
+### Testing
+
+- [OK] npm test：9 文件 176 用例全绿（P2 新增 65：worktree-config 26 + worktree 39，含真 git init/worktree add 端到端与假 hook 脚本）
+- [OK] npm run typecheck（tsc --noEmit）通过
+- [OK] reviewer 三轮：首轮 PASS-with-notes（2 应修）→ 次轮 PASS-with-notes（F1–F7）→ 末轮 PASS
+- [OK] 评审回归护栏：脏判定半提交状态、merge 未合流时不写指针、archive→down 主流程、指针非法任务名（断言整棵 .nonllis 零写盘）
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- non-erp 侧落地 .nonllis/worktree.json（create=hook + wt_up/wt_merge/wt_down）并把 workflow.md 的 worktree 人工条款压成工具语义
+- 可选：status 预警 locked worktree（parseWorktreeList 目前忽略 locked 行）
