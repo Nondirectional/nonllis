@@ -1,0 +1,26 @@
+{
+  "name": "nonllis",
+  "version": "0.1.0",
+  "description": "个人工程工作流：每轮状态注入 + 任务目录 + spec 索引 + journal（pi coding agent 专用）",
+  "type": "module",
+  "license": "MIT",
+  "keywords": ["pi-package", "pi-extension"],
+  "pi": {
+    "extensions": ["./extensions/nonllis/index.ts"],
+    "skills": ["./skills"],
+    "prompts": ["./prompts"]
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-ai": "*",
+    "@earendil-works/pi-coding-agent": "*"
+  },
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "typescript": "^5.7",
+    "vitest": "^3"
+  }
+}
