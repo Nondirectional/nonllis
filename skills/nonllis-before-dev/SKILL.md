@@ -51,7 +51,9 @@ description: "Only in projects with a .nonllis/ directory. Loads task context an
 
 本流程完成 = 阅读顺序五步全部读过 + （非平凡任务）变更边界已声明。此时才算准备好写代码；跳过阅读直接动手是违反工作流，不是节省时间。
 
-多任务并存时只读当前 active 任务（`.nonllis/RUNTIME/active-task` 指向的那个）；不要把别的任务的产物当成约束。
+多任务并存时只读当前**本会话**的 active 任务（注入的 `Task:` 行 / `nonllis_task current`；原始文件在 `.nonllis/RUNTIME/sessions/*.json`，读不到再退 `.nonllis/RUNTIME/active-task` 镜像）；不要把别的任务的产物当成约束。
+
+在 worktree 里工作时（注入的 `Checkout:` 行不是 `main`）：本 checkout 只做实现与提交，`archive` / `journal` 会被工具拒绝——那是仓库级动作，回到主 checkout 执行。
 
 ## 读完之后
 

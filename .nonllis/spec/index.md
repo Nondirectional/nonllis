@@ -7,14 +7,15 @@
 
 ## Pre-Development Checklist
 
-写代码前按需阅读（当前还没有沉淀任何规范文件）：
+写代码前按需阅读：
 
-- （暂无。第一次跑 nonllis-update-spec 后，在这里登记第一个规范文件。）
+- [`worktree.md`](./worktree.md) — git worktree 下的作用域契约：checkout 根 vs 仓库主工作树、会话指针格式、`start` 收养、`archive`/`journal` 收口守卫。**改动 `extensions/nonllis/` 的路径解析 / 指针 / 注入 / 任务 action 前必读。**
 
 ---
 
 ## Quality Check
 
-提交前检查（当前还没有项目特有规则）：
+提交前检查：
 
-- （暂无。修过本可由规范预防的 bug、或定了新约定时，用 nonllis-update-spec 写进来。）
+- worktree 相关的改动：`npm test` 里的 `test/unit/workspace.test.ts`（含真 `git worktree` 端到端）+ `tasks.test.ts` 的「worktree：…」用例是否跟着改（拒写守卫要断言零写盘）。
+- 改指针 / 注入时：注入稳定性（同一状态重复注入字节一致）与 `status` doctor 的 anomalies 矩阵不能退化。

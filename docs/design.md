@@ -103,9 +103,22 @@ nonllis/                               ← ~/Projects/nonllis，pi install ~/Pro
 │   └── non/
 │       ├── index.md            ← 三个 @@@auto 区块
 │       └── journal-N.md
-└── RUNTIME/
-    └── active-task             ← 内容：任务目录名（如 `12-10-add-login`），无尾随换行
+└── RUNTIME/                    ← 仓库级运行时状态（.gitignore）；worktree 共享主 checkout 的这一份
+    ├── active-task             ← legacy 镜像：最近一次写入的任务目录名（无尾随换行）
+    └── sessions/<sessionKey>.json  ← 会话指针（多窗口 / 多 worktree 互不覆盖）
 ```
+
+**RUNTIME 的作用域是仓库，不是 checkout**（worktree 支持，任务 `12-10-worktree-p0p1`）：
+
+- `checkoutRoot` = 离 cwd 最近的 `.nonllis/`；`repoRoot` = `git worktree list --porcelain` 首条（主工作树）。
+- 会话指针写在 `<repoRoot>/.nonllis/RUNTIME/sessions/<sessionKey>.json`，`sessionKey` 来自 `ctx.sessionManager.getSessionId()`（净化后；缺失 → `default`）：
+  ```json
+  {"task":"12-10-add-login","checkout":".","branch":"feat/x","updated_at":"2026-12-10T03:11:00.000Z"}
+  ```
+  `checkout` 是相对 `repoRoot` 的路径（主 checkout 为 `"."`）；`task` 为 `null` 时是「本会话已清空」的墓碑，用于阻止回退到镜像。
+- 读取链：本会话文件 → `active-task` 镜像 →（worktree 时）本 checkout 的镜像。
+- `archive` 清掉所有指向该任务的会话文件 + 镜像；`finish` 只清本会话。
+- 非 git 项目：`repoRoot === checkoutRoot`，行为与改造前等价（多一层 `sessions/`）。
 
 - `RUNTIME/` 加入 `.gitignore`（`/nonllis-init` 写入 `.nonllis/.gitignore`，内容 `RUNTIME/`）。
 - 目录名规则：`MM-DD-slug`，`MM-DD` 取本地日期，`slug` 为 `[a-z0-9-]+`，由 title 生成或调用方指定。
@@ -172,21 +185,24 @@ nonllis/                               ← ~/Projects/nonllis，pi install ~/Pro
 ### 3.1 模块与依赖
 
 ```
-index.ts ──→ context.ts ──→ workflow.ts
-   │            │       ──→ tasks.ts ──→ git.ts
-   │            └───────→ journal.ts
+index.ts ──→ workspace.ts   （双根解析：checkoutRoot / repoRoot / isWorktree / sessionKey）
+   │            ↑
+   ├──→ context.ts ──→ workflow.ts
+   │        │      ──→ tasks.ts ──→ pointers.ts ──→ atomic.ts / task-name.ts
+   │        │                  ──→ git.ts / workspace.ts
+   │        └──────→ journal.ts（复用 tasks 的 writeFileAtomic / localDate）
    ├──→ init.ts
    └──→ tasks.ts（nonllis_task 工具）
-```
 
-全部为纯函数 + 显式 `root: string` 参数，I/O 集中在各自模块；便于 vitest 用临时目录测试。
+全部为纯函数 + 显式 `Workspace` 参数（`{checkoutRoot, repoRoot, isWorktree, sessionKey}`），I/O 集中在各自模块；便于 vitest 用临时目录测试。
+`atomic.ts` / `task-name.ts` 是叶模块：`tasks.ts` 与 `pointers.ts` 互相需要这两个符号，放叶模块避免循环 import（`tasks.ts` 仍 re-export，既有调用方不变）。
 
 ### 3.2 事件绑定（`index.ts`）
 
 | 事件 | 行为 |
 |---|---|
-| `session_start` | `root = findRoot(ctx.cwd)`；置 `firstTurn = root !== null`；`registerTool(nonllis_init)` **无条件注册**（未 init 项目也要能调）；`root` 非 null 时再 `registerTool(nonllis_task)` 与 `registerTool(nonllis_journal)`（文档：此处注册即时生效，无需 reload）。`root` 为 null 时 `before_agent_start` 直接返回 |
-| `before_agent_start` | 每轮：`ctx.systemPromptOptions.sections.nonllis_state = buildStateSection(root)`；若 `firstTurn` 再追加 `sections.nonllis_startup = buildStartupSection(root)` 并置 `firstTurn = false` |
+| `session_start` | `root = findRoot(ctx.cwd)`；`workspace = await resolveWorkspace(exec, root, sessionKey)`（`git worktree list --porcelain` 首条 = 主工作树；失败降级为单根）；置 `firstTurn = root !== null`；`registerTool(nonllis_init)` **无条件注册**（未 init 项目也要能调）；`root` 非 null 时再 `registerTool(nonllis_task)` 与 `registerTool(nonllis_journal)`（文档：此处注册即时生效，无需 reload）。`root` 为 null 时 `before_agent_start` 直接返回 |
+| `before_agent_start` | 每轮：`ctx.systemPromptOptions.sections.nonllis_state = buildStateSection({ws, workflow})`；若 `firstTurn` 再追加 `sections.nonllis_startup = buildStartupSection(ws, …)`（journal 统计读 `ws.repoRoot`）并置 `firstTurn = false` |
 | 模块级 | `registerCommand("nonllis-journal", …)`：用户手动入口，解析参数后调同一 `runJournal`；不依赖 root |
 | `tool_call`（bash） | 不做 env 注入（v0.1 无 Python 脚本需要会话身份） |
 
@@ -200,8 +216,10 @@ index.ts ──→ context.ts ──→ workflow.ts
 
 ```
 Stale pointer cleared: <name>     ← 仅当本轮清掉了失效指针
+Stale pointer ignored: <name> (its task directory lives in another checkout)  ← 镜像指向别的 checkout 的活任务时
 Status: no_task | planning | in_progress
-Task: <name> (<title>)            ← no_task 时省略
+Task: <name> (<title>) [(in worktree <rel> | in the main checkout)]  ← no_task 时省略；任务目录在别的 checkout 时带括号注
+Others: <task> (<status>, <checkout>), …     ← 其他会话的活任务，按任务名排序，最多 3 条 +N more；无则省略
 Artifacts: prd.md, design.md, research   ← 任务目录实际存在的产物（research 为目录）
 Next: <一行下一步>               ← 来自 workflow.md 面包屑块首行
 
@@ -212,11 +230,14 @@ Next: <一行下一步>               ← 来自 workflow.md 面包屑块首行
 **`nonllis_startup`（仅首轮）**
 
 ```
+Checkout: main | ../<parent>/<slug> (worktree of <repo 目录名>)
 Branch: <branch> | dirty: <n> paths
 Journal: .nonllis/workspace/non/journal-<N>.md (<lines> lines, <sessions> sessions in this part)
 Spec index: .nonllis/spec/index.md
 Workflow: package default | .nonllis/workflow.md
 ```
+
+`Checkout:` 是固定第一行的**事实行**：注入告诉模型「我在哪个工作区」，收口纪律则由 `archive`/`journal` 的代码守卫兜底（见 §3.5）。
 
 构造规则：
 - 文本**只由盘上状态决定**，同一状态字节一致；不含时间戳、随机值。
@@ -237,7 +258,7 @@ Workflow: package default | .nonllis/workflow.md
 
 ```ts
 parameters: Type.Object({
-  action: StringEnum(["create", "start", "finish", "archive", "list", "current"]),
+  action: StringEnum(["create", "start", "finish", "archive", "list", "current", "status"]),
   title: Type.Optional(Type.String({ description: "create 时必填" })),
   name: Type.Optional(Type.String({ description: "start/finish/archive 目标任务目录名；finish/current 可省略（取 active）" })),
   slug: Type.Optional(Type.String({ description: "create 可选，默认由 title 生成" })),
@@ -247,12 +268,13 @@ parameters: Type.Object({
 
 | action | 行为 | 返回 `content[0].text` |
 |---|---|---|
-| `create` | 生成 `MM-DD-slug`；目录已存在 → 错误；写 task.json(status=planning) + prd.md 模板；写 active-task | `Created .nonllis/tasks/<name>` + 下一步提示（brainstorm） |
-| `start` | 校验 prd 非空壳 → status=in_progress、branch；写 active-task | `Started <name>` |
-| `finish` | 清 active-task（仅当指向 name 或省略 name） | `Finished <name>` |
-| `archive` | status=completed、completed_at；移入 `archive/YYYY-MM/`；清指向它的 active-task | `Archived <name> → archive/YYYY-MM/<name>` |
-| `list` | 扫 `tasks/` 一级目录，读 task.json，按 created_at 倒序 | 每行 `<name>  <status>  <title>`，标 `*` 为 active |
-| `current` | 读 active-task → 读 task.json | `<name> (<status>) <title>` 或 `No active task` |
+| `create` | 生成 `MM-DD-slug`；目录已存在 → 错误；写 task.json(status=planning) + prd.md 模板；写本会话指针 + 镜像 | `Created .nonllis/tasks/<name>` + 下一步提示（brainstorm） |
+| `start` | 校验 prd 非空壳 → status=in_progress、branch；写本会话指针。**收养**：status 已 `in_progress` 但本会话无指针 → 只写指针，返回 `Adopted <name>`（不覆写 task.json.branch；branch 不一致给 `Branch note:`；别人也持有 → `Note: also active in session <key8>`） | `Started <name>` / `Adopted <name>` |
+| `finish` | 清本会话指针（写墓碑，防回退到镜像）；仅当指向 name 或省略 name | `Finished <name>` |
+| `archive` | **只在主 checkout**（`isWorktree` → 拒绝：给当前分支、主 checkout 路径，并用 `git ls-files` 区分「任务目录已提交/未提交」两种条件行）；status=completed、completed_at；移入 `archive/YYYY-MM/`；清所有指向它的会话指针。目录只在某个 worktree → 提示先合流，不搬副本 | `Archived <name> → archive/YYYY-MM/<name>` |
+| `list` | 扫本 checkout `tasks/`，按 created_at 倒序；标 `*`（本会话）/`(session <key8>)`；有 linked worktree 时追加 `Worktrees:` 段 | 每行 `<name>  <status>  <title>` |
+| `current` | 读本会话指针 → 读 task.json | `<name> (<status>) <title>` 或 `No active task` |
+| `status` | doctor：`checkouts:` / `tasks:` / `pointers:` / `anomalies:` 四段（双副本分叉、未跟踪、in_progress 无指针、指针目标缺失、目录不在任何分支历史）；采集失败降级为 `warning:` 行 | 见任务 design.md §4.4 |
 
 错误一律 `isError: true` + 文本说明 + 建议命令，不抛异常。
 所有写盘用 tmp 文件 + `rename` 原子替换（继承 Trellis filesystem-safety 原则）。
@@ -451,6 +473,12 @@ Implementation allowed. Dispatch worker via acp_delegate with the Active task pr
 | prd.md 未通过 start 校验 | 工具返回 isError + 缺哪一节 |
 | journal 命令的 oid 无法解析 | 整条命令报错，不写文件 |
 | 非 git 仓库 | branch/dirty 显示 `n/a`，start 时 branch=null，journal 省略 Branch 行 |
+| worktree 内调用 `archive` / `journal` | `ok:false` + 主 checkout 绝对路径与下一步；零写盘（worktree 只做实现与提交） |
+| `archive` 时任务目录只在某个 linked worktree | `ok:false`，提示 `git merge --no-ff <branch>` 后再归档；不自动搬副本 |
+| 同一任务目录在多个 checkout 且 task.json 不一致 | `status` 报 `duplicate task dir: …; task.json differs: <fields>` |
+| 任务目录未被任何 commit 跟踪 | `status` 报 `untracked task dir:`；`in_progress` 时另报 `task dir not in any branch history:` |
+| 指针目标目录不存在 | `readActiveTask` 判 stale 并清本会话指针 + 注入 `Stale pointer cleared`；镜像指向别的 checkout 的活任务时只注入 `Stale pointer ignored: …`、不动共享镜像；`status` 报 `pointer target missing` |
+| 主工作树不可解析（非 git / prune / bare） | 降级单根（`repoRoot = checkoutRoot`），注入不出现 worktree 标记，守卫不触发 |
 
 ## 10. 测试策略
 

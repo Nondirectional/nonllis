@@ -7,12 +7,13 @@
 3. Persist everything — research, decisions, and lessons go into task files or `spec/`; conversations get compacted, files don't.
 4. One task at a time — finish or archive the active task before starting another.
 5. Capture learnings — before archiving, run `nonllis-update-spec`.
+6. Repo-level actions live in the main checkout — in a git worktree you implement and commit only; `archive` and `journal` are refused there by the tools. Check the injected `Checkout:` line to know where you are.
 
 ## Phase Index
 
 Plan     → create task → write prd.md (+ design.md if needed) → user approves → start
 Execute  → worker implements → reviewer checks → fix → repeat until clean
-Finish   → update spec → commit plan (user approves once) → archive → journal
+Finish   → update spec → commit plan (user approves once) → merge if working in a worktree → archive + journal in the main checkout
 
 ### Gates
 
@@ -40,5 +41,5 @@ Task is in planning. Load nonllis-brainstorm if requirements are unclear; keep p
 [/workflow-state:planning]
 
 [workflow-state:in_progress]
-Implementation allowed. Dispatch worker via acp_delegate with the Active task prefix and file paths; then reviewer; fix and repeat until reviewer is clean. Load nonllis-before-dev before editing code yourself and nonllis-check after. When done: load nonllis-update-spec, then present the commit plan and wait for approval, then run /nonllis-finish.
+Implementation allowed. Dispatch worker via acp_delegate with the Active task prefix and file paths; then reviewer; fix and repeat until reviewer is clean. Load nonllis-before-dev before editing code yourself and nonllis-check after. When done: load nonllis-update-spec, then present the commit plan and wait for approval, then run /nonllis-finish. In a worktree, finish means: commit here, merge into the main checkout, then run archive/journal in the main checkout — the tools refuse them here.
 [/workflow-state:in_progress]

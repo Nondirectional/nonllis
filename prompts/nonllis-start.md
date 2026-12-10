@@ -5,7 +5,9 @@ description: 恢复 nonllis 上下文：读当前任务与规范，汇报状态�
 
 按序读取（都是普通文件，直接读）：
 
-1. `.nonllis/RUNTIME/active-task` — 当前任务目录名；文件缺失或指向不存在的目录即视为无任务。
+1. 当前会话的 active 任务：先看本轮注入的 `Task:` 行，或用 `nonllis_task` 的 `current`（它读本会话指针 `.nonllis/RUNTIME/sessions/*.json`，读不到再退 `.nonllis/RUNTIME/active-task` 旧格式镜像）。需要看原始文件时列 `.nonllis/RUNTIME/sessions/` 目录——session id 只有运行时知道，不要猜文件名。文件缺失或指向不存在的目录即视为无任务。
+   - 不确定自己在哪个工作区时，`git worktree list` 首条是主 checkout；worktree 里的任务目录归分支所有。
+   - 多会话并存时，别的会话的任务看 `nonllis_task` 的 `list` / `status`，不要抢着改。
 2. `.nonllis/tasks/<name>/task.json` — status、title、branch、notes。
 3. 任务产物：`prd.md`，以及 `design.md`（若存在）。
 4. `.nonllis/spec/index.md`。
