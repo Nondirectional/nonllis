@@ -1,0 +1,452 @@
+# nonllis 技术设计
+
+> 输入：`docs/prd.md`（需求定稿）、`docs/design-notes.md`（pi 行为探针结论 F1–F5）。
+> 本文定义：package 布局、extension 结构、数据格式、workflow.md 全文、skills 与 prompts 正文、错误处理、测试策略。
+
+## 0. 设计原则
+
+1. **一个 extension、一个数据目录**：所有代码在 package 里；项目里只有 `.nonllis/` 数据，由 `/nonllis-init` 生成。
+2. **workflow.md 是唯一事实源**：面包屑正文只从 `[workflow-state:*]` 块解析，代码不内置兜底文案；缺块可见报错。
+3. **每轮重算、pi 负责 diff**：`before_agent_start` 每次读盘、构造完整 section 文本、赋值（F1）；不在扩展里缓存"上次文本"。
+4. **文件即状态**：task.json / active-task / journal 都是普通文件，模型可用 read/write 直接操作；`nonllis_task` 工具提供的是**校验 + 原子写**，不是唯一入口。
+5. **可见降级**：找不到 `.nonllis/` → 完全静默；找到但数据损坏 → 注入一段 `<nonllis-warning>`，让用户看见并修。
+6. **无 Python、无子进程**：只用 `node:fs` / `node:path` / `node:child_process`（仅 `git` 查询）。
+
+## 1. Package 布局
+
+```
+nonllis/                               ← ~/Projects/nonllis，pi install ~/Projects/nonllis
+├── package.json
+├── CHANGELOG.md                        ← pi 读它显示 "Extension Updates"
+├── extensions/
+│   └── nonllis/
+│       ├── index.ts                    ← 装配：事件绑定、注册 tool/command（~120 行）
+│       ├── context.ts                  ← 注入文本构造：startup / state / warning（~200 行）
+│       ├── workflow.ts                 ← workflow.md 定位与 [workflow-state:*] 解析（~80 行）
+│       ├── tasks.ts                    ← 任务 CRUD、指针、归档（~250 行）
+│       ├── journal.ts                  ← journal 追加、轮转、index.md 区块（~200 行）
+│       ├── git.ts                      ← branch / dirty / log 查询（~60 行）
+│       └── init.ts                     ← /nonllis-init 骨架生成 + AGENTS.md 标记块（~120 行）
+├── workflow.md                         ← 默认工作流（package 内置，§6）
+├── skills/
+│   ├── nonllis-brainstorm/SKILL.md
+│   ├── nonllis-before-dev/SKILL.md
+│   ├── nonllis-check/SKILL.md
+│   └── nonllis-update-spec/SKILL.md
+├── prompts/
+│   ├── nonllis-init.md
+│   ├── nonllis-start.md
+│   ├── nonllis-status.md
+│   └── nonllis-finish.md
+├── templates/                          ← /nonllis-init 复制的骨架（非 pi 资源目录）
+│   ├── spec-index.md
+│   ├── workspace-index.md
+│   ├── workspace-journal.md
+│   └── prd.md
+├── docs/
+│   ├── prd.md / design.md / design-notes.md / research/
+└── test/
+    ├── unit/                           ← vitest：解析器、task/journal 纯函数
+    └── probe/                          ← design-notes 的探针脚本（回归用）
+```
+
+### package.json
+
+```json
+{
+  "name": "nonllis",
+  "version": "0.1.0",
+  "description": "个人工程工作流：每轮状态注入 + 任务目录 + spec 索引 + journal（pi coding agent 专用）",
+  "type": "module",
+  "license": "MIT",
+  "keywords": ["pi-package", "pi-extension"],
+  "pi": {
+    "extensions": ["./extensions/nonllis/index.ts"],
+    "skills": ["./skills"],
+    "prompts": ["./prompts"]
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-ai": "*",
+    "@earendil-works/pi-coding-agent": "*"
+  },
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "typescript": "^5.7",
+    "vitest": "^3"
+  }
+}
+```
+
+`peerDependencies` 按 pi 文档 "Declare dependencies" 节：宿主提供的包用 `"*"` 且不打包。`pi.extensions` 显式声明路径，便于按模块拆文件。
+
+## 2. 项目数据目录 `.nonllis/`
+
+```
+.nonllis/
+├── workflow.md                 ← 可选：整体覆盖默认
+├── workflow.local.md           ← 可选：追加项目特例
+├── spec/
+│   ├── index.md                ← Pre-Dev Checklist + Quality Check
+│   └── *.md                    ← 项目规范
+├── tasks/
+│   ├── MM-DD-slug/
+│   │   ├── task.json
+│   │   ├── prd.md
+│   │   ├── design.md           ← 可选
+│   │   └── research/*.md       ← 可选
+│   └── archive/YYYY-MM/MM-DD-slug/
+├── workspace/
+│   └── non/
+│       ├── index.md            ← 三个 @@@auto 区块
+│       └── journal-N.md
+└── RUNTIME/
+    └── active-task             ← 内容：任务目录名（如 `12-10-add-login`），无尾随换行
+```
+
+- `RUNTIME/` 加入 `.gitignore`（`/nonllis-init` 写入 `.nonllis/.gitignore`，内容 `RUNTIME/`）。
+- 目录名规则：`MM-DD-slug`，`MM-DD` 取本地日期，`slug` 为 `[a-z0-9-]+`，由 title 生成或调用方指定。
+- 根目录定位：从 `ctx.cwd` 向上找第一个含 `.nonllis/` 的目录（以目录存在为准，不看 `.pi`，避免撞全局配置——沿用 Trellis 的教训 `index.ts.txt:973-976`）。
+
+### task.json（字段顺序固定，写盘时 2 空格缩进 + 尾随换行）
+
+```json
+{
+  "name": "12-10-add-login",
+  "title": "加登录页",
+  "status": "planning",
+  "created_at": "2026-12-10",
+  "completed_at": null,
+  "branch": null,
+  "parent": null,
+  "notes": ""
+}
+```
+
+| 字段 | 类型 | 写入时机 | 说明 |
+|---|---|---|---|
+| `name` | string | create | 目录名，不可改 |
+| `title` | string | create | 非空 |
+| `status` | `planning` \| `in_progress` \| `completed` | create / start / archive | |
+| `created_at` | `YYYY-MM-DD` | create | 本地日期 |
+| `completed_at` | `YYYY-MM-DD` \| null | archive | |
+| `branch` | string \| null | start | `git rev-parse --abbrev-ref HEAD`；非 git 仓库为 null |
+| `parent` | string \| null | create（可选 `parent` 参数） | 父任务目录名；v0.1 只记录，不做级联 |
+| `notes` | string | 任意 | 自由备注 |
+
+读盘时缺字段按默认值补齐（`notes`→`""`，其余 null），`status` 不在枚举内视为损坏。
+
+### prd.md 模板（`templates/prd.md`）
+
+```markdown
+# <title>
+
+## Goal
+
+<一句话：要达成什么>
+
+## Requirements
+
+- 
+
+## Acceptance Criteria
+
+- [ ] 
+
+## Plan（可选）
+
+<执行步骤 / 派发顺序；多步任务才写>
+
+## Decisions（可选）
+
+<做过的取舍与理由>
+```
+
+`start` 门禁校验：`## Requirements` 与 `## Acceptance Criteria` 下各至少一条非空、非占位的列表项（`- ` 开头且后面有字）。
+
+## 3. Extension 结构
+
+### 3.1 模块与依赖
+
+```
+index.ts ──→ context.ts ──→ workflow.ts
+   │            │       ──→ tasks.ts ──→ git.ts
+   │            └───────→ journal.ts
+   ├──→ init.ts
+   └──→ tasks.ts（nonllis_task 工具）
+```
+
+全部为纯函数 + 显式 `root: string` 参数，I/O 集中在各自模块；便于 vitest 用临时目录测试。
+
+### 3.2 事件绑定（`index.ts`）
+
+| 事件 | 行为 |
+|---|---|
+| `session_start` | `root = findRoot(ctx.cwd)`；`root` 为 null → 整个扩展不启用（不注册 tool）；否则置 `firstTurn = true`，并在 `session_start` 内调用 `registerTool(nonllis_task)`（文档：此处注册即时生效，无需 reload） |
+| `before_agent_start` | 每轮：`ctx.systemPromptOptions.sections.nonllis_state = buildStateSection(root)`；若 `firstTurn` 再追加 `sections.nonllis_startup = buildStartupSection(root)` 并置 `firstTurn = false` |
+| `tool_call`（bash） | 不做 env 注入（v0.1 无 Python 脚本需要会话身份） |
+
+`session_start` 在 `reload` / `new` / `resume` 时都会触发并重置 `firstTurn`（F4）。
+
+### 3.3 Section 构造（`context.ts`）
+
+两个 section key，值均为**裸文本**（不含外层 XML 标签，F3）：
+
+**`nonllis_state`（每轮）**
+
+```
+Status: no_task | planning | in_progress
+Task: <name> (<title>)            ← no_task 时省略
+Artifacts: prd.md, design.md      ← 任务目录实际存在的产物
+Next: <一行下一步>               ← 来自 workflow.md 面包屑块首行
+
+<面包屑块正文（[workflow-state:STATUS] 内容）>
+<workflow.local.md 内容，若存在>
+```
+
+**`nonllis_startup`（仅首轮）**
+
+```
+Branch: <branch> | dirty: <n> paths
+Journal: .nonllis/workspace/non/journal-<N>.md (<lines> lines, <sessions> sessions)
+Spec index: .nonllis/spec/index.md
+Workflow: <package 内置 | .nonllis/workflow.md>
+```
+
+构造规则：
+- 文本**只由盘上状态决定**，同一状态字节一致；不含时间戳、随机值。
+- 读取失败（文件缺失/JSON 损坏）→ section 文本为 `<nonllis-warning>` 段，说明哪个文件、什么问题、建议命令。
+- workflow.md 缺当前 status 的块 → `Next:` 行写 `[missing workflow-state:<status> block in <file>]`，其余照常。
+
+### 3.4 workflow.md 解析（`workflow.ts`）
+
+- 定位顺序：`.nonllis/workflow.md` → `<packageRoot>/workflow.md`。`workflow.local.md` 只在项目根找。
+- 块正则：`[workflow-state:([A-Za-z0-9_-]+)]` … `[/workflow-state:\1]`，DOTALL 匹配正文。
+- `Next:` 取块正文第一个非空行。
+- 返回 `{ source: 'project' | 'package', blocks: Map<status, string>, missing: status[] }`。
+- 纯函数 `parseWorkflowBlocks(text): Map<string, string>` 单测覆盖：正常块、嵌套标签、重复块（取第一个）、未知状态名。
+
+### 3.5 `nonllis_task` 工具（`tasks.ts`）
+
+```ts
+parameters: Type.Object({
+  action: StringEnum(["create", "start", "finish", "archive", "list", "current"]),
+  title: Type.Optional(Type.String({ description: "create 时必填" })),
+  name: Type.Optional(Type.String({ description: "start/finish/archive 目标任务目录名；finish/current 可省略（取 active）" })),
+  slug: Type.Optional(Type.String({ description: "create 可选，默认由 title 生成" })),
+  parent: Type.Optional(Type.String()),
+})
+```
+
+| action | 行为 | 返回 `content[0].text` |
+|---|---|---|
+| `create` | 生成 `MM-DD-slug`；目录已存在 → 错误；写 task.json(status=planning) + prd.md 模板；写 active-task | `Created .nonllis/tasks/<name>` + 下一步提示（brainstorm） |
+| `start` | 校验 prd 非空壳 → status=in_progress、branch；写 active-task | `Started <name>` |
+| `finish` | 清 active-task（仅当指向 name 或省略 name） | `Finished <name>` |
+| `archive` | status=completed、completed_at；移入 `archive/YYYY-MM/`；清指向它的 active-task | `Archived <name> → archive/YYYY-MM/<name>` |
+| `list` | 扫 `tasks/` 一级目录，读 task.json，按 created_at 倒序 | 每行 `<name>  <status>  <title>`，标 `*` 为 active |
+| `current` | 读 active-task → 读 task.json | `<name> (<status>) <title>` 或 `No active task` |
+
+错误一律 `isError: true` + 文本说明 + 建议命令，不抛异常。
+所有写盘用 tmp 文件 + `rename` 原子替换（继承 Trellis filesystem-safety 原则）。
+
+`promptGuidelines`（写进 `<rules>`，每条自带工具名）：
+- "Use nonllis_task before modifying any repository file when Status is no_task."
+- "Use nonllis_task with action start only after the user has approved prd.md."
+
+### 3.6 初始化（`init.ts`，由 `/nonllis-init` prompt 指引模型调用或模型直接执行）
+
+提供 `nonllis_init` 命令（`registerCommand`）而非工具，因为它只在会话早期由人触发：
+
+1. 在 `ctx.cwd` 创建 §2 骨架（已存在的文件不覆盖）。
+2. 写 `.nonllis/.gitignore`（`RUNTIME/`）。
+3. 在 `ctx.cwd/AGENTS.md` 插入或更新标记块：
+   ```
+   <!-- NONLLIS:START -->
+   ## nonllis
+   - Workflow: `.nonllis/workflow.md` if present, else package default; see /nonllis-status.
+   - Specs: `.nonllis/spec/index.md` — read before coding.
+   - Tasks: `.nonllis/tasks/<name>/` — create via nonllis_task before modifying files.
+   - Journal: `.nonllis/workspace/non/journal-*.md`.
+   <!-- NONLLIS:END -->
+   ```
+   文件不存在则创建；块存在则替换块内；块外内容不动。
+4. 返回创建的文件清单，提示 `/reload` 不需要（extension 在下一轮 `before_agent_start` 自动识别）。
+
+## 4. Journal（`journal.ts`）
+
+由 `/nonllis-finish` 流程调用，提供命令 `nonllis-journal`（`registerCommand`，参数 `-t <title> -c <oid,oid> -s <summary> [-d <decision>]... [-T <test>]... [-n <next>]`），也可由模型直接按模板追加——命令的价值是保证格式与轮转正确。
+
+### 条目模板
+
+```markdown
+## Session <N>: <title>
+<!-- nonllis:session <N> -->
+
+**Date**: <YYYY-MM-DD>
+**Task**: <task name 或 title>
+**Branch**: `<branch>`
+
+### Summary
+
+<summary>
+
+### Decisions
+
+- <decision>            ← 仅当有 -d 时出现
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `<oid>` | <git show -s --format=%s oid 解析；失败则整条命令报错不写> |
+
+### Testing
+
+- [OK] <test>           ← 仅当有 -T
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- <next>                ← 仅当有 -n
+```
+
+无 commit 时 Git Commits 节写 `(No commits - planning session)`。
+
+### 轮转与 index.md
+
+- 当前 journal 行数 ≥ 2000 → 新建 `journal-(N+1).md`，头部：
+  ```
+  # Journal - non (Part <N+1>)
+  
+  > Continuation from `journal-<N>.md` (archived at ~2000 lines)
+  > Started: <YYYY-MM-DD>
+  
+  ---
+  ```
+- `index.md` 三个区块（与 Trellis 字节一致，便于你现有工具/习惯延续）：
+  - `<!-- @@@auto:current-status -->` … `<!-- @@@/auto:current-status -->`：Active File / Total Sessions / Last Active
+  - `@@@auto:active-documents`：`| File | Lines | Status |` 表，按文件号倒序
+  - `@@@auto:session-history`：`| # | Date | Title | Commits | Branch |` 表，**新条目插在表头之后**（最新在上）
+- Session 号 = index.md 历史表最大号 + 1；index 损坏时回退到 journal 文件里 `## Session N` 的最大值。
+- 不做 auto-commit（D5）：簿记文件由 `/nonllis-finish` 的 commit 计划一并纳入。
+
+## 5. Git 查询（`git.ts`）
+
+- `branch(dir)`：`git rev-parse --abbrev-ref HEAD`，非仓库返回 null。
+- `dirtyCount(dir)`：`git status --porcelain` 行数。
+- `commitSubject(dir, oid)`：`git show -s --format=%s <oid>`。
+- 全部通过 `pi.exec`（无 shell），`timeout: 3000`；失败降级为 null，不阻塞注入。
+
+## 6. workflow.md（package 内置默认，全文）
+
+```markdown
+# nonllis workflow
+
+## Core Principles
+
+1. Plan before code — `prd.md` exists and is approved before any implementation.
+2. Specs are read, not recalled — open `.nonllis/spec/index.md` and the files it points to before editing.
+3. Persist everything — research, decisions, and lessons go into task files or `spec/`; conversations get compacted, files don't.
+4. One task at a time — finish or archive the active task before starting another.
+5. Capture learnings — before archiving, run `nonllis-update-spec`.
+
+## Phase Index
+
+Plan     → create task → write prd.md (+ design.md if needed) → user approves → start
+Execute  → worker implements → reviewer checks → fix → repeat until clean
+Finish   → update spec → commit plan (user approves once) → archive → journal
+
+### Gates
+
+- **start gate**: `nonllis_task start` only after the user has read and approved `prd.md`.
+- **commit gate**: before any `git commit`, show the batch plan (files grouped by commit, messages) and wait for one confirmation. Never `--amend`, never `push`.
+
+### Task-creation rule
+
+Do not ask whether to create a task. If this turn will modify repository files, call `nonllis_task create` first. For questions, read-only exploration, or when the user says no task, skip it.
+
+### Sub-agent dispatch
+
+- Map: research → `researcher`, implement → `worker`, check → `reviewer` (via acp_delegate).
+- The dispatch `task` must start with `Active task: .nonllis/tasks/<name>` and include absolute paths to `prd.md`, `design.md` (if present), and `.nonllis/spec/index.md`. Sub-agents read files themselves; do not paste file contents.
+- `worker` must not `git commit` / `push` / `merge` / `--amend`. No nested dispatch.
+
+<!-- Per-turn breadcrumb blocks. The extension injects the block whose tag matches task.json.status (or no_task). -->
+
+[workflow-state:no_task]
+No active task. If this turn will modify repository files, call nonllis_task create first, then load the nonllis-brainstorm skill and write prd.md. For questions or read-only work, answer directly.
+[/workflow-state:no_task]
+
+[workflow-state:planning]
+Task is in planning. Load nonllis-brainstorm if requirements are unclear; keep prd.md focused on requirements and acceptance criteria. Write design.md only when the task adds an interface, changes a data structure, or trades off across 3+ modules. When prd.md is complete, show it to the user and ask for approval before nonllis_task start. Do not edit product code yet.
+[/workflow-state:planning]
+
+[workflow-state:in_progress]
+Implementation allowed. Dispatch worker via acp_delegate with the Active task prefix and file paths; then reviewer; fix and repeat until reviewer is clean. Load nonllis-before-dev before editing code yourself and nonllis-check after. When done: load nonllis-update-spec, then present the commit plan and wait for approval, then run /nonllis-finish.
+[/workflow-state:in_progress]
+```
+
+≤70 行。项目覆盖时只需保留三个 `[workflow-state:*]` 块；`workflow.local.md` 内容追加在面包屑之后，适合放"本项目提交前必须跑 `pnpm lint:py`"之类规则。
+
+## 7. Skills
+
+所有 description 以 "Only in projects with a `.nonllis/` directory." 开头（PRD 验收 9）。
+
+### nonllis-brainstorm
+一次只问一个最高价值问题；能从代码/配置/文档查到的不要问用户；每次回答后立即更新 `prd.md`；满足 design.md 触发条件时写 design.md；用户批准 prd 后调用 `nonllis_task start`。禁止在 planning 阶段改产品代码。
+
+### nonllis-before-dev
+读 `prd.md` → `design.md`（若有）→ `.nonllis/spec/index.md` 的 Pre-Development Checklist → 它指向的规范文件。非平凡任务（跨多文件/跨层/改公共接口）先写下变更边界：行为差距、改动文件及理由、明确不做什么。
+
+### nonllis-check
+对 diff 做五类检查：正确性、测试、spec 同步（代码契约变了要写回 spec）、scope 纪律（只动任务范围内文件）、跨层影响。跑项目的 lint / typecheck / test。发现问题直接修；修完复跑。默认由 reviewer 子代理执行。
+
+### nonllis-update-spec
+触发时机：发现新的模式/约定、修了本可由规范预防的 bug、同一 bug反复修（吸收 break-loop：根因类别 / 上次为何没修好 / 预防机制 / 是否系统性扩展 / 落盘到哪个 spec 文件）、做了技术决策。写入 `.nonllis/spec/` 对应文件并在 `index.md` 登记；即使结论是"无需更新"也要走一遍判断。
+
+## 8. Prompts
+
+| 文件 | 作用 | 正文要点 |
+|---|---|---|
+| `nonllis-init.md` | 初始化 | 调用 `/nonllis_init` 命令；列出生成文件；提示下一步用 `/nonllis-status` 确认 |
+| `nonllis-start.md` | 手动恢复上下文 | 读 active-task → task.json → prd/design → spec/index.md；汇报 Status / Task / Artifacts / Next；按 workflow.md 当前状态块行动 |
+| `nonllis-status.md` | 查看状态 | 调 `nonllis_task current` + `list`；读 journal 最新一条；汇报 |
+| `nonllis-finish.md` | 收尾 | ① 校验工作区干净（本任务文件未提交 → 退回 commit 门禁）② 若有未跑的 update-spec 先跑 ③ `nonllis_task archive` ④ `/nonllis-journal -t … -c <本任务 commits> -s …` ⑤ 汇报 journal 条目位置 |
+
+`nonllis-finish.md` 不自己 commit——commit 在 commit 门禁由主模型执行，finish 只做归档与日志。两者可以在同一轮连续发生。
+
+## 9. 错误处理矩阵
+
+| 场景 | 行为 |
+|---|---|
+| cwd 下无 `.nonllis/` | 不注册 tool、不注入；skills/prompts 仍可见（description 已限定） |
+| `.nonllis/` 存在但 `tasks/`、`workspace/` 缺失 | 注入 warning 段，建议 `/nonllis-init` |
+| task.json 损坏 | 该任务在 `list` 中标 `broken`；active 指向它时注入 warning |
+| active-task 指向不存在目录 | 视为 `no_task`，并在 section 中加一行 `Stale pointer cleared: <name>`，同时删除指针 |
+| workflow.md 缺当前 status 块 | `Next:` 行提示缺块；不中断 |
+| prd.md 未通过 start 校验 | 工具返回 isError + 缺哪一节 |
+| journal 命令的 oid 无法解析 | 整条命令报错，不写文件 |
+| 非 git 仓库 | branch/dirty 显示 `n/a`，start 时 branch=null，journal 省略 Branch 行 |
+
+## 10. 测试策略
+
+- **单元（vitest）**：`workflow.parseWorkflowBlocks`、`tasks.*`（临时目录）、`journal.*`（轮转、index 区块替换、session 号推断）、`context.buildStateSection`（给定目录树 → 期望文本，快照）。
+- **探针回归**：把 `design-notes.md` 的 RPC/TUI 驱动脚本移入 `test/probe/`，改成加载真实 nonllis 扩展，断言：首轮含 `nonllis_startup`、状态变化后模型自述变化、`/new` 后首轮重现、compact 后仍在。
+- **验收对照**：PRD §6 的 9 条各对应一个 probe 用例或手动检查项。
+
+## 11. 实施顺序
+
+1. `workflow.md` + `workflow.ts` + 单测
+2. `tasks.ts` + `git.ts` + 单测
+3. `context.ts` + `index.ts`（session_start / before_agent_start）+ probe 验证注入
+4. `init.ts` + `templates/` + `/nonllis-init`
+5. `journal.ts` + `/nonllis-journal` + 单测
+6. 四个 skill + 四个 prompt 正文
+7. 在一个真实项目（建议 nonllis 自身）走一遍完整闭环

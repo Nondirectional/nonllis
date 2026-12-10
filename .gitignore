@@ -1,0 +1,5 @@
+node_modules/
+.nonllis/RUNTIME/
+*.tsbuildinfo
+coverage/
+.DS_Store
