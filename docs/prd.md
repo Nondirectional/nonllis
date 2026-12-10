@@ -55,7 +55,7 @@
 |---|---|
 | `nonllis_task` tool | action：`create` / `start` / `finish` / `archive` / `list` / `current` |
 | create | 建 `.nonllis/tasks/MM-DD-slug/`，写 task.json（status=planning）与 prd.md 模板，设 active 指针；不弹确认 |
-| start | 校验 prd.md 非模板空壳；status → in_progress；记 branch；设 active 指针 |
+| start | 校验 prd.md 非模板空壳（Requirements / Acceptance Criteria 各至少一条顶层非占位 `- ` 列表项，标题允许尾随后缀）；status → in_progress；记 branch；设 active 指针 |
 | finish | 清 active 指针（status 不变） |
 | archive | status → completed，写 completed_at，移入 `tasks/archive/YYYY-MM/`，清指向它的 active 指针 |
 | list / current | 列任务（含状态）/ 显示当前任务及来源 |
@@ -129,9 +129,9 @@ channel 多 agent runtime；mem 全模块（7 adapter + sqlite + 5 子命令）�
 | 规划产物 | prd + design + implement + 2 jsonl | prd + design（可选） |
 | active 指针 | session 维度 + 21 平台 key 解析链 + shell ticket | 单文件 |
 | workflow.md | 721 行，含 walkthrough 与平台块 | ≤150 行，三阶段 + 三状态块 |
-| 注入 hook | Python 3,277 行 + pi ext 2,124 行 | 单 extension，预计 ≤400 行 |
+| 注入 hook | Python 3,277 行 + pi ext 2,124 行 | 单 extension 7 模块，实际 ~2,000 行（含 init/journal 的 tool 与命令） |
 | 子代理 | trellis_subagent 自实现 spawn | acp_delegate |
-| journal | add_session.py 1,545 行 + safe_commit | TS，预计 ≤200 行 |
+| journal | add_session.py 1,545 行 + safe_commit | TS ~600 行（含 `/nonllis-journal` 命令解析） |
 
 ## 6. 验收标准
 

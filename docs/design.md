@@ -17,7 +17,7 @@
 ```
 nonllis/                               ← ~/Projects/nonllis，pi install ~/Projects/nonllis
 ├── package.json
-├── CHANGELOG.md                        ← pi 读它显示 "Extension Updates"
+├── CHANGELOG.md                        ← 可选；pi 读它显示 "Extension Updates"
 ├── extensions/
 │   └── nonllis/
 │       ├── index.ts                    ← 装配：事件绑定、注册 tool/command（~120 行）
@@ -165,7 +165,7 @@ nonllis/                               ← ~/Projects/nonllis，pi install ~/Pro
 <做过的取舍与理由>
 ```
 
-`start` 门禁校验：`## Requirements` 与 `## Acceptance Criteria` 下各至少一条非空、非占位的列表项（`- ` 开头且后面有字）。
+`start` 门禁校验：`## Requirements` 与 `## Acceptance Criteria` 下各至少一条**顶层**非空、非占位的列表项（行首 `- ` 且后面有字；标题允许尾随后缀如 `## Requirements（需求）`；嵌套子项不计）。
 
 ## 3. Extension 结构
 
@@ -185,8 +185,9 @@ index.ts ──→ context.ts ──→ workflow.ts
 
 | 事件 | 行为 |
 |---|---|
-| `session_start` | `root = findRoot(ctx.cwd)`；`root` 为 null → 整个扩展不启用（不注册 tool）；否则置 `firstTurn = true`，并在 `session_start` 内调用 `registerTool(nonllis_task)`（文档：此处注册即时生效，无需 reload） |
+| `session_start` | `root = findRoot(ctx.cwd)`；置 `firstTurn = root !== null`；`registerTool(nonllis_init)` **无条件注册**（未 init 项目也要能调）；`root` 非 null 时再 `registerTool(nonllis_task)` 与 `registerTool(nonllis_journal)`（文档：此处注册即时生效，无需 reload）。`root` 为 null 时 `before_agent_start` 直接返回 |
 | `before_agent_start` | 每轮：`ctx.systemPromptOptions.sections.nonllis_state = buildStateSection(root)`；若 `firstTurn` 再追加 `sections.nonllis_startup = buildStartupSection(root)` 并置 `firstTurn = false` |
+| 模块级 | `registerCommand("nonllis-journal", …)`：用户手动入口，解析参数后调同一 `runJournal`；不依赖 root |
 | `tool_call`（bash） | 不做 env 注入（v0.1 无 Python 脚本需要会话身份） |
 
 `session_start` 在 `reload` / `new` / `resume` 时都会触发并重置 `firstTurn`（F4）。
@@ -198,9 +199,10 @@ index.ts ──→ context.ts ──→ workflow.ts
 **`nonllis_state`（每轮）**
 
 ```
+Stale pointer cleared: <name>     ← 仅当本轮清掉了失效指针
 Status: no_task | planning | in_progress
 Task: <name> (<title>)            ← no_task 时省略
-Artifacts: prd.md, design.md      ← 任务目录实际存在的产物
+Artifacts: prd.md, design.md, research   ← 任务目录实际存在的产物（research 为目录）
 Next: <一行下一步>               ← 来自 workflow.md 面包屑块首行
 
 <面包屑块正文（[workflow-state:STATUS] 内容）>
@@ -211,9 +213,9 @@ Next: <一行下一步>               ← 来自 workflow.md 面包屑块首行
 
 ```
 Branch: <branch> | dirty: <n> paths
-Journal: .nonllis/workspace/non/journal-<N>.md (<lines> lines, <sessions> sessions)
+Journal: .nonllis/workspace/non/journal-<N>.md (<lines> lines, <sessions> sessions in this part)
 Spec index: .nonllis/spec/index.md
-Workflow: <package 内置 | .nonllis/workflow.md>
+Workflow: package default | .nonllis/workflow.md
 ```
 
 构造规则：
@@ -230,6 +232,8 @@ Workflow: <package 内置 | .nonllis/workflow.md>
 - 纯函数 `parseWorkflowBlocks(text): Map<string, string>` 单测覆盖：正常块、嵌套标签、重复块（取第一个）、未知状态名。
 
 ### 3.5 `nonllis_task` 工具（`tasks.ts`）
+
+> 实现备注：pi v1.9.0 的 `@earendil-works/pi-ai` 不再 re-export `Type`，从 `typebox` 导入；`StringEnum` 仍从 pi-ai 导入，其返回类型放进 `Type.Object` 后 `params.action` 推断为 `unknown`，execute 内收窄一次（运行时校验由 pi schema 保证）。
 
 ```ts
 parameters: Type.Object({
@@ -257,9 +261,9 @@ parameters: Type.Object({
 - "Use nonllis_task before modifying any repository file when Status is no_task."
 - "Use nonllis_task with action start only after the user has approved prd.md."
 
-### 3.6 初始化（`init.ts`，由 `/nonllis-init` prompt 指引模型调用或模型直接执行）
+### 3.6 初始化（`init.ts`，tool `nonllis_init`）
 
-提供 `nonllis_init` 命令（`registerCommand`）而非工具，因为它只在会话早期由人触发：
+做成 **tool** 而非命令：pi 的扩展命令只能由用户输入触发（`docs/extensions.md:315`，模型在 run 中无调用入口），而 init 需要被 `/nonllis-init` prompt 指引模型调用、也可能在会话中被模型自主触发（如用户说"把这个项目接上 nonllis"）。无参数。
 
 1. 在 `ctx.cwd` 创建 §2 骨架（已存在的文件不覆盖）。
 2. 写 `.nonllis/.gitignore`（`RUNTIME/`）。
@@ -275,10 +279,21 @@ parameters: Type.Object({
    ```
    文件不存在则创建；块存在则替换块内；块外内容不动。
 4. 返回创建的文件清单，提示 `/reload` 不需要（extension 在下一轮 `before_agent_start` 自动识别）。
+5. 工具在 `session_start` 时**无条件注册**（即使 cwd 下尚无 `.nonllis/`），否则未 init 的项目里模型调不了它；`nonllis_task` 则仍只在 root 找到后才注册。执行时先 `findRoot(ctx.cwd)`：已有 root → 在该 root 上幂等补缺并提示"已存在于 <root>"；没有 → 以 `ctx.cwd` 为项目根创建。工具描述写明"在项目根目录调用"。
 
 ## 4. Journal（`journal.ts`）
 
-由 `/nonllis-finish` 流程调用，提供命令 `nonllis-journal`（`registerCommand`，参数 `-t <title> -c <oid,oid> -s <summary> [-d <decision>]... [-T <test>]... [-n <next>]`），也可由模型直接按模板追加——命令的价值是保证格式与轮转正确。
+提供 tool `nonllis_journal`（模型在 finish 流程中自主调用）与命令 `/nonllis-journal`（用户手动入口），**两者复用同一实现** `runJournal(params, root, exec)`：
+
+```ts
+// tool 参数（TypeBox）
+{ title: string; commits?: string; summary: string;
+  decisions?: string[]; tests?: string[]; next?: string[]; task?: string }
+// commits 为逗号分隔 oid；task 省略时取 active 指针，无 active 则用 title
+// 命令行形式：/nonllis-journal -t <title> -c <oid,oid> -s <summary> [-d <decision>]... [-T <test>]... [-n <next>]... [--task <name>]
+```
+
+命令的价值是保证格式与轮转正确，同时给人一个不经过模型的入口。
 
 ### 条目模板
 
@@ -319,6 +334,8 @@ parameters: Type.Object({
 
 无 commit 时 Git Commits 节写 `(No commits - planning session)`。
 
+`Task` 行取值：显式 `task` 参数 > active 指针 > title；任务目录已归档时到 `tasks/archive/*/` 下查找。`Branch` 行：task.json 记录的 branch 优先（它是 start 时的分支，比执行时刻准确），否则当前分支，非 git 仓库省略该行。
+
 ### 轮转与 index.md
 
 - 当前 journal 行数 ≥ 2000 → 新建 `journal-(N+1).md`，头部：
@@ -334,7 +351,7 @@ parameters: Type.Object({
   - `<!-- @@@auto:current-status -->` … `<!-- @@@/auto:current-status -->`：Active File / Total Sessions / Last Active
   - `@@@auto:active-documents`：`| File | Lines | Status |` 表，按文件号倒序
   - `@@@auto:session-history`：`| # | Date | Title | Commits | Branch |` 表，**新条目插在表头之后**（最新在上）
-- Session 号 = index.md 历史表最大号 + 1；index 损坏时回退到 journal 文件里 `## Session N` 的最大值。
+- Session 号 = max(index.md 历史表最大号, 所有 journal 文件里 `## Session N` 的最大值) + 1。取两者最大是为了 index 被人为回滚时不写出重复的 Session 号（review-v0.1 D6）。
 - 不做 auto-commit（D5）：簿记文件由 `/nonllis-finish` 的 commit 计划一并纳入。
 
 ## 5. Git 查询（`git.ts`）
@@ -415,10 +432,10 @@ Implementation allowed. Dispatch worker via acp_delegate with the Active task pr
 
 | 文件 | 作用 | 正文要点 |
 |---|---|---|
-| `nonllis-init.md` | 初始化 | 调用 `/nonllis_init` 命令；列出生成文件；提示下一步用 `/nonllis-status` 确认 |
+| `nonllis-init.md` | 初始化 | 调用 `nonllis_init` 工具（模型可自主调用）；列出生成文件；提示下一步用 `/nonllis-status` 确认 |
 | `nonllis-start.md` | 手动恢复上下文 | 读 active-task → task.json → prd/design → spec/index.md；汇报 Status / Task / Artifacts / Next；按 workflow.md 当前状态块行动 |
-| `nonllis-status.md` | 查看状态 | 调 `nonllis_task current` + `list`；读 journal 最新一条；汇报 |
-| `nonllis-finish.md` | 收尾 | ① 校验工作区干净（本任务文件未提交 → 退回 commit 门禁）② 若有未跑的 update-spec 先跑 ③ `nonllis_task archive` ④ `/nonllis-journal -t … -c <本任务 commits> -s …` ⑤ 汇报 journal 条目位置 |
+| `nonllis-status.md` | 查看状态 | 调 `nonllis_task current` + `list`；读 journal 最新一条；数 `.nonllis/spec/` 下除 `index.md` 外的文件数（只报数量）；汇报 |
+| `nonllis-finish.md` | 收尾 | ① 校验工作区干净（本任务文件未提交 → 退回 commit 门禁）② 若有未跑的 update-spec 先跑（兜底；主时序见 workflow.md in_progress 块：update-spec → commit → finish）③ `nonllis_task archive` ④ `nonllis_journal`（title / commits / summary / decisions）⑤ 汇报归档路径与 journal 条目位置 |
 
 `nonllis-finish.md` 不自己 commit——commit 在 commit 门禁由主模型执行，finish 只做归档与日志。两者可以在同一轮连续发生。
 
