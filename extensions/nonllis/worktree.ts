@@ -1,0 +1,1060 @@
+/**
+ * worktree.ts — `nonllis_worktree` 的四个动作（任务 12-10-worktree-p2 的 design.md §3）。
+ *
+ * 分工：`.nonllis/worktree.json` 说「worktree 在哪、分支叫什么、谁来创建」，本模块负责
+ * 状态迁移（up/merge/down）与体检（status）。项目脚本只出现在 hooks 里，nonllis 不猜项目语义
+ * （slot、端口、compose project 都是项目知识）。
+ *
+ * 三条贯穿全文件的约束：
+ * 1. 守卫先于写盘：所有拒绝路径都发生在任何 fs/git 写操作之前（测试用整棵 .nonllis 的哈希断言）。
+ * 2. 只搬不复制：任务目录用 rename 跟着分支走，复制正是 P1 doctor 里「双副本」anomaly 的成因。
+ * 3. 失败不回滚已创建的 worktree：`git worktree remove --force` 可能删掉 hook 写进去的 slot/env，
+ *    保留现场 + 报告 + 给 down 指令比「看起来干净的半成品」安全。
+ */
+
+import { accessSync, constants, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { dirtyCount, type ExecFn } from "./git.ts";
+import { clearOwnPointer, readAllPointers, readOwnPointer, writeOwnPointer } from "./pointers.ts";
+import {
+  isValidTaskName,
+  readTaskJson,
+  taskDir,
+  writeTaskJson,
+  type ActionResult,
+  type TaskJson,
+} from "./tasks.ts";
+import { canonicalPath, listWorktrees, relativeCheckout, type Workspace, type WorktreeEntry } from "./workspace.ts";
+import {
+  loadWorktreeConfig,
+  renderTemplate,
+  slugForTask,
+  type HookConfig,
+  type HookName,
+  type Placeholder,
+  type WorktreeConfig,
+} from "./worktree-config.ts";
+
+/** 工具动作；与 index.ts 的 StringEnum 保持一致（测试按此枚举断言）。 */
+export type WorktreeAction = "up" | "merge" | "down" | "status";
+
+export interface WorktreeParams {
+  action: WorktreeAction;
+  /** 目标任务目录名；省略取本会话指针。 */
+  task?: string;
+  /** 显式 slug（默认由任务名去日期前缀推导）。 */
+  slug?: string;
+  /** up 的基线分支/提交；默认主 checkout 当前分支。 */
+  base?: string;
+  /** down：允许拆掉 in_progress / 脏 / 未提交任务目录的 worktree。up：只放行空目录残留。 */
+  force?: boolean;
+  /** merge：允许 worktree 有未提交改动（任务目录本身不算脏）。 */
+  allow_dirty?: boolean;
+  /** merge/down：跳过项目 hook，使用内建 git 行为。 */
+  no_hook?: boolean;
+}
+
+/** 动作执行时可选的取消信号（/stop 能杀掉长跑 hook）。 */
+export interface WorktreeRunOptions {
+  signal?: AbortSignal;
+}
+
+/** git 查询超时：worktree 列表/状态都不该拖住对话。 */
+const GIT_TIMEOUT_MS = 10_000;
+
+/** hook 输出回传上限（每个流）。 */
+const OUTPUT_LIMIT = 4096;
+
+/** 任务目录相对 checkout 的路径前缀（用于判定「脏」时排除任务目录本身）。 */
+const TASK_PREFIX = ".nonllis/tasks/";
+
+interface GitResult {
+  code: number;
+  stdout: string;
+  stderr: string;
+  killed: boolean;
+}
+
+/** 跑一条 git 命令；异常也收敛成 code=1，调用方只需看 code/stderr。 */
+async function git(
+  exec: ExecFn,
+  cwd: string,
+  args: string[],
+  timeout = GIT_TIMEOUT_MS,
+): Promise<GitResult> {
+  try {
+    const result = await exec("git", args, { cwd, timeout });
+    return { code: result.code, stdout: result.stdout, stderr: result.stderr, killed: result.killed ?? false };
+  } catch (error) {
+    return { code: 1, stdout: "", stderr: error instanceof Error ? error.message : String(error), killed: false };
+  }
+}
+
+/** 取文本尾部并加截断标记（hook 输出可能很长，回传给模型只会浪费上下文）。 */
+function tail(text: string, limit = OUTPUT_LIMIT): string {
+  const trimmed = text.trim();
+  if (trimmed.length <= limit) {
+    return trimmed;
+  }
+  return `… (truncated)\n${trimmed.slice(-limit)}`;
+}
+
+/** 单个文件的展示用绝对路径。 */
+function fileUnder(root: string, ...parts: string[]): string {
+  return join(root, ...parts);
+}
+
+/** 任务目录是否已提交到指定 checkout 的当前分支（`git ls-files --error-unmatch`）。 */
+async function taskCommitted(exec: ExecFn, checkout: string, task: string): Promise<boolean> {
+  const result = await git(exec, checkout, ["ls-files", "--error-unmatch", "--", `${TASK_PREFIX}${task}`]);
+  return result.code === 0;
+}
+
+/**
+ * worktree 的未提交改动。任务目录只有**整体未跟踪**时才整块放过（up 刚搬进来的形态：
+ * 它随分支走，未提交时必然是 untracked）。一旦任务目录里有任何已被跟踪的文件，
+ * 目录里的新增/修改/删除全部算脏——否则 `git worktree remove --force` 会静默丢掉
+ * 「已跟踪 task.json + 新增未跟踪 design.md」这种半提交状态（P2 review F1）。
+ */
+async function uncommittedFiles(
+  exec: ExecFn,
+  cwd: string,
+  task: string,
+): Promise<{ files: string[]; taskTracked: boolean } | null> {
+  const result = await git(exec, cwd, ["status", "--porcelain"]);
+  if (result.code !== 0) {
+    return null;
+  }
+  const taskTracked = await taskCommitted(exec, cwd, task);
+  const prefix = `${TASK_PREFIX}${task}`;
+  const files: string[] = [];
+  for (const line of result.stdout.split("\n")) {
+    if (line.trim() === "") {
+      continue;
+    }
+    // 形如 ` M path` / `?? path` / `R  old -> new`
+    const raw = line.slice(3);
+    const path = raw.includes(" -> ") ? raw.split(" -> ").pop()! : raw;
+    const cleaned = path.replace(/^"|"$/g, "").replace(/\/$/, "");
+    // git 会把完全未跟踪的目录折叠成 `?? .nonllis/`，所以父目录也要算进来
+    const underTaskDir =
+      cleaned === prefix || cleaned.startsWith(`${prefix}/`) || prefix.startsWith(`${cleaned}/`);
+    if (underTaskDir && !taskTracked) {
+      continue;
+    }
+    files.push(cleaned);
+  }
+  return { files, taskTracked };
+}
+
+/** 在 `git worktree list` 的结果里按规范化路径找条目。 */
+function findEntry(entries: WorktreeEntry[], path: string): WorktreeEntry | null {
+  const target = canonicalPath(path);
+  for (const entry of entries) {
+    if (canonicalPath(entry.path) === target) {
+      return entry;
+    }
+  }
+  return null;
+}
+
+/** 任务解析：显式参数优先，否则取本会话指针；两者都没有时给出可操作提示。 */
+function resolveTaskName(
+  params: WorktreeParams,
+  ws: Workspace,
+): { ok: true; name: string } | { ok: false; error: string } {
+  if (params.task !== undefined) {
+    const name = params.task.trim();
+    if (!isValidTaskName(name)) {
+      return { ok: false, error: `invalid task name: ${params.task}` };
+    }
+    return { ok: true, name };
+  }
+  // 用 readOwnPointer 而不是 readActiveTask：后者在 stale 时会写墓碑，
+  // 而这里跑在所有守卫之前（R6：拒绝路径必须零写盘）。stale 清理留给 nonllis_task。
+  const own = readOwnPointer(ws);
+  if (own === null || own.task === null) {
+    return { ok: false, error: "no active task in this session; pass task: <name>" };
+  }
+  // legacy 镜像不做校验（pointers.ts 交给 readActiveTask 处理），而这里绕过了那一层：
+  // 名字会进 taskDir()/模板渲染，必须在入口挡住 `../` 之类的路径
+  if (!isValidTaskName(own.task)) {
+    return { ok: false, error: "invalid task name in the session pointer; pass task: <name>" };
+  }
+  return { ok: true, name: own.task };
+}
+
+/** 模板变量集合。 */
+function templateVars(
+  ws: Workspace,
+  task: string,
+  slug: string,
+  base: string,
+  branch: string,
+): Record<Placeholder, string> {
+  return { repo: basename(ws.repoRoot), slug, task, base, branch };
+}
+
+interface WorktreePlan {
+  task: string;
+  slug: string;
+  branch: string;
+  path: string;
+  base: string;
+}
+
+/**
+ * 计算目标 worktree 的路径与分支。
+ * slug 不合法、模板未知占位符都已在校验期处理；这里只关心 base 与最终路径。
+ */
+async function planWorktree(
+  ws: Workspace,
+  config: WorktreeConfig,
+  task: string,
+  params: WorktreeParams,
+  exec: ExecFn,
+): Promise<{ ok: true; plan: WorktreePlan } | { ok: false; error: string }> {
+  const slugResult = slugForTask(task, params.slug);
+  if (!slugResult.ok) {
+    return slugResult;
+  }
+  const { slug } = slugResult;
+  let base = params.base;
+  if (base === undefined) {
+    const current = await git(exec, ws.repoRoot, ["rev-parse", "--abbrev-ref", "HEAD"]);
+    const name = current.code === 0 ? current.stdout.trim() : "";
+    base = name === "" || name === "HEAD" ? "main" : name;
+  }
+  const branch = renderTemplate(config.branch, templateVars(ws, task, slug, base, ""));
+  const path = resolve(ws.repoRoot, renderTemplate(config.root, templateVars(ws, task, slug, base, branch)));
+  // 校验期用 sample vars 判过逃逸，这里再用真实变量复核一次（{base} 可能渲染出 `.` 之类）
+  const rel = relative(ws.repoRoot, path);
+  if (rel === "" || (!rel.startsWith("..") && !isAbsolute(rel))) {
+    return { ok: false, error: `rendered worktree path is inside the main checkout: ${path}` };
+  }
+  // 分支名合法性交给 git 自己判，避免 hook 模式下把一个非法名字传给项目脚本
+  const refCheck = await git(exec, ws.repoRoot, ["check-ref-format", "--branch", branch]);
+  if (refCheck.code !== 0) {
+    return { ok: false, error: `invalid branch name: ${branch} (from branch template "${config.branch}")` };
+  }
+  return { ok: true, plan: { task, slug, branch, path, base } };
+}
+
+interface HookRun {
+  ok: boolean;
+  code: number;
+  killed: boolean;
+  stdout: string;
+  stderr: string;
+  seconds: number;
+}
+
+/** 跑一条 hook：argv 渲染占位符，不经 shell，cwd 固定在主 checkout。 */
+async function runHook(
+  exec: ExecFn,
+  name: HookName,
+  hook: HookConfig,
+  vars: Record<Placeholder, string>,
+  cwd: string,
+  options: WorktreeRunOptions,
+): Promise<HookRun> {
+  const argv = hook.command.map((part) => renderTemplate(part, vars));
+  const started = Date.now();
+  try {
+    const result = await exec(argv[0], argv.slice(1), {
+      cwd,
+      timeout: hook.timeout_seconds * 1000,
+      signal: options.signal,
+    });
+    return {
+      ok: result.code === 0 && result.killed === false,
+      code: result.code,
+      killed: result.killed ?? false,
+      stdout: result.stdout,
+      stderr: result.stderr,
+      seconds: (Date.now() - started) / 1000,
+    };
+  } catch (error) {
+    return {
+      ok: false,
+      code: -1,
+      killed: false,
+      stdout: "",
+      stderr: error instanceof Error ? error.message : String(error),
+      seconds: (Date.now() - started) / 1000,
+    };
+  }
+}
+
+/** hook 结果的展示块（exit code + 时长 + 两路输出尾部）。 */
+function hookReport(label: string, run: HookRun): string {
+  const lines = [`Hook ${label}: exit ${run.code} (${run.seconds.toFixed(1)}s)`];
+  const out = tail(run.stdout);
+  const err = tail(run.stderr);
+  if (out !== "") {
+    lines.push(`--- stdout ---\n${out}`);
+  }
+  if (err !== "") {
+    lines.push(`--- stderr ---\n${err}`);
+  }
+  return lines.join("\n");
+}
+
+/** 任务目录的 task.json 位置：worktree 优先，其次主 checkout（建任务后没搬过的情况）。 */
+function locateTaskJson(ws: Workspace, name: string, worktreePath?: string): string | null {
+  const candidates = [
+    ...(worktreePath === undefined ? [] : [fileUnder(worktreePath, TASK_PREFIX, name, "task.json")]),
+    fileUnder(ws.repoRoot, TASK_PREFIX, name, "task.json"),
+  ];
+  for (const candidate of candidates) {
+    if (existsSync(candidate)) {
+      return candidate;
+    }
+  }
+  return null;
+}
+
+/** 读 task.json 并归一成「找不到」/「读不懂」两类错误。 */
+function loadTask(
+  ws: Workspace,
+  name: string,
+  worktreePath?: string,
+): { ok: true; task: TaskJson; file: string } | { ok: false; error: string } {
+  const file = locateTaskJson(ws, name, worktreePath);
+  if (file === null) {
+    return { ok: false, error: `task ${name} not found in ${ws.repoRoot} or its worktrees` };
+  }
+  const read = readTaskJson(file);
+  if (!read.ok) {
+    return { ok: false, error: `cannot read ${file}: ${read.problem}` };
+  }
+  return { ok: true, task: read.task, file };
+}
+
+/** 任务是否已归档到主 checkout（`tasks/archive/*\/<name>`）。 */
+function isArchivedInMain(repoRoot: string, name: string): boolean {
+  const archiveRoot = join(repoRoot, ".nonllis", "tasks", "archive");
+  let months: string[];
+  try {
+    months = readdirSync(archiveRoot, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => entry.name);
+  } catch {
+    return false;
+  }
+  return months.some((month) => existsSync(join(archiveRoot, month, name)));
+}
+
+/** 目录内容签名（路径 + 内容），用于区分「已合流的同内容副本」与「真的分叉」。 */
+function dirSignature(dir: string): string {
+  const hash = createHash("sha256");
+  const walk = (current: string, prefix: string): void => {
+    let entries;
+    try {
+      entries = readdirSync(current, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    entries.sort((a, b) => a.name.localeCompare(b.name));
+    for (const entry of entries) {
+      const rel = prefix === "" ? entry.name : `${prefix}/${entry.name}`;
+      if (entry.isDirectory()) {
+        walk(join(current, entry.name), rel);
+      } else {
+        try {
+          readFileSync(join(current, entry.name));
+          hash.update(`${rel}\n${readFileSync(join(current, entry.name), "utf8")}\n`);
+        } catch {
+          // 读不到就只算文件名——足以让「明显不同」的副本被判为不同
+          hash.update(`${rel}\n?\n`);
+        }
+      }
+    }
+  };
+  walk(dir, "");
+  return hash.digest("hex");
+}
+
+/** hook 命令首项是否可执行（含 `/` 时按 repoRoot 解析，否则在 PATH 里找）。 */
+function isCommandExecutable(repoRoot: string, command: string): boolean {
+  const candidates = command.includes("/")
+    ? [isAbsolute(command) ? command : resolve(repoRoot, command)]
+    : (process.env.PATH ?? "")
+        .split(":")
+        .filter((dir) => dir !== "")
+        .map((dir) => join(dir, command));
+  for (const candidate of candidates) {
+    try {
+      accessSync(candidate, constants.X_OK);
+      return true;
+    } catch {
+      // 继续找下一个
+    }
+  }
+  return false;
+}
+
+/** 列出某个 checkout 里的任务目录名（跳过 archive）。 */
+function listTaskNames(checkout: string): string[] {
+  const dir = fileUnder(checkout, ".nonllis", "tasks");
+  try {
+    return readdirSync(dir, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory() && entry.name !== "archive" && isValidTaskName(entry.name))
+      .map((entry) => entry.name);
+  } catch {
+    return [];
+  }
+}
+
+// ---------------------------------------------------------------------------
+// up
+// ---------------------------------------------------------------------------
+
+async function actionUp(
+  params: WorktreeParams,
+  ws: Workspace,
+  config: WorktreeConfig,
+  exec: ExecFn,
+  options: WorktreeRunOptions,
+): Promise<ActionResult> {
+  if (ws.isWorktree) {
+    return { ok: false, error: `up must run in the main checkout: ${ws.repoRoot}` };
+  }
+  const resolved = resolveTaskName(params, ws);
+  if (!resolved.ok) {
+    return resolved;
+  }
+  const { name } = resolved;
+
+  const sourceDir = taskDir(ws.repoRoot, name);
+  if (!existsSync(sourceDir)) {
+    return {
+      ok: false,
+      error: `task ${name} is not in this checkout (${sourceDir}); run nonllis_task list to see where it lives`,
+    };
+  }
+
+  const planned = await planWorktree(ws, config, name, params, exec);
+  if (!planned.ok) {
+    return planned;
+  }
+  const { plan } = planned;
+
+  // --- 守卫（全部在写盘之前）---
+  const entries = await listWorktrees(exec, ws);
+  const registered = findEntry(entries, plan.path);
+  if (registered !== null) {
+    return { ok: false, error: `worktree is already registered: ${plan.path} (${registered.branch ?? "detached"})` };
+  }
+  const branchExists = await git(exec, ws.repoRoot, ["rev-parse", "--verify", "--quiet", `refs/heads/${plan.branch}`]);
+  if (branchExists.code === 0) {
+    return { ok: false, error: `branch already exists: ${plan.branch} — pick another slug or delete the branch first` };
+  }
+  for (const entry of entries) {
+    if (canonicalPath(entry.path) === canonicalPath(ws.repoRoot)) {
+      continue;
+    }
+    if (existsSync(fileUnder(entry.path, TASK_PREFIX, name))) {
+      return { ok: false, error: `task ${name} already lives in the worktree ${entry.path} — adopt it there instead` };
+    }
+  }
+  // base 上若已提交过同名任务目录，新 worktree 会自带一份副本 → 搬进去就成了两份。
+  // 这条预检放在任何写盘（含 force 清空目录）之前。
+  const onBase = await git(exec, ws.repoRoot, ["cat-file", "-e", `${plan.base}:${TASK_PREFIX}${name}`]);
+  if (onBase.code === 0) {
+    return {
+      ok: false,
+      error: [
+        `the task dir is already committed on ${plan.base} (${TASK_PREFIX}${name}) — the new worktree would get a second copy.`,
+        `Keep the task dir uncommitted before up: it gets committed on the task branch instead.`,
+      ].join("\n"),
+    };
+  }
+  if (existsSync(plan.path)) {
+    if (!params.force) {
+      return {
+        ok: false,
+        error: `path already exists: ${plan.path} — pass force: true only if it is an empty leftover`,
+      };
+    }
+    if (!statSync(plan.path).isDirectory()) {
+      return { ok: false, error: `path exists and is a file, not a directory: ${plan.path}` };
+    }
+    if (readdirSync(plan.path).length > 0) {
+      return { ok: false, error: `path exists and is not empty: ${plan.path}` };
+    }
+    rmSync(plan.path, { recursive: true, force: true });
+  }
+
+
+  // --- 创建 worktree ---
+  // 父目录先建好：git worktree add 只创建最后一层，slot 目录层级（../x-wt/slug）在裸机上往往不存在
+  mkdirSync(dirname(plan.path), { recursive: true });
+  const vars = templateVars(ws, name, plan.slug, plan.base, plan.branch);
+  const reports: string[] = [];
+  if (config.create === "hook") {
+    const hook = config.hooks.up!;
+    const run = await runHook(exec, "up", hook, vars, ws.repoRoot, options);
+    reports.push(hookReport("up", run));
+    if (!run.ok) {
+      return {
+        ok: false,
+        error: [
+          `hooks.up failed${run.killed ? " (timeout or cancelled)" : ""}; the task dir was not moved and this worktree is still unregistered.`,
+          `Inspect the state (nonllis_worktree status), then either nonllis_worktree down force: true or delete ${plan.path} before retrying.`,
+          hookReport("up", run),
+        ].join("\n"),
+      };
+    }
+    const after = await listWorktrees(exec, ws);
+    const created = findEntry(after, plan.path);
+    if (created === null || (created.branch ?? "") !== plan.branch) {
+      return {
+        ok: false,
+        error: `hooks.up finished but git worktree list has no ${plan.path} on ${plan.branch} — inspect it, then nonllis_worktree down`,
+      };
+    }
+    reports.push(`Verified worktree ${plan.path} on ${plan.branch}`);
+  } else {
+    const add = await git(
+      exec,
+      ws.repoRoot,
+      ["worktree", "add", "-b", plan.branch, plan.path, plan.base],
+      60_000,
+    );
+    if (add.code !== 0) {
+      return { ok: false, error: `git worktree add failed: ${tail(add.stderr || add.stdout)}` };
+    }
+    reports.push(`Created worktree ${plan.path} on ${plan.branch} (from ${plan.base})`);
+  }
+
+  // --- 搬任务目录（rename，不复制）---
+  const targetDir = taskDir(plan.path, name);
+  if (existsSync(targetDir)) {
+    return { ok: false, error: `target task dir already exists: ${targetDir} — refusing to merge two copies` };
+  }
+  try {
+    mkdirSync(dirname(targetDir), { recursive: true });
+    renameSync(sourceDir, targetDir);
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    return {
+      ok: false,
+      error: `cannot move the task dir into the worktree: ${reason}\nmove it manually: mv ${sourceDir} ${targetDir}`,
+    };
+  }
+  reports.push(`Task dir moved to ${plan.path}`);
+
+  // --- task.json.branch：只在空 / base / 同值时写，其它值留给人确认 ---
+  let branchLine = `Branch: ${plan.branch}`;
+  const read = readTaskJson(fileUnder(targetDir, "task.json"));
+  if (!read.ok) {
+    branchLine = `Branch: ${plan.branch} (task.json unreadable: ${read.problem})`;
+  } else if (read.task.branch === null || read.task.branch === plan.base || read.task.branch === plan.branch) {
+    writeTaskJson(fileUnder(targetDir, "task.json"), { ...read.task, branch: plan.branch });
+    branchLine = `Branch: ${plan.branch} (task.json updated)`;
+  } else if (read.task.branch !== plan.branch) {
+    branchLine = `Branch: ${plan.branch} (task.json still says ${read.task.branch}; left untouched)`;
+  }
+
+  // --- 本会话指针：任务已不在本 checkout，留着只会下一轮变成 stale 噪音 ---
+  clearOwnPointer(ws, name);
+  reports.push("This session's pointer was cleared — the task now lives in the worktree.");
+
+  return {
+    ok: true,
+    text: [
+      `Up ${name}`,
+      `Worktree: ${plan.path}`,
+      branchLine,
+      ...reports,
+      `Next: cd ${plan.path} && start a session there, then nonllis_task start (it adopts the task).`,
+    ].join("\n"),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// merge
+// ---------------------------------------------------------------------------
+
+async function actionMerge(
+  params: WorktreeParams,
+  ws: Workspace,
+  config: WorktreeConfig,
+  exec: ExecFn,
+  options: WorktreeRunOptions,
+): Promise<ActionResult> {
+  if (ws.isWorktree) {
+    return { ok: false, error: `merge must run in the main checkout: ${ws.repoRoot}` };
+  }
+  const resolved = resolveTaskName(params, ws);
+  if (!resolved.ok) {
+    return resolved;
+  }
+  const { name } = resolved;
+
+  const planned = await planWorktree(ws, config, name, params, exec);
+  if (!planned.ok) {
+    return planned;
+  }
+  const { plan } = planned;
+
+  const entries = await listWorktrees(exec, ws);
+  const entry = findEntry(entries, plan.path);
+  if (entry === null) {
+    return { ok: false, error: `no worktree for ${name} at ${plan.path} — run nonllis_worktree up first` };
+  }
+  if (!existsSync(plan.path)) {
+    return {
+      ok: false,
+      error: `worktree ${plan.path} is registered but missing on disk — run git worktree prune, then check nonllis_worktree status`,
+    };
+  }
+  const loaded = loadTask(ws, name, plan.path);
+  if (!loaded.ok) {
+    return loaded;
+  }
+  if (loaded.task.status !== "in_progress") {
+    return { ok: false, error: `merge needs an in_progress task (status: ${loaded.task.status})` };
+  }
+
+  const status = await uncommittedFiles(exec, plan.path, name);
+  if (status === null) {
+    return { ok: false, error: `cannot read git status in ${plan.path}` };
+  }
+  // 任务目录只在 worktree 里且未提交 → 合流后它也回不到主 checkout（untracked 不参与 merge），
+  // 结果会是「合流成功但收口找不到任务」，所以在合流前就拦（taskTracked 来自同一次 git status 调用）
+  if (existsSync(taskDir(plan.path, name)) && !status.taskTracked) {
+    return {
+      ok: false,
+      error: [
+        `the task dir in ${plan.path} is not committed on ${entry.branch ?? plan.branch} — commit it first,`,
+        "otherwise it cannot come back to the main checkout and archive cannot find it.",
+      ].join(" "),
+    };
+  }
+  if (status.files.length > 0 && !params.allow_dirty) {
+    return {
+      ok: false,
+      error: [
+        `worktree has uncommitted changes (${status.files.length}):`,
+        ...status.files.slice(0, 5).map((file) => `  ${file}`),
+        "Commit or stash them, or pass allow_dirty: true.",
+      ].join("\n"),
+    };
+  }
+
+  const branchName = entry.branch ?? plan.branch;
+  const useHook = config.hooks.merge !== undefined && params.no_hook !== true;
+  const merging = await git(exec, ws.repoRoot, ["rev-parse", "-q", "--verify", "MERGE_HEAD"]);
+  if (merging.code === 0 && !useHook) {
+    return {
+      ok: false,
+      error: `a merge is already in progress in ${ws.repoRoot} — finish it or run git merge --abort first`,
+    };
+  }
+  const reports: string[] = [];
+  if (loaded.task.branch !== null && loaded.task.branch !== branchName) {
+    reports.push(`Branch note: task.json records ${loaded.task.branch}, the worktree is on ${branchName}.`);
+  }
+  const vars = templateVars(ws, name, plan.slug, plan.base, branchName);
+
+  if (useHook && config.hooks.merge !== undefined) {
+    const run = await runHook(exec, "merge", config.hooks.merge, vars, ws.repoRoot, options);
+    reports.push(hookReport("merge", run));
+    if (!run.ok) {
+      return {
+        ok: false,
+        error: [
+          `hooks.merge failed${run.killed ? " (timeout or cancelled)" : ""}; nothing was merged by nonllis.`,
+          hookReport("merge", run),
+        ].join("\n"),
+      };
+    }
+  } else {
+    const current = await git(exec, ws.repoRoot, ["rev-parse", "--abbrev-ref", "HEAD"]);
+    const currentBranch = current.code === 0 ? current.stdout.trim() : "";
+    if (currentBranch === branchName) {
+      return {
+        ok: false,
+        error: `the main checkout is on ${branchName} itself — switch to ${plan.base} before merging`,
+      };
+    }
+    const merge = await git(exec, ws.repoRoot, ["merge", "--no-ff", "--no-edit", branchName], 120_000);
+    if (merge.code !== 0) {
+      return { ok: false, error: `git merge --no-ff failed: ${tail(merge.stderr || merge.stdout)}` };
+    }
+    reports.push(`Merged ${branchName} into ${currentBranch || "the current branch"} (git merge --no-ff)`);
+  }
+
+  // 合流成功但任务目录没回到主 checkout：不自动搬（那会复活旧副本），只报告，且**不写指针**
+  // （写一条指向不存在目录的指针，下一轮就会被判 stale，收口时反而更乱）
+  const backInMain = existsSync(taskDir(ws.repoRoot, name));
+  if (backInMain) {
+    reports.push("Task dir: present in the main checkout");
+    // 合流完成即回到主 checkout 收口：把本会话指针指向该任务，archive/journal 立刻可用
+    const mainBranch = await git(exec, ws.repoRoot, ["rev-parse", "--abbrev-ref", "HEAD"]);
+    writeOwnPointer(ws, name, mainBranch.code === 0 ? mainBranch.stdout.trim() : null, ".");
+  } else {
+    reports.unshift(
+      `Anomaly: task dir is NOT in the main checkout after merge — restore it from ${branchName} before archive (this session's pointer was left untouched).`,
+    );
+  }
+
+  return {
+    ok: true,
+    text: [
+      `Merged ${name}`,
+      ...reports,
+      "Next: /nonllis-finish — archive in the main checkout (journal too).",
+    ].join("\n"),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// down
+// ---------------------------------------------------------------------------
+
+async function actionDown(
+  params: WorktreeParams,
+  ws: Workspace,
+  config: WorktreeConfig,
+  exec: ExecFn,
+  options: WorktreeRunOptions,
+): Promise<ActionResult> {
+  if (ws.isWorktree) {
+    return { ok: false, error: `down must run in the main checkout: ${ws.repoRoot}` };
+  }
+  const resolved = resolveTaskName(params, ws);
+  if (!resolved.ok) {
+    return resolved;
+  }
+  const { name } = resolved;
+
+  const planned = await planWorktree(ws, config, name, params, exec);
+  if (!planned.ok) {
+    return planned;
+  }
+  const { plan } = planned;
+
+  const entries = await listWorktrees(exec, ws);
+  const entry = findEntry(entries, plan.path);
+  if (entry === null) {
+    if (!existsSync(plan.path)) {
+      return { ok: true, text: `No worktree for ${name} (already down).` };
+    }
+    // 半装配残留（hook 建了目录但没注册成功）：force 才允许清，且不碰 git（它不认识这个目录）
+    if (!params.force) {
+      return {
+        ok: false,
+        error: [
+          `path exists but is not registered in git worktree list: ${plan.path}`,
+          "Inspect it, or pass force: true to delete the leftover directory.",
+        ].join("\n"),
+      };
+    }
+    try {
+      rmSync(plan.path, { recursive: statSync(plan.path).isDirectory(), force: true });
+    } catch (error) {
+      return { ok: false, error: `cannot delete ${plan.path}: ${error instanceof Error ? error.message : String(error)}` };
+    }
+    return {
+      ok: true,
+      text: [`Down ${name}`, `Removed unregistered leftover: ${plan.path}`, "Branch: left untouched"].join("\n"),
+    };
+  }
+
+  const loaded = loadTask(ws, name, plan.path);
+  const loadedOk = loaded.ok ? loaded : null;
+  const reports: string[] = [];
+
+  // 主仓已归档 → 任务在仓库层面已收口，worktree 副本里的 in_progress 只是过期视图
+  const archived = isArchivedInMain(ws.repoRoot, name);
+  const status = archived ? "completed" : loadedOk?.task.status ?? null;
+  if (status !== null) {
+    if (status === "in_progress" && !params.force) {
+      return {
+        ok: false,
+        error: `task ${name} is in_progress — merge it first (nonllis_worktree merge), or pass force: true to tear down unmerged work`,
+      };
+    }
+    reports.push(
+      archived
+        ? "Task status: completed (archived in the main checkout)"
+        : `Task status: ${status} (worktree is being retired)`,
+    );
+  }
+
+  const changes = await uncommittedFiles(exec, plan.path, name);
+  if (changes === null) {
+    return { ok: false, error: `cannot read git status in ${plan.path}` };
+  }
+  if (changes.files.length > 0 && !params.force) {
+    return {
+      ok: false,
+      error: [
+        `worktree has uncommitted changes (${changes.files.length}):`,
+        ...changes.files.slice(0, 5).map((file) => `  ${file}`),
+        "Commit or stash them, or pass force: true.",
+      ].join("\n"),
+    };
+  }
+
+  // 任务目录若只存在于 worktree 且未提交，down 会把它删掉——这是最容易丢工作的一条路径
+  const taskInWorktree = existsSync(taskDir(plan.path, name));
+  if (taskInWorktree && !params.force) {
+    if (!changes.taskTracked) {
+      return {
+        ok: false,
+        error: [
+          `the task dir in ${plan.path} is not committed — down would delete it.`,
+          `Commit it on the branch first, or merge, or pass force: true to discard it.`,
+        ].join("\n"),
+      };
+    }
+  }
+
+  // --- 回收 ---
+  if (config.hooks.down !== undefined && params.no_hook !== true) {
+    const vars = templateVars(ws, name, plan.slug, plan.base, entry.branch ?? plan.branch);
+    const run = await runHook(exec, "down", config.hooks.down, vars, ws.repoRoot, options);
+    reports.push(hookReport("down", run));
+    if (!run.ok) {
+      return {
+        ok: false,
+        error: [
+          `hooks.down failed${run.killed ? " (timeout or cancelled)" : ""}; the worktree may still be there.`,
+          hookReport("down", run),
+        ].join("\n"),
+      };
+    }
+  } else {
+    // 守卫已经判过「哪些改动可接受」，这里用 --force：否则 git 会因为我们主动放行的
+    // 任务目录/未跟踪文件而拒绝删除，出现「工具说可以、git 说不行」的僵局
+    const remove = await git(exec, ws.repoRoot, ["worktree", "remove", "--force", plan.path], 60_000);
+    if (remove.code !== 0) {
+      return { ok: false, error: `git worktree remove failed: ${tail(remove.stderr || remove.stdout)}` };
+    }
+    await git(exec, ws.repoRoot, ["worktree", "prune"]);
+    reports.push(`Removed worktree ${plan.path}`);
+  }
+
+  if (existsSync(plan.path)) {
+    return {
+      ok: false,
+      error: `worktree still present after down: ${plan.path} — remove it manually or check the hook`,
+    };
+  }
+
+  // 分支归 hook 管（wt_down.py 用 git branch -d 的保险丝）；nonllis 只报告现状
+  const branchAfter = await git(exec, ws.repoRoot, ["rev-parse", "--verify", "--quiet", `refs/heads/${entry.branch ?? plan.branch}`]);
+  reports.push(
+    branchAfter.code === 0
+      ? `Branch: ${entry.branch ?? plan.branch} still exists (not deleted by nonllis)`
+      : `Branch: ${entry.branch ?? plan.branch} no longer exists`,
+  );
+
+  return {
+    ok: true,
+    text: [`Down ${name}`, ...reports].join("\n"),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// status
+// ---------------------------------------------------------------------------
+
+async function actionStatus(ws: Workspace, exec: ExecFn): Promise<ActionResult> {
+  const loaded = loadWorktreeConfig(ws.repoRoot);
+  const lines: string[] = [];
+  const anomalies: string[] = [];
+
+  if (loaded.ok) {
+    const { config } = loaded;
+    lines.push(
+      `config: ${loaded.file} (create: ${config.create}, root: ${config.root}, branch: ${config.branch})`,
+    );
+    const hookText = (["up", "merge", "down"] as const)
+      .map((name) => {
+        const hook = config.hooks[name];
+        return hook === undefined ? `${name}=not configured` : `${name}=${hook.command.join(" ")} (${hook.timeout_seconds}s)`;
+      })
+      .join(", ");
+    lines.push(`hooks: ${hookText}`);
+  } else {
+    lines.push(`config: ${loaded.missing ? "no .nonllis/worktree.json" : `invalid — ${loaded.error}`}`);
+  }
+
+  const entries = await listWorktrees(exec, ws);
+  const worktreeRows = entries.filter((entry) => canonicalPath(entry.path) !== canonicalPath(ws.repoRoot));
+
+  lines.push("worktrees:");
+  if (worktreeRows.length === 0) {
+    lines.push("  (none)");
+  }
+  const checks: string[] = [];
+  // hook 命令能不能跑：等到真要 up/merge/down 才发现 python3 不在 PATH，代价太大
+  if (loaded.ok) {
+    for (const hookName of ["up", "merge", "down"] as const) {
+      const hook = loaded.config.hooks[hookName];
+      if (hook === undefined) {
+        continue;
+      }
+      checks.push(
+        isCommandExecutable(ws.repoRoot, hook.command[0])
+          ? `ok   hooks.${hookName} command found (${hook.command[0]})`
+          : `warn hooks.${hookName} command not found: ${hook.command[0]}`,
+      );
+    }
+  }
+  for (const entry of worktreeRows) {
+    const label = displayCheckout(ws, entry.path);
+    if (!existsSync(entry.path)) {
+      anomalies.push(`worktree path missing on disk: ${entry.path} (run git worktree prune)`);
+      lines.push(`  ${label}  ${entry.branch ?? "detached"}  missing on disk`);
+      continue;
+    }
+    const dirty = await dirtyCount(exec, entry.path);
+    const tasks = listTaskNames(entry.path);
+    const dirtyText = dirty === null ? "n/a" : dirty === 0 ? "clean" : `${dirty} dirty`;
+    const taskText = tasks.length === 0 ? "no tasks" : `task ${tasks.join(", ")}`;
+    lines.push(`  ${label}  ${entry.branch ?? "detached"}  ${dirtyText}  ${taskText}`);
+
+    for (const name of tasks) {
+      const read = readTaskJson(fileUnder(entry.path, TASK_PREFIX, name, "task.json"));
+      if (read.ok && read.task.branch === null) {
+        checks.push(`warn ${label} ${name}/task.json records no branch (up writes it; stale copy?)`);
+      } else if (read.ok && entry.branch !== null && read.task.branch !== entry.branch) {
+        checks.push(`warn ${label} branch is ${entry.branch}, ${name}/task.json says ${read.task.branch}`);
+      } else if (read.ok) {
+        checks.push(`ok   ${label} branch matches ${name}/task.json`);
+      }
+      const committed = await taskCommitted(exec, entry.path, name);
+      if (!committed) {
+        checks.push(`warn ${label} ${name} is untracked (down would delete it)`);
+      }
+      const mainCopy = taskDir(ws.repoRoot, name);
+      if (existsSync(mainCopy)) {
+        // 合流后、拆除前两边各有一份是正常的；只有内容分叉才是 anomaly
+        if (dirSignature(mainCopy) === dirSignature(taskDir(entry.path, name))) {
+          checks.push(`ok   ${name} also in ${label} with identical content (merged, not yet torn down)`);
+        } else {
+          anomalies.push(`duplicate task dir with different content: ${name} in main and ${label}`);
+        }
+      }
+    }
+    const sessionsDir = fileUnder(entry.path, ".nonllis", "RUNTIME", "sessions");
+    let hasSessionFiles = false;
+    try {
+      hasSessionFiles = existsSync(sessionsDir) && readdirSync(sessionsDir).some((file) => file.endsWith(".json"));
+    } catch {
+      // 权限/竞态：只读诊断不该因此崩掉
+      hasSessionFiles = false;
+    }
+    if (hasSessionFiles) {
+      anomalies.push(`session pointer inside a worktree: ${label}/.nonllis/RUNTIME/sessions`);
+    }
+  }
+
+  // 配置能渲染出路径、目录也在，但 git 不认识它 → 半装配残留
+  if (loaded.ok && !ws.isWorktree) {
+    for (const name of listTaskNames(ws.repoRoot)) {
+      if (!existsSync(taskDir(ws.repoRoot, name))) {
+        continue;
+      }
+      const slug = slugForTask(name);
+      if (!slug.ok) {
+        continue;
+      }
+      const rendered = resolve(
+        ws.repoRoot,
+        renderTemplate(loaded.config.root, {
+          repo: basename(ws.repoRoot),
+          slug: slug.slug,
+          task: name,
+          base: "main",
+          branch: renderTemplate(loaded.config.branch, { repo: basename(ws.repoRoot), slug: slug.slug, task: name, base: "main", branch: "" }),
+        }),
+      );
+      if (existsSync(rendered) && findEntry(entries, rendered) === null) {
+        anomalies.push(`worktree not registered: ${rendered} (task ${name} still in the main checkout)`);
+      }
+    }
+  }
+
+  // 指针：报告性检查（worktree 里出现 RUNTIME 已经单独报过 anomaly）
+  const pointers = readAllPointers(ws.repoRoot);
+  if (pointers.length > 0) {
+    lines.push("pointers:");
+    for (const entry of pointers) {
+      const own = entry.key === ws.sessionKey ? " (this session)" : "";
+      lines.push(`  session ${entry.key.slice(0, 8)} → ${entry.pointer.task} @ ${entry.pointer.checkout}${own}`);
+    }
+  }
+
+  lines.push("checks:");
+  if (checks.length === 0) {
+    lines.push("  (none)");
+  }
+  for (const check of checks) {
+    lines.push(`  ${check}`);
+  }
+
+  lines.push("anomalies:");
+  if (anomalies.length === 0) {
+    lines.push("  none");
+  }
+  for (const anomaly of anomalies) {
+    lines.push(`  ${anomaly}`);
+  }
+
+  return { ok: true, text: lines.join("\n") };
+}
+
+/** 展示用 checkout 路径：主 checkout 写 `main`，worktree 用相对 repoRoot 的 posix 路径。 */
+function displayCheckout(ws: Workspace, path: string): string {
+  const label = relativeCheckout(canonicalPath(ws.repoRoot), canonicalPath(path));
+  return label === "." ? "main" : label;
+}
+
+// ---------------------------------------------------------------------------
+// 入口
+// ---------------------------------------------------------------------------
+
+/**
+ * 执行 `nonllis_worktree` 的一个动作。
+ * 配置缺失/损坏时只有 status 还能跑（它本身就是用来报告这种状态的）；其余动作直接失败。
+ */
+export async function runWorktreeAction(
+  params: WorktreeParams,
+  ws: Workspace,
+  exec: ExecFn,
+  options: WorktreeRunOptions = {},
+): Promise<ActionResult> {
+  // 先判 checkout：worktree 里的 up/merge/down 无论配置如何都无法执行，
+  // 报「回主 checkout」比报「配置坏了/没配置」更有用
+  if (params.action !== "status" && ws.isWorktree) {
+    return { ok: false, error: `${params.action} must run in the main checkout: ${ws.repoRoot}` };
+  }
+  const loaded = loadWorktreeConfig(ws.repoRoot);
+  if (!loaded.ok && params.action !== "status") {
+    return { ok: false, error: loaded.error };
+  }
+  if (!loaded.ok) {
+    return actionStatus(ws, exec);
+  }
+  const { config } = loaded;
+  switch (params.action) {
+    case "up":
+      return actionUp(params, ws, config, exec, options);
+    case "merge":
+      return actionMerge(params, ws, config, exec, options);
+    case "down":
+      return actionDown(params, ws, config, exec, options);
+    case "status":
+      return actionStatus(ws, exec);
+    default:
+      return { ok: false, error: `unknown action: ${String(params.action)}` };
+  }
+}

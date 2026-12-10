@@ -25,6 +25,7 @@ import { runInit } from "./init.ts";
 import { parseJournalArgs, runJournal } from "./journal.ts";
 import { runTaskAction, type TaskActionParams } from "./tasks.ts";
 import { resolveWorkflow } from "./workflow.ts";
+import { runWorktreeAction, type WorktreeParams } from "./worktree.ts";
 import { fallbackWorkspace, resolveWorkspace, sanitizeSessionKey, type Workspace } from "./workspace.ts";
 
 /** 本文件所在目录（<packageRoot>/extensions/nonllis/），package 根是它的上两级。 */
@@ -221,6 +222,57 @@ export default function nonllisExtension(pi: ExtensionAPI): void {
   });
 
   /**
+   * `nonllis_worktree` 工具（任务 12-10-worktree-p2 design.md §3）：worktree 的生命周期与体检。
+   * 只在 .nonllis/worktree.json 声明的项目里有用；配置缺失时动作本身返回可读错误，
+   * 所以不按配置有无决定注册与否（否则模型连「为什么没有这个工具」都看不到）。
+   */
+  const nonllisWorktreeTool = defineTool({
+    name: "nonllis_worktree",
+    label: "nonllis worktree",
+    description: [
+      "Manage the task worktrees declared by .nonllis/worktree.json (path/branch templates + optional up/merge/down hooks).",
+      "Actions: up (create the worktree and branch, move the task dir into it, clear this session's pointer;",
+      "needs hooks.up when create is \"hook\"), merge (merge the task branch into the main checkout, then point this session at the task),",
+      "down (retire the worktree; refuses in_progress tasks, dirty worktrees and uncommitted task dirs unless force; never deletes the branch),",
+      "status (config, worktrees, checks, anomalies).",
+      "up/merge/down must run in the main checkout; the task dir moves with the branch and is never copied.",
+    ].join(" "),
+    promptSnippet: "Create/merge/tear down task worktrees",
+    promptGuidelines: [
+      "Use nonllis_worktree only when the project has .nonllis/worktree.json; otherwise use git directly.",
+      "Use nonllis_worktree up before starting a task that needs its own worktree, then start a session in the new worktree and run nonllis_task start there.",
+      "Run archive and journal in the main checkout after nonllis_worktree merge.",
+    ],
+    parameters: Type.Object({
+      action: StringEnum(["up", "merge", "down", "status"] as const),
+      task: Type.Optional(Type.String({ description: "任务目录名；省略取本会话 active 指针" })),
+      slug: Type.Optional(Type.String({ description: "显式 slug（默认由任务名去 MM-DD- 前缀推导）" })),
+      base: Type.Optional(Type.String({ description: "up 的基线分支/提交；默认主 checkout 当前分支" })),
+      force: Type.Optional(Type.Boolean({ description: "up：清空目录残留；down：允许拆 in_progress / 脏 / 未提交任务目录的 worktree，或清理未注册残留" })),
+      allow_dirty: Type.Optional(Type.Boolean({ description: "merge：允许 worktree 有未提交改动" })),
+      no_hook: Type.Optional(Type.Boolean({ description: "merge/down：跳过项目 hook，用内建 git 行为" })),
+    }),
+    async execute(_toolCallId, params, signal, _onUpdate, ctx) {
+      const activeWs = workspace ?? (root === null ? null : fallbackWorkspace(root));
+      if (activeWs === null) {
+        return {
+          isError: true,
+          content: [{ type: "text", text: "nonllis is not active in this project (no .nonllis/ directory)." }],
+          details: undefined,
+        };
+      }
+      // worktree 动作需要把 cwd 显式指到主 checkout / worktree，不能沿用 makeExecFn 的固定 cwd
+      const exec: ExecFn = (command, args, opts) => pi.exec(command, args, opts);
+      // defineTool 的类型推导把 action 推成 unknown（StringEnum 的泛型限制），这里收窄回联合类型
+      const result = await runWorktreeAction(params as WorktreeParams, activeWs, exec, { signal });
+      if (!result.ok) {
+        return { isError: true, content: [{ type: "text", text: result.error }], details: undefined };
+      }
+      return { content: [{ type: "text", text: result.text }], details: undefined };
+    },
+  });
+
+  /**
    * `/nonllis-journal` 命令（design.md §4）：用户手动记录 journal 的入口，
    * 与 nonllis_journal 工具共用 runJournal。注册放在模块级（命令不依赖 root）。
    * 结果用 ctx.ui.notify 展示（hasUI 守卫：print/JSON 模式下 notify 不可用）。
@@ -271,6 +323,7 @@ export default function nonllisExtension(pi: ExtensionAPI): void {
       // 文档：session_start 内注册工具即时生效，无需 /reload
       pi.registerTool(nonllisTaskTool);
       pi.registerTool(nonllisJournalTool);
+      pi.registerTool(nonllisWorktreeTool);
     }
     // root 为 null：只留 nonllis_init，其余不注册也不注入（完全静默）
   });

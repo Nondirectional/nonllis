@@ -12,7 +12,7 @@
 export type ExecFn = (
   command: string,
   args: string[],
-  options?: { cwd?: string; timeout?: number },
+  options?: { cwd?: string; timeout?: number; signal?: AbortSignal },
 ) => Promise<{ stdout: string; stderr: string; code: number; killed?: boolean }>;
 
 /** 每条 git 查询的超时（毫秒）。 */

@@ -80,7 +80,7 @@ export function localDate(now: Date = new Date()): string {
 }
 
 /** 按 design 固定字段顺序与格式（2 空格缩进 + 尾随换行）原子写 task.json。 */
-function writeTaskJson(file: string, task: TaskJson): void {
+export function writeTaskJson(file: string, task: TaskJson): void {
   // 用显式字面量重建对象，保证字段顺序与 design.md §2 一致（JSON.stringify 保留插入顺序）
   const ordered: TaskJson = {
     name: task.name,
