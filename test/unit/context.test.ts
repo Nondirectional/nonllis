@@ -16,6 +16,7 @@ import {
 } from "../../extensions/nonllis/context.ts";
 import type { ResolvedWorkflow } from "../../extensions/nonllis/workflow.ts";
 import { resolveWorkflow } from "../../extensions/nonllis/workflow.ts";
+import { fallbackWorkspace } from "../../extensions/nonllis/workspace.ts";
 
 /** 临时项目根脚手架。 */
 function makeRoot(): string {
@@ -60,7 +61,10 @@ function makePackageRoot(): string {
 const STATUSES = ["no_task", "planning", "in_progress"] as const;
 
 function buildState(root: string, packageRoot: string): string {
-  return buildStateSection({ root, workflow: resolveWorkflow(root, packageRoot, STATUSES) });
+  return buildStateSection({
+    ws: fallbackWorkspace(root, "test"),
+    workflow: resolveWorkflow(root, packageRoot, STATUSES),
+  });
 }
 
 describe("buildStateSection", () => {
@@ -216,13 +220,14 @@ describe("buildStartupSection", () => {
     const workflow = resolveWorkflow(root, packageRoot, STATUSES);
 
     const text = buildStartupSection(
-      root,
+      fallbackWorkspace(root),
       { branch: "main", dirty: 3 },
       { file: ".nonllis/workspace/non/journal-2.md", lines: 410, sessions: 12 },
       workflow,
     );
     expect(text).toBe(
       [
+        "Checkout: main",
         "Branch: main | dirty: 3 paths",
         "Journal: .nonllis/workspace/non/journal-2.md (410 lines, 12 sessions)",
         "Spec index: .nonllis/spec/index.md",
@@ -241,9 +246,10 @@ describe("buildStartupSection", () => {
     );
     const workflow = resolveWorkflow(root, makePackageRoot(), STATUSES);
 
-    const text = buildStartupSection(root, null, null, workflow);
+    const text = buildStartupSection(fallbackWorkspace(root), null, null, workflow);
     expect(text).toBe(
       [
+        "Checkout: main",
         "Branch: n/a | dirty: n/a paths",
         "Journal: (no journal yet)",
         "Spec index: .nonllis/spec/index.md",
@@ -304,3 +310,105 @@ function packageRootIfUnused(): string {
 
 // 引用类型确保 import 不被裁剪（ResolvedWorkflow 用于类型标注文档）
 type _Workflow = ResolvedWorkflow;
+
+// ---------------------------------------------------------------------------
+// worktree 支持（任务 12-10-worktree-p0p1：prd R5）
+// ---------------------------------------------------------------------------
+
+/** 写一个会话指针文件（相对 repoRoot 的 checkout 路径）。 */
+function writeSessionPointer(repoRoot: string, key: string, task: string, checkout = "."): void {
+  const dir = join(repoRoot, ".nonllis", "RUNTIME", "sessions");
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(
+    join(dir, `${key}.json`),
+    JSON.stringify({ task, checkout, branch: null, updated_at: "2026-12-10T00:00:00.000Z" }) + "\n",
+    "utf8",
+  );
+}
+
+/** 写一个任务目录（title/status 可指定）。 */
+function writeTask(root: string, name: string, title: string, status: string, branch: string | null = null): void {
+  const dir = join(root, ".nonllis", "tasks", name);
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(
+    join(dir, "task.json"),
+    JSON.stringify({
+      name, title, status, created_at: "2026-12-10", completed_at: null, branch, parent: null, notes: "",
+    }) + "\n",
+    "utf8",
+  );
+}
+
+describe("worktree：startup 与 state 注入（R5）", () => {
+  it("startup：worktree 的 Checkout 行带相对路径与主 checkout 名", () => {
+    const root = makeRoot();
+    cleanedDirs.push(root);
+    const wt = join(root, "..", `${root.split("/").pop()}-wt`);
+    cleanedDirs.push(wt);
+    const workflow = resolveWorkflow(root, makePackageRoot(), STATUSES);
+    const ws = { checkoutRoot: wt, repoRoot: root, isWorktree: true, sessionKey: "s1" };
+
+    const text = buildStartupSection(ws, { branch: "feat/x", dirty: 2 }, null, workflow);
+    expect(text.split("\n")[0]).toBe(`Checkout: ../${root.split("/").pop()}-wt (worktree of ${root.split("/").pop()})`);
+    expect(text).toContain("Branch: feat/x | dirty: 2 paths");
+  });
+
+  it("state：Others 行列出别的会话的任务（按任务名排序）且重复注入字节一致", () => {
+    const root = makeRoot();
+    cleanedDirs.push(root);
+    const packageRoot = makePackageRoot();
+    writeTask(root, "12-10-a", "A", "in_progress");
+    writeTask(root, "12-10-b", "B", "planning");
+    writeSessionPointer(root, "s1", "12-10-a");
+    writeSessionPointer(root, "s2", "12-10-b");
+    const ws = { checkoutRoot: root, repoRoot: root, isWorktree: false, sessionKey: "s1" };
+    const workflow = resolveWorkflow(root, packageRoot, STATUSES);
+
+    const first = buildStateSection({ ws, workflow });
+    const second = buildStateSection({ ws, workflow });
+    expect(first).toBe(second); // 注入稳定性
+    expect(first).toContain("Status: in_progress");
+    expect(first).toContain("Task: 12-10-a (A)");
+    expect(first).toContain("Others: 12-10-b (planning, main)");
+    expect(first).not.toContain("12-10-a (in_progress, main)");
+  });
+
+  it("state：任务目录只在 worktree → Task 行标出 (in worktree ...)", () => {
+    const root = makeRoot();
+    cleanedDirs.push(root);
+    const wt = join(root, "..", `${root.split("/").pop()}-wt`);
+    cleanedDirs.push(wt);
+    mkdirSync(join(wt, ".nonllis", "tasks"), { recursive: true });
+    writeTask(wt, "12-10-w", "W", "in_progress", "feat/w");
+    writeSessionPointer(root, "s1", "12-10-w", "../" + (wt.split("/").pop() ?? ""));
+
+    const workflow = resolveWorkflow(root, makePackageRoot(), STATUSES);
+    const text = buildStateSection({
+      ws: { checkoutRoot: root, repoRoot: root, isWorktree: false, sessionKey: "s1" },
+      workflow,
+    });
+    expect(text).toContain("Task: 12-10-w (W) (in worktree ../");
+    expect(text).toContain("Status: in_progress");
+  });
+});
+
+
+describe("worktree：任务目录只在主 checkout（R5）", () => {
+  it("worktree 会话的 Task 行标 (in the main checkout)", () => {
+    const root = makeRoot();
+    cleanedDirs.push(root);
+    const wt = join(root, "..", `${root.split("/").pop()}-wt`);
+    cleanedDirs.push(wt);
+    mkdirSync(join(wt, ".nonllis", "tasks"), { recursive: true });
+    writeTask(root, "12-10-mainonly", "只在主仓", "in_progress", "feat/x");
+    writeSessionPointer(root, "s1", "12-10-mainonly", ".");
+
+    const workflow = resolveWorkflow(root, makePackageRoot(), STATUSES);
+    const text = buildStateSection({
+      ws: { checkoutRoot: wt, repoRoot: root, isWorktree: true, sessionKey: "s1" },
+      workflow,
+    });
+    expect(text).toContain("Task: 12-10-mainonly (只在主仓) (in the main checkout)");
+    expect(text).toContain("Status: in_progress");
+  });
+});

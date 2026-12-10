@@ -22,6 +22,7 @@ import {
   writeFileAtomic,
   localDate,
 } from "./tasks.ts";
+import { repoLevelActionError, type Workspace } from "./workspace.ts";
 
 /** journal 条目参数：tool schema 与命令行解析后都归一成这个形状。 */
 export interface JournalParams {
@@ -465,7 +466,8 @@ function resolveTaskDir(root: string, taskName: string): string | null {
 }
 
 /** Task 行取值失败的提示（task 参数指向不存在的任务时）。 */
-function taskLineFallback(taskName: string | undefined, root: string, title: string): { task: string; error?: string } {
+function taskLineFallback(taskName: string | undefined, ws: Workspace, title: string): { task: string; error?: string } {
+  const root = ws.checkoutRoot;
   if (taskName !== undefined) {
     const dir = resolveTaskDir(root, taskName);
     if (dir === null) {
@@ -474,11 +476,11 @@ function taskLineFallback(taskName: string | undefined, root: string, title: str
     const read = readTaskJson(join(dir, "task.json"));
     return { task: read.ok ? read.task.name : taskName };
   }
-  const active = readActiveTask(root);
+  const active = readActiveTask(ws);
   if (active !== null) {
     // B2：指针指向的任务可能刚被归档（目录已移入 archive/、活区已找不到）——
     // 用同名目录在活区/归档区各找一次，找到则 Task 行仍是任务目录名（stale 指针已在 readActiveTask 清理）
-    const dir = resolveTaskDir(root, active.name);
+    const dir = active.dir ?? resolveTaskDir(root, active.name);
     if (dir !== null) {
       const read = readTaskJson(join(dir, "task.json"));
       return { task: read.ok ? read.task.name : active.name };
@@ -498,15 +500,20 @@ function taskLineFallback(taskName: string | undefined, root: string, title: str
  * 4. 追加条目（原子写）+ 重建 index.md 三个区块（原子写）。
  *
  * @param params 条目内容
- * @param root   项目根（含 `.nonllis/`）
+ * @param ws     工作区视图（checkout 根 + 主 checkout 根 + sessionKey）
  * @param exec   git 查询（commitSubject 用），运行时传 pi.exec
  */
-export async function runJournal(params: JournalParams, root: string, exec: ExecFn): Promise<JournalResult> {
+export async function runJournal(params: JournalParams, ws: Workspace, exec: ExecFn): Promise<JournalResult> {
   const title = params.title.trim();
   const summary = params.summary.trim();
   if (title === "" || summary === "") {
     return { ok: false, error: "nonllis_journal requires non-empty `title` and `summary`." };
   }
+  // 收口守卫：journal 是仓库级动作，只在主 checkout 执行（worktree 里的 journal 是分叉副本）
+  if (ws.isWorktree) {
+    return { ok: false, error: await repoLevelActionError(exec, ws, "journal", params.task) };
+  }
+  const root = ws.checkoutRoot;
 
   const dir = join(root, WORKSPACE_DIR);
   const files = listJournalFiles(dir);
@@ -540,7 +547,7 @@ export async function runJournal(params: JournalParams, root: string, exec: Exec
   if (params.task !== undefined && !isValidTaskName(params.task)) {
     return { ok: false, error: "invalid task name" };
   }
-  const fallback = taskLineFallback(params.task, root, title);
+  const fallback = taskLineFallback(params.task, ws, title);
   if (fallback.error !== undefined) {
     return { ok: false, error: `${fallback.error}. Nothing was written.` };
   }

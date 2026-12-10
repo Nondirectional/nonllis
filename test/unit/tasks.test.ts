@@ -5,20 +5,24 @@
  */
 
 import { afterEach, describe, expect, it } from "vitest";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { createHash } from "node:crypto";
+import { join, resolve } from "node:path";
 import {
   isValidTaskName,
-  readActiveTask,
+  readActiveTask as readActiveTaskRaw,
   readPointer,
   readTaskJson,
-  runTaskAction,
+  runTaskAction as runTaskActionRaw,
   validatePrd,
   writePointer,
+  type TaskActionParams,
   type TaskJson,
 } from "../../extensions/nonllis/tasks.ts";
 import type { ExecFn } from "../../extensions/nonllis/git.ts";
+import { fallbackWorkspace, relativeCheckout, resolveWorkspace, type Workspace } from "../../extensions/nonllis/workspace.ts";
+import { readAllPointers } from "../../extensions/nonllis/pointers.ts";
 
 /** 每个用例独立的临时项目根 + 假 package 根（带 prd.md 模板）。 */
 function makeRoot(): { root: string; packageRoot: string; cleanup: () => void } {
@@ -48,6 +52,26 @@ afterEach(() => {
     rmSync(cleanedDirs.pop()!, { recursive: true, force: true });
   }
 });
+
+/** 单仓测试的工作区视图（sessionKey 固定，非 worktree）。 */
+function wsFor(root: string) {
+  return fallbackWorkspace(root, "test");
+}
+
+/** 既有用例以「单根」调用；worktree 场景在专门的用例里直接传 Workspace。 */
+async function runTaskAction(
+  params: TaskActionParams,
+  root: string,
+  packageRoot: string,
+  exec: ExecFn,
+) {
+  return runTaskActionRaw(params, wsFor(root), packageRoot, exec);
+}
+
+/** 同上：以单根的 Workspace 读 active 指针。 */
+function readActiveTask(root: string) {
+  return readActiveTaskRaw(wsFor(root));
+}
 
 /** 假 exec：非 git 仓库语义（code 128），或按 cwd 决定。 */
 const notGitExec: ExecFn = async () => ({ stdout: "", stderr: "not a repo", code: 128, killed: false });
@@ -411,5 +435,405 @@ describe("validatePrd (start gate)", () => {
   it("勾选后的 acceptance item 也算真实条目", () => {
     const checked = validatePrd("# t\n\n## Requirements\n\n- real\n\n## Acceptance Criteria\n\n- [x] done\n");
     expect(checked.ok).toBe(true);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// worktree 支持（任务 12-10-worktree-p0p1：prd R2/R3/R4/R6/R7）
+// ---------------------------------------------------------------------------
+
+/** 单根临时项目 + 可选的 linked worktree，带一个按 porcelain 语义回答的假 git。 */
+interface WorktreeRepo {
+  main: string;
+  wts: string[];
+  exec: ExecFn;
+}
+
+function makeWorktreeRepo(options: {
+  worktrees?: number;
+  main?: string;
+  tracked?: string[];
+  history?: string[];
+  dirty?: Record<string, number>;
+  branches?: Record<string, string>;
+} = {}): WorktreeRepo {
+  const main = options.main ?? realpathSync(mkdtempSync(join(tmpdir(), `nonllis-test-wt-main-${process.pid}-`)));
+  mkdirSync(join(main, ".nonllis", "tasks"), { recursive: true });
+  mkdirSync(join(main, ".nonllis", "RUNTIME"), { recursive: true });
+  cleanedDirs.push(main);
+
+  const wts: string[] = [];
+  for (let i = 0; i < (options.worktrees ?? 0); i += 1) {
+    const wt = realpathSync(mkdtempSync(join(tmpdir(), `nonllis-test-wt-${i}-${process.pid}-`)));
+    mkdirSync(join(wt, ".nonllis", "tasks"), { recursive: true });
+    mkdirSync(join(wt, ".nonllis", "RUNTIME"), { recursive: true });
+    cleanedDirs.push(wt);
+    wts.push(wt);
+  }
+
+  const tracked = new Set(options.tracked ?? []);
+  const history = new Set(options.history ?? []);
+
+  const exec: ExecFn = async (_command, args, opts) => {
+    const cwd = resolve(opts?.cwd ?? main);
+    if (args[0] === "worktree" && args[1] === "list") {
+      const lines = [`worktree ${main}`, "HEAD aaa", "branch refs/heads/main", ""];
+      for (const wt of wts) {
+        lines.push(`worktree ${wt}`, "HEAD bbb", `branch refs/heads/feat/wt`, "");
+      }
+      return { stdout: lines.join("\n"), stderr: "", code: 0, killed: false };
+    }
+    if (args[0] === "rev-parse") {
+      const name = options.branches?.[cwd] ?? (cwd === main ? "main" : "feat/wt");
+      return { stdout: `${name}\n`, stderr: "", code: 0, killed: false };
+    }
+    if (args[0] === "status") {
+      const dirty = options.dirty?.[cwd] ?? 0;
+      return { stdout: Array.from({ length: dirty }, () => "M file").join("\n"), stderr: "", code: 0, killed: false };
+    }
+    if (args[0] === "ls-files") {
+      const path = args[args.length - 1];
+      return { stdout: tracked.has(path) ? `${path}\n` : "", stderr: "", code: tracked.has(path) ? 0 : 1, killed: false };
+    }
+    if (args[0] === "log") {
+      const path = args[args.length - 1];
+      return { stdout: history.has(path) ? "abc123 init\n" : "", stderr: "", code: 0, killed: false };
+    }
+    return { stdout: "", stderr: "unexpected", code: 128, killed: false };
+  };
+
+  return { main, wts, exec };
+}
+
+/** 在某个 checkout 里复制一份任务目录（模拟「任务工件随分支走」）。 */
+function copyTask(from: string, to: string, name: string): void {
+  const src = join(from, ".nonllis", "tasks", name);
+  const dest = join(to, ".nonllis", "tasks", name);
+  mkdirSync(dest, { recursive: true });
+  for (const file of readdirSync(src)) {
+    writeFileSync(join(dest, file), readFileSync(join(src, file), "utf8"), "utf8");
+  }
+}
+
+/** 用指定 checkout 建会话工作区。 */
+async function workspaceOf(repo: WorktreeRepo, checkoutRoot: string, sessionKey: string): Promise<Workspace> {
+  return resolveWorkspace(repo.exec, checkoutRoot, sessionKey);
+}
+
+async function createStartedTask(
+  repo: WorktreeRepo,
+  root: string,
+  sessionKey: string,
+  title: string,
+  slug: string,
+): Promise<string> {
+  const ws = await workspaceOf(repo, root, sessionKey);
+  await runTaskActionRaw({ action: "create", title, slug }, ws, packageRootOf(repo.main), repo.exec);
+  const name = readActiveTaskRaw(ws)!.name;
+  writeFileSync(
+    join(root, ".nonllis", "tasks", name, "prd.md"),
+    "# t\n\n## Requirements\n\n- r\n\n## Acceptance Criteria\n\n- [x] a\n",
+    "utf8",
+  );
+  await runTaskActionRaw({ action: "start", name }, ws, packageRootOf(repo.main), repo.exec);
+  return name;
+}
+
+/** 与 makeRoot() 同款的最小 package 根（prd 模板）；每次新建，避免跨用例被 afterEach 清掉。 */
+function packageRootOf(_root: string): string {
+  const packageRoot = mkdtempSync(join(tmpdir(), `nonllis-test-wt-pkg-${process.pid}-`));
+  mkdirSync(join(packageRoot, "templates"), { recursive: true });
+  writeFileSync(
+    join(packageRoot, "templates", "prd.md"),
+    "# <title>\n\n## Goal\n\n<一句话>\n\n## Requirements\n\n- \n\n## Acceptance Criteria\n\n- [ ] \n",
+    "utf8",
+  );
+  cleanedDirs.push(packageRoot);
+  return packageRoot;
+}
+
+/** 整棵目录的内容指纹（递归；守卫「零写盘」断言用，覆盖 RUNTIME 指针与所有产物）。 */
+function treeHash(dir: string): string {
+  const hash = createHash("sha256");
+  const walk = (current: string, rel: string): void => {
+    for (const entry of readdirSync(current, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+      const path = join(current, entry.name);
+      const childRel = rel === "" ? entry.name : `${rel}/${entry.name}`;
+      if (entry.isDirectory()) {
+        walk(path, childRel);
+      } else {
+        hash.update(childRel).update("\0").update(readFileSync(path));
+      }
+    }
+  };
+  if (existsSync(dir)) {
+    walk(dir, "");
+  }
+  return hash.digest("hex");
+}
+
+describe("worktree：start 收养（R3）", () => {
+  it("主仓 start 过 → worktree 里 start 返回 Adopted 并落会话指针（消除死锁）", async () => {
+    const repo = makeWorktreeRepo({ worktrees: 1 });
+    const [wt] = repo.wts;
+    const name = await createStartedTask(repo, repo.main, "s-main", "加了登录页", "login");
+
+    // 模拟任务工件随分支进入 worktree
+    copyTask(repo.main, wt, name);
+
+    const wtWs = await workspaceOf(repo, wt, "s-wt");
+    const adopted = await runTaskActionRaw({ action: "start", name }, wtWs, packageRootOf(repo.main), repo.exec);
+    expect(adopted.ok).toBe(true);
+    if (adopted.ok) {
+      expect(adopted.text).toContain(`Adopted ${name}`);
+      expect(adopted.text).toContain("Branch note: task.json records main, this checkout is on feat/wt.");
+    }
+    // 指针落在 repoRoot（主 checkout）的 sessions/ 下，指向 worktree
+    const pointerFile = join(repo.main, ".nonllis", "RUNTIME", "sessions", "s-wt.json");
+    expect(existsSync(pointerFile)).toBe(true);
+    const pointer = JSON.parse(readFileSync(pointerFile, "utf8"));
+    expect(pointer.task).toBe(name);
+    expect(pointer.checkout).toBe(relativeCheckout(repo.main, wt));
+    expect(pointer.branch).toBe("feat/wt");
+    // task.json.branch 不被收养覆写
+    expect(readTaskJson(join(wt, ".nonllis", "tasks", name, "task.json")).ok).toBe(true);
+    const inWt = readTaskJson(join(wt, ".nonllis", "tasks", name, "task.json"));
+    expect(inWt.ok && inWt.task.branch).toBe("main");
+  });
+
+  it("同一任务已被别的会话持有 → 收养成功 + Note 指出对方会话", async () => {
+    const repo = makeWorktreeRepo({ worktrees: 1 });
+    const [wt] = repo.wts;
+    const name = await createStartedTask(repo, repo.main, "s-main", "t", "t1");
+    copyTask(repo.main, wt, name);
+    await runTaskActionRaw({ action: "start", name }, await workspaceOf(repo, wt, "s-wt"), packageRootOf(repo.main), repo.exec);
+
+    const second = await runTaskActionRaw(
+      { action: "start", name },
+      await workspaceOf(repo, wt, "s-wt2"),
+      packageRootOf(repo.main),
+      repo.exec,
+    );
+    expect(second.ok).toBe(true);
+    if (second.ok) expect(second.text).toContain("also active in session s-main");
+  });
+
+  it("已完成任务收养仍报错（不改变语义）", async () => {
+    const repo = makeWorktreeRepo();
+    const name = await createStartedTask(repo, repo.main, "s-main", "t", "t2");
+    const ws = await workspaceOf(repo, repo.main, "s-main");
+    // 手工把状态改成 completed（模拟历史任务）
+    const file = join(repo.main, ".nonllis", "tasks", name, "task.json");
+    const json = JSON.parse(readFileSync(file, "utf8"));
+    writeFileSync(file, JSON.stringify({ ...json, status: "completed" }), "utf8");
+    const result = await runTaskActionRaw({ action: "start", name }, ws, packageRootOf(repo.main), repo.exec);
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error).toContain("already completed");
+  });
+});
+
+describe("worktree：收口守卫（R4）", () => {
+  it("worktree 内 archive → ok:false，文案给主 checkout，盘上零变化", async () => {
+    const repo = makeWorktreeRepo({ worktrees: 1 });
+    const [wt] = repo.wts;
+    const name = await createStartedTask(repo, repo.main, "s-main", "t", "guarded");
+    copyTask(repo.main, wt, name);
+
+    const wtWs = await workspaceOf(repo, wt, "s-wt");
+    // 守卫若在判断前碰了指针，写的是 repoRoot 的 RUNTIME；两棵树都要哈希
+    const beforeWt = treeHash(join(wt, ".nonllis"));
+    const beforeMain = treeHash(join(repo.main, ".nonllis"));
+    const result = await runTaskActionRaw({ action: "archive", name }, wtWs, packageRootOf(repo.main), repo.exec);
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.error).toContain("repo-level action");
+      expect(result.error).toContain(repo.main);
+      expect(result.error).toContain("into main");
+    }
+    expect(existsSync(join(wt, ".nonllis", "tasks", name))).toBe(true);
+    expect(treeHash(join(wt, ".nonllis"))).toBe(beforeWt);
+    expect(treeHash(join(repo.main, ".nonllis"))).toBe(beforeMain);
+  });
+
+  it("主仓 archive 但目录只在 worktree → 提示先合流，不搬副本", async () => {
+    const repo = makeWorktreeRepo({ worktrees: 1 });
+    const [wt] = repo.wts;
+    // 任务只在 worktree 里（main 侧没有目录）
+    const wtWs = await workspaceOf(repo, wt, "s-wt");
+    await runTaskActionRaw({ action: "create", title: "wt only", slug: "wt-only" }, wtWs, packageRootOf(repo.main), repo.exec);
+    const name = readActiveTaskRaw(wtWs)!.name;
+
+    const mainWs = await workspaceOf(repo, repo.main, "s-main");
+    const result = await runTaskActionRaw({ action: "archive", name }, mainWs, packageRootOf(repo.main), repo.exec);
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.error).toContain("Found it in worktree");
+      expect(result.error).toContain("git merge --no-ff feat/wt");
+    }
+    expect(existsSync(join(repo.main, ".nonllis", "tasks", name))).toBe(false);
+  });
+});
+
+describe("worktree：status doctor（R7）", () => {
+  it("双副本且均未跟踪 → 报 duplicate / untracked / 无历史；修复后 anomalies 为空", async () => {
+    const name = "12-10-sales";
+    const repo = makeWorktreeRepo({
+      worktrees: 1,
+      tracked: [],
+      history: [],
+      dirty: {},
+    });
+    const [wt] = repo.wts;
+    for (const root of [repo.main, wt]) {
+      const dir = join(root, ".nonllis", "tasks", name);
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(
+        join(dir, "task.json"),
+        JSON.stringify({
+          name, title: "sales", status: "in_progress",
+          created_at: "2026-12-10", completed_at: null,
+          branch: root === repo.main ? "main" : "feat/wt", parent: null, notes: "",
+        }) + "\n",
+        "utf8",
+      );
+    }
+
+    const mainWs = await workspaceOf(repo, repo.main, "s-main");
+    const broken = await runTaskActionRaw({ action: "status" }, mainWs, packageRootOf(repo.main), repo.exec);
+    expect(broken.ok).toBe(true);
+    if (broken.ok) {
+      expect(broken.text).toContain("checkouts:");
+      expect(broken.text).toContain("duplicate task dir: 12-10-sales");
+      expect(broken.text).toContain("task.json differs: branch");
+      expect(broken.text).toContain("untracked task dir:");
+      expect(broken.text).toContain("in_progress without any pointer: 12-10-sales");
+      expect(broken.text).toContain("task dir not in any branch history:");
+    }
+
+    // 修复：删掉 worktree 副本、把主仓副本标记为已跟踪且有历史、建立指针
+    rmSync(join(wt, ".nonllis", "tasks", name), { recursive: true, force: true });
+    const fixed = makeWorktreeRepo({ worktrees: 0, main: repo.main, tracked: [`.nonllis/tasks/${name}`], history: [`.nonllis/tasks/${name}`] });
+    // 复用同一份目录内容：把 main 指向 fixed 的假 git
+    const fixedWs = await workspaceOf(fixed, repo.main, "s-main");
+    await runTaskActionRaw({ action: "start", name }, fixedWs, packageRootOf(repo.main), fixed.exec);
+    const healthy = await runTaskActionRaw({ action: "status" }, fixedWs, packageRootOf(repo.main), fixed.exec);
+    expect(healthy.ok).toBe(true);
+    if (healthy.ok) {
+      expect(healthy.text).toContain("anomalies:\n  none");
+    }
+  });
+});
+
+describe("worktree：list / current（R6）", () => {
+  it("list 标本会话 *、标别的会话、给出 Worktrees 段", async () => {
+    const repo = makeWorktreeRepo({ worktrees: 1 });
+    const [wt] = repo.wts;
+    const a = await createStartedTask(repo, repo.main, "s1", "任务 A", "ta");
+    const b = await createStartedTask(repo, repo.main, "s2", "任务 B", "tb");
+    // 让 wt 里也有一个任务目录（模拟并行开发）
+    copyTask(repo.main, wt, b);
+
+    const list = await runTaskActionRaw({ action: "list" }, await workspaceOf(repo, repo.main, "s1"), packageRootOf(repo.main), repo.exec);
+    expect(list.ok).toBe(true);
+    if (!list.ok) return;
+    const lines = list.text.split("\n");
+    const aLine = lines.find((line) => line.startsWith("* ") && line.includes(a)) ?? "";
+    const bLine = lines.find((line) => line.startsWith("  ") && line.includes(`  ${b}  `)) ?? "";
+    expect(aLine).not.toBe("");
+    expect(bLine).toContain("(session s2)");
+    expect(list.text).toContain("Worktrees:");
+    expect(list.text).toContain(relativeCheckout(repo.main, wt));
+  });
+
+  it("finish 只清本会话指针，别的会话指针不动", async () => {
+    const repo = makeWorktreeRepo();
+    const a = await createStartedTask(repo, repo.main, "s1", "A", "fa");
+    const b = await createStartedTask(repo, repo.main, "s2", "B", "fb");
+    // 两个会话各自指自己的任务
+    const s1 = await workspaceOf(repo, repo.main, "s1");
+    const s2 = await workspaceOf(repo, repo.main, "s2");
+    await runTaskActionRaw({ action: "start", name: a }, s1, packageRootOf(repo.main), repo.exec);
+    await runTaskActionRaw({ action: "start", name: b }, s2, packageRootOf(repo.main), repo.exec);
+
+    const finished = await runTaskActionRaw({ action: "finish" }, s1, packageRootOf(repo.main), repo.exec);
+    expect(finished.ok).toBe(true);
+    expect(readActiveTaskRaw(s1)).toBeNull();
+    expect(readActiveTaskRaw(s2)?.name).toBe(b);
+    expect(readAllPointers(repo.main).map((p) => p.key)).toEqual(["s2"]);
+  });
+});
+
+
+describe("worktree：AC2 收养后的状态与幂等（R3）", () => {
+  it("同一会话重复 start → Started 且不改指针", async () => {
+    const repo = makeWorktreeRepo();
+    const name = await createStartedTask(repo, repo.main, "s1", "t", "idem");
+    const pointerFile = join(repo.main, ".nonllis", "RUNTIME", "sessions", "s1.json");
+    const before = readFileSync(pointerFile, "utf8");
+    const again = await runTaskActionRaw(
+      { action: "start", name },
+      await workspaceOf(repo, repo.main, "s1"),
+      packageRootOf(repo.main),
+      repo.exec,
+    );
+    expect(again.ok).toBe(true);
+    if (again.ok) expect(again.text).toContain("pointer unchanged");
+    expect(readFileSync(pointerFile, "utf8")).toBe(before);
+  });
+
+  it("收养者再次读取仍为 in_progress（注入的输入正确）", async () => {
+    const repo = makeWorktreeRepo({ worktrees: 1 });
+    const [wt] = repo.wts;
+    const name = await createStartedTask(repo, repo.main, "s-main", "t", "adopted");
+    copyTask(repo.main, wt, name);
+    await runTaskActionRaw({ action: "start", name }, await workspaceOf(repo, wt, "s-wt"), packageRootOf(repo.main), repo.exec);
+
+    const reread = await workspaceOf(repo, wt, "s-wt");
+    expect(readActiveTaskRaw(reread)?.name).toBe(name);
+    expect(readActiveTaskRaw(reread)?.stale).toBe(false);
+  });
+});
+
+describe("worktree：AC4 list 双会话同一任务", () => {
+  it("本会话标 *，同一行的对方标 (session …)", async () => {
+    const repo = makeWorktreeRepo();
+    const name = await createStartedTask(repo, repo.main, "s1", "共享", "shared");
+    await runTaskActionRaw(
+      { action: "start", name },
+      await workspaceOf(repo, repo.main, "s2"),
+      packageRootOf(repo.main),
+      repo.exec,
+    );
+    const list = await runTaskActionRaw(
+      { action: "list" },
+      await workspaceOf(repo, repo.main, "s1"),
+      packageRootOf(repo.main),
+      repo.exec,
+    );
+    expect(list.ok).toBe(true);
+    if (!list.ok) return;
+    const line = list.text.split("\n").find((row) => row.startsWith("* ") && row.includes(name)) ?? "";
+    expect(line).toContain("(session s2)");
+  });
+});
+
+describe("worktree：status 指针异常（R7）", () => {
+  it("指针指向不存在的任务目录 → pointer target missing", async () => {
+    const repo = makeWorktreeRepo();
+    const dir = join(repo.main, ".nonllis", "RUNTIME", "sessions");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(
+      join(dir, "s1.json"),
+      JSON.stringify({ task: "12-99-ghost", checkout: ".", branch: null, updated_at: "2026-12-10T00:00:00.000Z" }) + "\n",
+      "utf8",
+    );
+    const status = await runTaskActionRaw(
+      { action: "status" },
+      await workspaceOf(repo, repo.main, "s1"),
+      packageRootOf(repo.main),
+      repo.exec,
+    );
+    expect(status.ok).toBe(true);
+    if (status.ok) expect(status.text).toContain("pointer target missing: session s1 → 12-99-ghost");
   });
 });

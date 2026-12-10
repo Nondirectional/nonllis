@@ -25,6 +25,7 @@ import { runInit } from "./init.ts";
 import { parseJournalArgs, runJournal } from "./journal.ts";
 import { runTaskAction, type TaskActionParams } from "./tasks.ts";
 import { resolveWorkflow } from "./workflow.ts";
+import { fallbackWorkspace, resolveWorkspace, sanitizeSessionKey, type Workspace } from "./workspace.ts";
 
 /** 本文件所在目录（<packageRoot>/extensions/nonllis/），package 根是它的上两级。 */
 const MODULE_DIR = dirname(fileURLToPath(import.meta.url));
@@ -35,6 +36,8 @@ const WORKFLOW_STATUSES = ["no_task", "planning", "in_progress"] as const;
 
 /** 会话内共享的可变状态：root 为 null 表示本会话未启用 nonllis。 */
 let root: string | null = null;
+/** 工作区视图（checkout 根 + 主工作树 + sessionKey）；session_start 时解析，工具调用复用。 */
+let workspace: Workspace | null = null;
 /** 首轮标记：session_start 置 true，首轮 before_agent_start 用掉（F4：reload/new/resume 会重置）。 */
 let firstTurn = false;
 
@@ -91,9 +94,11 @@ export default function nonllisExtension(pi: ExtensionAPI): void {
     description: [
       "Manage the nonllis task lifecycle for this project (.nonllis/tasks/).",
       "Actions: create (make task dir + prd.md template, set active; needs title),",
-      "start (gate: prd.md must contain real Requirements and Acceptance Criteria; sets in_progress, records branch),",
-      "finish (clear the active-task pointer), archive (mark completed, move to tasks/archive/YYYY-MM/),",
-      "list (tasks newest first, * marks active), current (show the active task).",
+      "start (gate: prd.md must contain real Requirements and Acceptance Criteria; sets in_progress, records branch;",
+      "adopts an already in_progress task when this session has no pointer),",
+      "finish (clear this session's active-task pointer), archive (mark completed, move to tasks/archive/YYYY-MM/;",
+      "main checkout only), list (tasks newest first, * marks this session's task; cross-checkout view),",
+      "current (show this session's active task), status (doctor: checkouts, tasks, pointers, anomalies across worktrees).",
     ].join(" "),
     promptSnippet: "Create/start/finish/archive/list nonllis tasks",
     promptGuidelines: [
@@ -101,7 +106,7 @@ export default function nonllisExtension(pi: ExtensionAPI): void {
       "Use nonllis_task with action start only after the user has approved prd.md.",
     ],
     parameters: Type.Object({
-      action: StringEnum(["create", "start", "finish", "archive", "list", "current"] as const),
+      action: StringEnum(["create", "start", "finish", "archive", "list", "current", "status"] as const),
       title: Type.Optional(Type.String({ description: "create 时必填：任务标题" })),
       name: Type.Optional(
         Type.String({ description: "start/finish/archive 的目标任务目录名；finish/current 可省略（取 active）" }),
@@ -112,7 +117,8 @@ export default function nonllisExtension(pi: ExtensionAPI): void {
 
     async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
       // 工具只在 root 确立后才注册，这里理论上必非 null；防御性兜底
-      if (root === null) {
+      const activeWs = workspace ?? (root === null ? null : fallbackWorkspace(root));
+      if (activeWs === null) {
         return {
           isError: true,
           content: [{ type: "text", text: "nonllis is not active in this project (no .nonllis/ directory)." }],
@@ -121,7 +127,7 @@ export default function nonllisExtension(pi: ExtensionAPI): void {
       }
       // StringEnum 返回 pi-schema 的 Schema 而非 typebox TSchema，params 的联合类型
       // 推断不出精确字面量；运行时已有 schema 校验，这里收窄一次即可
-      const result = await runTaskAction(params as TaskActionParams, root, PACKAGE_ROOT, makeExecFn(pi.exec, ctx.cwd));
+      const result = await runTaskAction(params as TaskActionParams, activeWs, PACKAGE_ROOT, makeExecFn(pi.exec, ctx.cwd));
       if (!result.ok) {
         // design.md §3.5：错误返回 isError 结果，不抛异常
         return {
@@ -198,14 +204,15 @@ export default function nonllisExtension(pi: ExtensionAPI): void {
     }),
     async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
       // 工具只在 root 确立后才注册，这里理论上必非 null；防御性兜底
-      if (root === null) {
+      const activeWs = workspace ?? (root === null ? null : fallbackWorkspace(root));
+      if (activeWs === null) {
         return {
           isError: true,
           content: [{ type: "text", text: "nonllis is not active in this project (no .nonllis/ directory)." }],
           details: undefined,
         };
       }
-      const result = await runJournal(params, root, makeExecFn(pi.exec, ctx.cwd));
+      const result = await runJournal(params, activeWs, makeExecFn(pi.exec, ctx.cwd));
       if (!result.ok) {
         return { isError: true, content: [{ type: "text", text: result.error }], details: undefined };
       }
@@ -231,7 +238,12 @@ export default function nonllisExtension(pi: ExtensionAPI): void {
         if (ctx.hasUI) ctx.ui.notify("nonllis is not active here (no .nonllis/ directory). Run /nonllis-init first.", "error");
         return;
       }
-      const result = await runJournal(parsed.params, projectRoot, makeExecFn(pi.exec, ctx.cwd));
+      const commandWs = await resolveWorkspace(
+        makeExecFn(pi.exec, ctx.cwd),
+        projectRoot,
+        sanitizeSessionKey(ctx.sessionManager.getSessionId()),
+      );
+      const result = await runJournal(parsed.params, commandWs, makeExecFn(pi.exec, ctx.cwd));
       if (ctx.hasUI) {
         ctx.ui.notify(result.ok ? result.text : result.error, result.ok ? "info" : "error");
       }
@@ -244,6 +256,14 @@ export default function nonllisExtension(pi: ExtensionAPI): void {
     // F4：session_start 在 startup/reload/new/resume/fork 时都会触发，
     // 首轮标记在这里重置；/new 之后首轮注入能重新出现。
     firstTurn = root !== null;
+    // 双根解析：checkout 根（当前目录所在工作区）+ 主工作树（仓库级状态的家）；失败降级为单根
+    workspace = root === null
+      ? null
+      : await resolveWorkspace(
+          makeExecFn(pi.exec, ctx.cwd),
+          root,
+          sanitizeSessionKey(ctx.sessionManager.getSessionId()),
+        );
     // nonllis_init 无条件注册（design.md §3.2/§3.6）：未 init 的项目里模型也要能调它——
     // 否则「把项目接上 nonllis」这种自主初始化在 run 中没有入口。执行时以 ctx.cwd 为项目根。
     pi.registerTool(nonllisInitTool);
@@ -260,11 +280,12 @@ export default function nonllisExtension(pi: ExtensionAPI): void {
     if (root === null) {
       return;
     }
+    const ws = workspace ?? fallbackWorkspace(root);
 
     // 1) 解析 workflow：项目覆盖优先，回退 package 内置；缺块由 context 可见报错
     const workflow = resolveWorkflow(root, PACKAGE_ROOT, WORKFLOW_STATUSES);
     // 2) 每轮状态段（sections 每轮从空开始，必须每轮重新赋值——F1）
-    const state = buildStateSection({ root, workflow });
+    const state = buildStateSection({ ws, workflow });
 
     const sections = event.systemPromptOptions.sections;
     sections.nonllis_state = state;
@@ -273,8 +294,9 @@ export default function nonllisExtension(pi: ExtensionAPI): void {
     if (firstTurn) {
       const exec = makeExecFn(pi.exec, ctx.cwd);
       const [branchName, dirty] = await Promise.all([branch(exec, root), dirtyCount(exec, root)]);
-      const journalInfo = readJournalInfo(root);
-      sections.nonllis_startup = buildStartupSection(root, { branch: branchName, dirty }, journalInfo, workflow);
+      // journal 是仓库级状态：worktree 里读到的是分叉副本，统一读主 checkout（prd R5）
+      const journalInfo = readJournalInfo(ws.repoRoot);
+      sections.nonllis_startup = buildStartupSection(ws, { branch: branchName, dirty }, journalInfo, workflow);
       firstTurn = false;
     }
   });

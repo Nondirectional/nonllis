@@ -12,8 +12,10 @@
  */
 
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
-import { readActiveTask, readTaskJson, TASKS_DIR } from "./tasks.ts";
+import { dirname, join, sep } from "node:path";
+import { readAllPointers } from "./pointers.ts";
+import { readActiveTask, readTaskJson, TASKS_DIR, taskDir } from "./tasks.ts";
+import { checkoutRelPath, relativeCheckout, repoName, type Workspace } from "./workspace.ts";
 import type { ResolvedWorkflow } from "./workflow.ts";
 
 /** 任务目录里可能出现的产物（design.md §2：prd/design 可选，research/ 可选）。 */
@@ -43,8 +45,8 @@ export function buildWarning(lines: string[]): string {
 
 /** 供 buildStateSection 使用的输入。 */
 export interface StateInput {
-  /** 项目根（含 `.nonllis/`）。 */
-  root: string;
+  /** 一次会话的工作区视图（checkout 根 + 主 checkout 根 + sessionKey）。 */
+  ws: Workspace;
   /** 已解析的 workflow（来自 resolveWorkflow）。 */
   workflow: ResolvedWorkflow;
 }
@@ -65,21 +67,24 @@ export interface StateInput {
  * active 任务的 task.json 损坏 → 返回 [nonllis-warning] 段而不是状态段。
  */
 export function buildStateSection(input: StateInput): string {
-  const { root, workflow } = input;
-  const active = readActiveTask(root);
+  const { ws, workflow } = input;
+  const active = readActiveTask(ws);
 
   // 指针 stale：readActiveTask 已删掉指针，这里把这件事说给模型听（design.md §9），
   // 状态按 no_task 继续，不算损坏
   const staleCleared = active !== null && active.stale ? active.name : null;
+  // 指针失效但任务其实活在别的 checkout（worktree）→ 只在本 checkout 视为无任务，不谎称已清理
+  const staleShared = active !== null && active.stale && active.sharedElsewhere === true;
 
   // 确定当前状态；active 任务的数据损坏则整段降级为 warning（design 原则 5：可见降级）
   let status: string;
   let taskName: string | null = null;
   let taskTitle: string | null = null;
-  if (active === null || active.stale) {
+  let taskDirPath: string | null = null;
+  if (active === null || active.stale || active.dir === null) {
     status = "no_task";
   } else {
-    const read = readTaskJson(join(root, TASKS_DIR, active.name, "task.json"));
+    const read = readTaskJson(join(active.dir, "task.json"));
     if (!read.ok) {
       return buildWarning([
         `Active task ${active.name} is broken: ${read.problem}`,
@@ -89,18 +94,24 @@ export function buildStateSection(input: StateInput): string {
     status = read.task.status;
     taskName = read.task.name;
     taskTitle = read.task.title;
+    taskDirPath = active.dir;
   }
 
-  // Artifacts：任务目录实际存在的产物文件/目录
+  // Artifacts：任务目录实际存在的产物文件/目录（任务目录可能在别的 checkout）
   const artifacts: string[] = [];
-  if (taskName !== null) {
-    const dir = join(root, TASKS_DIR, taskName);
+  if (taskName !== null && taskDirPath !== null) {
     for (const artifactName of ARTIFACT_NAMES) {
-      if (existsSync(join(dir, artifactName))) {
+      if (existsSync(join(taskDirPath, artifactName))) {
         artifacts.push(artifactName);
       }
     }
   }
+
+  // 任务目录不在本 checkout 时标出它实际所在的 checkout（worktree 支持，prd R5）
+  const taskCheckoutRel =
+    taskDirPath === null || taskDirPath.startsWith(ws.checkoutRoot + sep)
+      ? null
+      : relativeCheckout(ws.repoRoot, dirname(dirname(dirname(taskDirPath))));
 
   // Next 行 + 面包屑正文来自 workflow.md 的当前状态块；缺块可见报错，不静默兜底
   const block = workflow.blocks.get(status);
@@ -111,11 +122,25 @@ export function buildStateSection(input: StateInput): string {
 
   const lines: string[] = [];
   if (staleCleared !== null) {
-    lines.push(`Stale pointer cleared: ${staleCleared}`);
+    lines.push(
+      staleShared
+        ? `Stale pointer ignored: ${staleCleared} (its task directory lives in another checkout)`
+        : `Stale pointer cleared: ${staleCleared}`,
+    );
   }
   lines.push(`Status: ${status}`);
   if (taskName !== null && taskTitle !== null) {
-    lines.push(`Task: ${taskName} (${taskTitle})`);
+    const where =
+      taskCheckoutRel === null
+        ? ""
+        : taskCheckoutRel === "."
+          ? " (in the main checkout)"
+          : ` (in worktree ${taskCheckoutRel})`;
+    lines.push(`Task: ${taskName} (${taskTitle})${where}`);
+  }
+  const others = buildOthersLine(ws, taskName);
+  if (others !== null) {
+    lines.push(others);
   }
   if (artifacts.length > 0) {
     lines.push(`Artifacts: ${artifacts.join(", ")}`);
@@ -135,6 +160,38 @@ export function buildStateSection(input: StateInput): string {
   }
 
   return lines.join("\n").trimEnd() + "\n";
+}
+
+/**
+ * `Others:` 行——其他会话正在做的任务（只读视图，prd R5）。
+ * 排序键固定（任务名），最多 3 条；任务目录读不到（已归档/已被删）不列入，由 `status` 报 anomaly。
+ */
+function buildOthersLine(ws: Workspace, ownTask: string | null): string | null {
+  const rows: { task: string; status: string; checkout: string }[] = [];
+  const seen = new Set<string>();
+  for (const entry of readAllPointers(ws.repoRoot)) {
+    if (entry.key === ws.sessionKey || entry.pointer.task === ownTask || seen.has(entry.pointer.task)) {
+      continue;
+    }
+    const dir = taskDir(join(ws.repoRoot, entry.pointer.checkout), entry.pointer.task);
+    const read = readTaskJson(join(dir, "task.json"));
+    if (!read.ok) {
+      continue;
+    }
+    seen.add(entry.pointer.task);
+    rows.push({ task: entry.pointer.task, status: read.task.status, checkout: entry.pointer.checkout });
+  }
+  if (rows.length === 0) {
+    return null;
+  }
+  rows.sort((a, b) => a.task.localeCompare(b.task));
+  const shown = rows
+    .slice(0, 3)
+    .map((row) => `${row.task} (${row.status}, ${row.checkout === "." ? "main" : row.checkout})`);
+  if (rows.length > 3) {
+    shown.push(`+${rows.length - 3} more`);
+  }
+  return `Others: ${shown.join(", ")}`;
 }
 
 /** 取文本第一个非空行（`Next:` 行的来源）。 */
@@ -169,28 +226,32 @@ function formatJournalLine(info: JournalInfo | null): string {
  * 构造首轮注入的 startup 段。
  *
  * 形态（design.md §3.3）：
+ *   Checkout: main | <worktree 相对路径> (worktree of <repo 目录名>)
  *   Branch: <branch> | dirty: <n> paths
  *   Journal: .nonllis/workspace/non/journal-N.md (<lines> lines, <sessions> sessions)
  *   Spec index: .nonllis/spec/index.md
  *   Workflow: package default | .nonllis/workflow.md
  *
- * @param root        项目根（决定 journal/spec 的相对路径展示）
+ * @param ws          工作区视图（决定 Checkout 行；非 git / 主仓时只有一行 main）
  * @param gitInfo     branch/dirty 查询结果；null（非 git 仓库）时显示 n/a
- * @param journalInfo journal 统计；null（还没建 journal）时显示 (no journal yet)
+ * @param journalInfo journal 统计（调用方传 **repoRoot** 的统计）；null（还没建 journal）时显示 (no journal yet)
  * @param workflow    已解析的 workflow（决定 Workflow 行显示内置还是项目覆盖）
  */
 export function buildStartupSection(
-  root: string,
+  ws: Workspace,
   gitInfo: { branch: string | null; dirty: number | null } | null,
   journalInfo: JournalInfo | null,
   workflow: ResolvedWorkflow,
 ): string {
-  void root; // 保留参数：路径常量当前按 design 固定，未来如需按 root 定制可启用
   const branchText = gitInfo?.branch ?? N_A;
   const dirtyText = gitInfo?.dirty ?? N_A;
   const source = workflow.source === "project" ? ".nonllis/workflow.md" : "package default";
+  const checkout = ws.isWorktree
+    ? `${checkoutRelPath(ws)} (worktree of ${repoName(ws)})`
+    : "main";
 
   return [
+    `Checkout: ${checkout}`,
     `Branch: ${branchText} | dirty: ${dirtyText} paths`,
     `Journal: ${formatJournalLine(journalInfo)}`,
     `Spec index: ${SPEC_INDEX}`,

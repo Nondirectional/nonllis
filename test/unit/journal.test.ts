@@ -5,12 +5,29 @@
  */
 
 import { afterEach, describe, expect, it } from "vitest";
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { runJournal, parseJournalArgs } from "../../extensions/nonllis/journal.ts";
+import { runJournal as runJournalRaw, parseJournalArgs } from "../../extensions/nonllis/journal.ts";
 import { readJournalInfo } from "../../extensions/nonllis/context.ts";
+import { fallbackWorkspace } from "../../extensions/nonllis/workspace.ts";
 import type { ExecFn } from "../../extensions/nonllis/git.ts";
+
+/** 单仓测试的工作区视图（sessionKey 固定，非 worktree）。 */
+function wsFor(root: string) {
+  return fallbackWorkspace(root, "test");
+}
+
+/** 既有用例以「单根」调用；worktree 场景在专门的用例里直接传 Workspace。 */
+async function runJournal(
+  params: Parameters<typeof runJournalRaw>[0],
+  root: string,
+  exec: ExecFn,
+) {
+  return runJournalRaw(params, wsFor(root), exec);
+}
 
 /** 每个用例独立的临时项目根（预置 init 骨架：workspace + journal-1.md + index.md）。 */
 function makeRoot(): { root: string } {
@@ -631,3 +648,53 @@ describe("parseJournalArgs（命令行解析）", () => {
     expect(parseJournalArgs("-t").ok).toBe(false);
   });
 });
+
+describe("worktree 收口守卫（任务 12-10-worktree-p0p1 R4）", () => {
+  it("worktree 内 journal → ok:false，文案给主 checkout，盘上零写盘", async () => {
+    const { root } = makeRoot();
+    cleanedDirs.push(root);
+    const journalFile = join(root, ".nonllis", "workspace", "non", "journal-1.md");
+    const indexFile = join(root, ".nonllis", "workspace", "non", "index.md");
+    const beforeTree = treeHash(join(root, ".nonllis"));
+
+    // 真实的 repoRoot 临时目录：worktree 会话写 repoRoot 的 RUNTIME 也必须被零写盘断言覆盖
+    const repoRoot = mkdtempSync(join(tmpdir(), `nonllis-test-journal-main-${process.pid}-`));
+    cleanedDirs.push(repoRoot);
+    mkdirSync(join(repoRoot, ".nonllis", "RUNTIME"), { recursive: true });
+    const beforeRoot = treeHash(join(repoRoot, ".nonllis"));
+    const ws = { checkoutRoot: root, repoRoot, isWorktree: true, sessionKey: "s" };
+    const result = await runJournalRaw({ title: "t", summary: "s" }, ws, notGitExec);
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.error).toContain("repo-level action");
+      expect(result.error).toContain(repoRoot);
+      expect(result.error).toContain("/nonllis-journal");
+    }
+    expect(treeHash(join(root, ".nonllis"))).toBe(beforeTree);
+    expect(treeHash(join(repoRoot, ".nonllis"))).toBe(beforeRoot);
+    expect(readFileSync(journalFile, "utf8")).toContain("# Journal - non (Part 1)");
+    expect(existsSync(join(root, ".nonllis", "workspace", "non", "journal-2.md"))).toBe(false);
+  });
+});
+
+
+/** 整棵目录的内容指纹（守卫「零写盘」断言用）。 */
+function treeHash(dir: string): string {
+  const hash = createHash("sha256");
+  const walk = (current: string, rel: string): void => {
+    for (const entry of readdirSync(current, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+      const path = join(current, entry.name);
+      const childRel = rel === "" ? entry.name : `${rel}/${entry.name}`;
+      if (entry.isDirectory()) {
+        walk(path, childRel);
+      } else {
+        hash.update(childRel).update("\0").update(readFileSync(path));
+      }
+    }
+  };
+  if (existsSync(dir)) {
+    walk(dir, "");
+  }
+  return hash.digest("hex");
+}
