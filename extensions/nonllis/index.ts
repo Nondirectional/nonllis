@@ -1,0 +1,281 @@
+/**
+ * index.ts — nonllis 扩展入口（design.md §3.2）。
+ *
+ * 职责只有四件：
+ * 1. `session_start`：定位项目根；无条件注册 `nonllis_init`（未 init 项目也要能调），
+ *    root 非 null 时再注册 `nonllis_task` / `nonllis_journal` 并置 firstTurn 标记
+ *    （reload/new/resume 都会触发本事件，标记随之重置——design-notes F4）。
+ * 2. `before_agent_start`：每轮重算并赋值 `sections.nonllis_state`（sections 每轮从空开始，
+ *    必须每轮重新赋值——design-notes F1）；首轮额外赋值 `sections.nonllis_startup`。
+ * 3. 模块级注册 `/nonllis-journal` 命令（不依赖 root，未 init 时提示先跑 init）。
+ * 4. 定义三个 tool；业务逻辑分别在 init.ts / tasks.ts / journal.ts，git 查询经注入的 exec 走 pi.exec。
+ *
+ * 硬约束：section 值是裸文本，不包 XML 标签（F3）——pi 会按 key 名自动包裹。
+ */
+
+import { defineTool, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { StringEnum } from "@earendil-works/pi-ai";
+import { Type } from "typebox";
+import { statSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { buildStateSection, buildStartupSection, readJournalInfo } from "./context.ts";
+import { branch, dirtyCount, type ExecFn } from "./git.ts";
+import { runInit } from "./init.ts";
+import { parseJournalArgs, runJournal } from "./journal.ts";
+import { runTaskAction, type TaskActionParams } from "./tasks.ts";
+import { resolveWorkflow } from "./workflow.ts";
+
+/** 本文件所在目录（<packageRoot>/extensions/nonllis/），package 根是它的上两级。 */
+const MODULE_DIR = dirname(fileURLToPath(import.meta.url));
+const PACKAGE_ROOT = resolve(MODULE_DIR, "..", "..");
+
+/** 每轮关心的 workflow 状态块集合（design.md §3.3）。 */
+const WORKFLOW_STATUSES = ["no_task", "planning", "in_progress"] as const;
+
+/** 会话内共享的可变状态：root 为 null 表示本会话未启用 nonllis。 */
+let root: string | null = null;
+/** 首轮标记：session_start 置 true，首轮 before_agent_start 用掉（F4：reload/new/resume 会重置）。 */
+let firstTurn = false;
+
+/**
+ * 从 dir 逐级向上查找第一个含 `.nonllis/` 的目录。
+ * 以 `.nonllis` 目录存在为准，不看 `.pi`——避免撞上全局配置目录（沿用 Trellis 的教训）。
+ */
+export function findRoot(dir: string): string | null {
+  let current = resolve(dir);
+  // parent === self 说明已到文件系统根
+  for (;;) {
+    // M5：只认目录。`.nonllis` 若是普通文件（误创建/残留），existsSync 会误判为已 init，
+    // 这里 stat 失败或非目录都视为不存在，继续向上找
+    if (isDirectory(join(current, ".nonllis"))) {
+      return current;
+    }
+    const parent = dirname(current);
+    if (parent === current) {
+      return null;
+    }
+    current = parent;
+  }
+}
+
+/** 路径存在且是目录；stat 抛错（不存在/无权限）返回 false。 */
+function isDirectory(path: string): boolean {
+  try {
+    return statSync(path).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * 把 pi.exec 适配成 git.ts 需要的 ExecFn：固定 cwd 为项目根，透传 timeout。
+ * 每个 action 调用现场构造（cwd 来自 ctx），避免闭包持有过期会话状态。
+ */
+function makeExecFn(piExec: ExtensionAPI["exec"], cwd: string): ExecFn {
+  return (command, args, opts) => piExec(command, args, { ...opts, cwd });
+}
+
+/**
+ * 扩展入口：pi 通过 package.json 的 pi.extensions 加载本文件的默认导出。
+ */
+export default function nonllisExtension(pi: ExtensionAPI): void {
+  /**
+   * `nonllis_task` 工具（design.md §3.5）。
+   * 定义放在入口闭包内：execute 要通过闭包拿 pi 实例（pi.exec 跑 git 查询）。
+   * 用 defineTool 保持参数类型推断；错误一律 isError: true + 文本说明，不抛异常。
+   */
+  const nonllisTaskTool = defineTool({
+    name: "nonllis_task",
+    label: "nonllis task",
+    description: [
+      "Manage the nonllis task lifecycle for this project (.nonllis/tasks/).",
+      "Actions: create (make task dir + prd.md template, set active; needs title),",
+      "start (gate: prd.md must contain real Requirements and Acceptance Criteria; sets in_progress, records branch),",
+      "finish (clear the active-task pointer), archive (mark completed, move to tasks/archive/YYYY-MM/),",
+      "list (tasks newest first, * marks active), current (show the active task).",
+    ].join(" "),
+    promptSnippet: "Create/start/finish/archive/list nonllis tasks",
+    promptGuidelines: [
+      "Use nonllis_task before modifying any repository file when Status is no_task.",
+      "Use nonllis_task with action start only after the user has approved prd.md.",
+    ],
+    parameters: Type.Object({
+      action: StringEnum(["create", "start", "finish", "archive", "list", "current"] as const),
+      title: Type.Optional(Type.String({ description: "create 时必填：任务标题" })),
+      name: Type.Optional(
+        Type.String({ description: "start/finish/archive 的目标任务目录名；finish/current 可省略（取 active）" }),
+      ),
+      slug: Type.Optional(Type.String({ description: "create 可选：目录名 slug，默认由 title 生成" })),
+      parent: Type.Optional(Type.String({ description: "create 可选：父任务目录名（仅记录）" })),
+    }),
+
+    async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
+      // 工具只在 root 确立后才注册，这里理论上必非 null；防御性兜底
+      if (root === null) {
+        return {
+          isError: true,
+          content: [{ type: "text", text: "nonllis is not active in this project (no .nonllis/ directory)." }],
+          details: undefined,
+        };
+      }
+      // StringEnum 返回 pi-schema 的 Schema 而非 typebox TSchema，params 的联合类型
+      // 推断不出精确字面量；运行时已有 schema 校验，这里收窄一次即可
+      const result = await runTaskAction(params as TaskActionParams, root, PACKAGE_ROOT, makeExecFn(pi.exec, ctx.cwd));
+      if (!result.ok) {
+        // design.md §3.5：错误返回 isError 结果，不抛异常
+        return {
+          isError: true,
+          content: [{ type: "text", text: result.error }],
+          details: undefined,
+        };
+      }
+      return {
+        content: [{ type: "text", text: result.text }],
+        details: undefined,
+      };
+    },
+  });
+
+  /**
+   * `nonllis_init` 工具（design.md §3.6）：创建 .nonllis/ 骨架 + AGENTS.md 标记块。
+   * 无参数；执行时以 ctx.cwd 为项目根，不依赖 root（未 init 项目也要能调）。
+   * 重复执行是幂等的：已有文件不覆盖，返回 created/skipped 清单。
+   */
+  const nonllisInitTool = defineTool({
+    name: "nonllis_init",
+    label: "nonllis init",
+    description: [
+      "Initialize the nonllis workflow skeleton in this project (.nonllis/ with spec/tasks/workspace/RUNTIME",
+      "plus a managed NONLLIS block in AGENTS.md). Idempotent: existing files are never overwritten.",
+      "Takes no arguments. The extension picks up the new .nonllis/ directory automatically from the next turn — no /reload needed.",
+    ].join(" "),
+    promptSnippet: "Create the .nonllis/ skeleton and AGENTS.md block for this project",
+    parameters: Type.Object({}),
+    async execute(_toolCallId, _params, _signal, _onUpdate, ctx) {
+      const result = await runInit(ctx.cwd, PACKAGE_ROOT);
+      if (!result.ok) {
+        return { isError: true, content: [{ type: "text", text: result.error }], details: undefined };
+      }
+      const lines = [
+        result.created.length > 0
+          ? `Created:\n${result.created.map((f) => `- ${f}`).join("\n")}`
+          : "Created: (nothing — everything already existed)",
+        result.skipped.length > 0
+          ? `Skipped (already exist, untouched):\n${result.skipped.map((f) => `- ${f}`).join("\n")}`
+          : undefined,
+        `AGENTS.md: ${result.agentsMd}`, // created | updated
+        "The extension activates automatically from the next turn (before_agent_start re-reads the disk) — no /reload needed.",
+      ].filter((line) => line !== undefined);
+      return { content: [{ type: "text", text: lines.join("\n") }], details: undefined };
+    },
+  });
+
+  /**
+   * `nonllis_journal` 工具（design.md §4）：追加一条 session 条目并更新 index.md。
+   * 与 /nonllis-journal 命令共用 runJournal；只在 root 非 null（已 init）时注册。
+   */
+  const nonllisJournalTool = defineTool({
+    name: "nonllis_journal",
+    label: "nonllis journal",
+    description: [
+      "Append a session entry to the project journal (.nonllis/workspace/non/journal-N.md) and update its index.md",
+      "(current-status / active-documents / session-history blocks). Rotates to a new Part automatically at ~2000 lines.",
+      "Commit oids are verified with git before anything is written — an unresolvable oid fails the whole entry.",
+    ].join(" "),
+    promptSnippet: "Record a session entry in the nonllis journal",
+    promptGuidelines: [
+      "Use nonllis_journal once at task finish, after nonllis_task archive, with the task's commit oids from git log.",
+    ],
+    parameters: Type.Object({
+      title: Type.String({ description: "条目标题（也是无任务时的 Task 行）" }),
+      summary: Type.String({ description: "一句话摘要" }),
+      commits: Type.Optional(Type.String({ description: "逗号分隔的 commit oid；省略 = planning session" })),
+      decisions: Type.Optional(Type.Array(Type.String(), { description: "决策清单（可选）" })),
+      tests: Type.Optional(Type.Array(Type.String(), { description: "测试清单（可选）" })),
+      next: Type.Optional(Type.Array(Type.String(), { description: "下一步清单（可选）" })),
+      task: Type.Optional(Type.String({ description: "任务目录名；省略取 active 指针，无 active 则用 title" })),
+    }),
+    async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
+      // 工具只在 root 确立后才注册，这里理论上必非 null；防御性兜底
+      if (root === null) {
+        return {
+          isError: true,
+          content: [{ type: "text", text: "nonllis is not active in this project (no .nonllis/ directory)." }],
+          details: undefined,
+        };
+      }
+      const result = await runJournal(params, root, makeExecFn(pi.exec, ctx.cwd));
+      if (!result.ok) {
+        return { isError: true, content: [{ type: "text", text: result.error }], details: undefined };
+      }
+      return { content: [{ type: "text", text: result.text }], details: undefined };
+    },
+  });
+
+  /**
+   * `/nonllis-journal` 命令（design.md §4）：用户手动记录 journal 的入口，
+   * 与 nonllis_journal 工具共用 runJournal。注册放在模块级（命令不依赖 root）。
+   * 结果用 ctx.ui.notify 展示（hasUI 守卫：print/JSON 模式下 notify 不可用）。
+   */
+  pi.registerCommand("nonllis-journal", {
+    description: "Append a session entry to the nonllis journal",
+    handler: async (args, ctx) => {
+      const parsed = parseJournalArgs(args);
+      if (!parsed.ok) {
+        if (ctx.hasUI) ctx.ui.notify(`/nonllis-journal: ${parsed.error}`, "error");
+        return;
+      }
+      const projectRoot = findRoot(ctx.cwd);
+      if (projectRoot === null) {
+        if (ctx.hasUI) ctx.ui.notify("nonllis is not active here (no .nonllis/ directory). Run /nonllis-init first.", "error");
+        return;
+      }
+      const result = await runJournal(parsed.params, projectRoot, makeExecFn(pi.exec, ctx.cwd));
+      if (ctx.hasUI) {
+        ctx.ui.notify(result.ok ? result.text : result.error, result.ok ? "info" : "error");
+      }
+    },
+  });
+
+  // --- 会话开始：定位项目根，决定扩展是否启用 ---
+  pi.on("session_start", async (_event, ctx) => {
+    root = findRoot(ctx.cwd);
+    // F4：session_start 在 startup/reload/new/resume/fork 时都会触发，
+    // 首轮标记在这里重置；/new 之后首轮注入能重新出现。
+    firstTurn = root !== null;
+    // nonllis_init 无条件注册（design.md §3.2/§3.6）：未 init 的项目里模型也要能调它——
+    // 否则「把项目接上 nonllis」这种自主初始化在 run 中没有入口。执行时以 ctx.cwd 为项目根。
+    pi.registerTool(nonllisInitTool);
+    if (root !== null) {
+      // 文档：session_start 内注册工具即时生效，无需 /reload
+      pi.registerTool(nonllisTaskTool);
+      pi.registerTool(nonllisJournalTool);
+    }
+    // root 为 null：只留 nonllis_init，其余不注册也不注入（完全静默）
+  });
+
+  // --- 每轮注入（design.md §3.2）---
+  pi.on("before_agent_start", async (event, ctx) => {
+    if (root === null) {
+      return;
+    }
+
+    // 1) 解析 workflow：项目覆盖优先，回退 package 内置；缺块由 context 可见报错
+    const workflow = resolveWorkflow(root, PACKAGE_ROOT, WORKFLOW_STATUSES);
+    // 2) 每轮状态段（sections 每轮从空开始，必须每轮重新赋值——F1）
+    const state = buildStateSection({ root, workflow });
+
+    const sections = event.systemPromptOptions.sections;
+    sections.nonllis_state = state;
+
+    // 3) 首轮环境段：git 与 journal 查询只发生在这里，失败都降级不阻塞
+    if (firstTurn) {
+      const exec = makeExecFn(pi.exec, ctx.cwd);
+      const [branchName, dirty] = await Promise.all([branch(exec, root), dirtyCount(exec, root)]);
+      const journalInfo = readJournalInfo(root);
+      sections.nonllis_startup = buildStartupSection(root, { branch: branchName, dirty }, journalInfo, workflow);
+      firstTurn = false;
+    }
+  });
+}

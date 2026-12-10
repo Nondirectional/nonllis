@@ -1,0 +1,147 @@
+/**
+ * workflow.ts 的解析单测（design.md §3.4 / §10）。
+ * parseWorkflowBlocks 是纯函数，直接喂字符串。
+ */
+
+import { describe, expect, it } from "vitest";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { parseWorkflowBlocks, resolveWorkflow } from "../../extensions/nonllis/workflow.ts";
+
+describe("parseWorkflowBlocks", () => {
+  it("解析正常块", () => {
+    const text = [
+      "intro text",
+      "[workflow-state:no_task]",
+      "No active task. Create one.",
+      "[/workflow-state:no_task]",
+      "",
+      "[workflow-state:planning]",
+      "Task is in planning.",
+      "Second line.",
+      "[/workflow-state:planning]",
+    ].join("\n");
+
+    const blocks = parseWorkflowBlocks(text);
+    expect(blocks.size).toBe(2);
+    expect(blocks.get("no_task")).toBe("\nNo active task. Create one.\n");
+    expect(blocks.get("planning")).toBe("\nTask is in planning.\nSecond line.\n");
+  });
+
+  it("重复块取第一个", () => {
+    const text = [
+      "[workflow-state:no_task]",
+      "first",
+      "[/workflow-state:no_task]",
+      "[workflow-state:no_task]",
+      "second",
+      "[/workflow-state:no_task]",
+    ].join("\n");
+
+    const blocks = parseWorkflowBlocks(text);
+    expect(blocks.size).toBe(1);
+    expect(blocks.get("no_task")).toContain("first");
+    expect(blocks.get("no_task")).not.toContain("second");
+  });
+
+  it("未知状态名也照常解析（状态由 task.json 决定，不白名单）", () => {
+    const text = [
+      "[workflow-state:weird_state-1]",
+      "content",
+      "[/workflow-state:weird_state-1]",
+    ].join("\n");
+    const blocks = parseWorkflowBlocks(text);
+    expect(blocks.get("weird_state-1")).toContain("content");
+  });
+
+  it("缺结束标签的块整体跳过，不误吞后续内容", () => {
+    const text = [
+      "[workflow-state:broken]",
+      "no closing tag",
+      "[workflow-state:no_task]",
+      "fine",
+      "[/workflow-state:no_task]",
+    ].join("\n");
+    const blocks = parseWorkflowBlocks(text);
+    expect(blocks.has("broken")).toBe(false);
+    expect(blocks.get("no_task")).toContain("fine");
+  });
+
+  it("非标签名状态（带空格/中文）不匹配，缺块可见报错由上层负责", () => {
+    const blocks = parseWorkflowBlocks("[workflow-state:foo bar]\nx\n[/workflow-state:foo bar]");
+    expect(blocks.size).toBe(0);
+  });
+
+  it("空文本返回空 Map", () => {
+    expect(parseWorkflowBlocks("").size).toBe(0);
+  });
+});
+
+describe("resolveWorkflow", () => {
+  /** 建一个临时"项目根 + 假 package 根"，测覆盖/追加/缺块三种定位路径。 */
+  function makeScaffold(projectWorkflow: string | null, localWorkflow: string | null) {
+    const root = join(tmpdir(), `nonllis-test-wf-${process.pid}-${Math.random().toString(36).slice(2)}`);
+    const packageRoot = join(tmpdir(), `nonllis-test-pkg-${process.pid}-${Math.random().toString(36).slice(2)}`);
+    mkdirSync(join(root, ".nonllis"), { recursive: true });
+    mkdirSync(packageRoot, { recursive: true });
+    writeFileSync(join(packageRoot, "workflow.md"), "package default", "utf8");
+    if (projectWorkflow !== null) {
+      writeFileSync(join(root, ".nonllis/workflow.md"), projectWorkflow, "utf8");
+    }
+    if (localWorkflow !== null) {
+      writeFileSync(join(root, ".nonllis/workflow.local.md"), localWorkflow, "utf8");
+    }
+    return {
+      root,
+      packageRoot,
+      cleanup: () => {
+        rmSync(root, { recursive: true, force: true });
+        rmSync(packageRoot, { recursive: true, force: true });
+      },
+    };
+  }
+
+  it("项目覆盖文件存在 → source=project，内容来自项目", () => {
+    const s = makeScaffold(
+      "[workflow-state:planning]\nproject block\n[/workflow-state:planning]",
+      null,
+    );
+    try {
+      const wf = resolveWorkflow(s.root, s.packageRoot, ["planning"]);
+      expect(wf.source).toBe("project");
+      expect(wf.file).toBe(join(s.root, ".nonllis", "workflow.md"));
+      expect(wf.blocks.get("planning")).toContain("project block");
+      expect(wf.local).toBeNull();
+      expect(wf.missing).toEqual([]);
+    } finally {
+      s.cleanup();
+    }
+  });
+
+  it("项目无覆盖 → 回退 package 内置；workflow.local.md 被读出", () => {
+    const s = makeScaffold(null, "local extra rules");
+    try {
+      const wf = resolveWorkflow(s.root, s.packageRoot, ["planning"]);
+      expect(wf.source).toBe("package");
+      expect(wf.blocks.size).toBe(0);
+      expect(wf.missing).toEqual(["planning"]);
+      expect(wf.local).toBe("local extra rules");
+    } finally {
+      s.cleanup();
+    }
+  });
+
+  it("missing 列出所有关心但缺失的状态", () => {
+    const s = makeScaffold(
+      "[workflow-state:no_task]\nx\n[/workflow-state:no_task]",
+      null,
+    );
+    try {
+      const wf = resolveWorkflow(s.root, s.packageRoot, ["no_task", "planning", "in_progress"]);
+      expect(wf.missing).toEqual(["planning", "in_progress"]);
+    } finally {
+      s.cleanup();
+    }
+  });
+});

@@ -1,0 +1,80 @@
+/**
+ * git.ts — 只读 git 查询（branch / dirtyCount / commitSubject）。
+ *
+ * 设计（design.md §5）：
+ * - 只跑三条只读命令，全部走注入的 `exec` 函数（运行时是 pi.exec）。
+ *   不直接 import pi —— 一是为了单测能注入假 exec，二是 extension 里的 pi 实例只能从入口函数参数拿到。
+ * - 全部失败降级：非 git 仓库 / 命令失败 → 返回 null，绝不阻塞状态注入（错误矩阵最后一行）。
+ * - timeout 3000ms：git 查询不该拖慢每轮注入。
+ */
+
+/** pi.exec 的最小形状。注入用，避免依赖完整的 ExtensionAPI 类型。 */
+export type ExecFn = (
+  command: string,
+  args: string[],
+  options?: { cwd?: string; timeout?: number },
+) => Promise<{ stdout: string; stderr: string; code: number; killed?: boolean }>;
+
+/** 每条 git 查询的超时（毫秒）。 */
+const GIT_TIMEOUT_MS = 3000;
+
+/** 非阻塞的 git 查询公共实现：code !== 0 或抛异常都返回 null。 */
+async function query(
+  exec: ExecFn,
+  dir: string,
+  args: string[],
+): Promise<string | null> {
+  try {
+    const result = await exec("git", args, { cwd: dir, timeout: GIT_TIMEOUT_MS });
+    if (result.code !== 0) {
+      return null;
+    }
+    return result.stdout;
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  } catch {
+    // git 不存在、目录不存在等 —— 全部静默降级
+    return null;
+  }
+}
+
+/**
+ * 当前分支名。`git rev-parse --abbrev-ref HEAD`。
+ * 非 git 仓库（或 detached HEAD 解析失败）返回 null。
+ */
+export async function branch(exec: ExecFn, dir: string): Promise<string | null> {
+  const out = await query(exec, dir, ["rev-parse", "--abbrev-ref", "HEAD"]);
+  if (out === null) {
+    return null;
+  }
+  const name = out.trim();
+  return name === "" ? null : name;
+}
+
+/**
+ * 工作区脏文件数：`git status --porcelain` 的非空行数。
+ * 非 git 仓库返回 null（调用方显示 `n/a`）。
+ */
+export async function dirtyCount(exec: ExecFn, dir: string): Promise<number | null> {
+  const out = await query(exec, dir, ["status", "--porcelain"]);
+  if (out === null) {
+    return null;
+  }
+  return out.split("\n").filter((line) => line.trim() !== "").length;
+}
+
+/**
+ * 解析 commit 的 subject：`git show -s --format=%s <oid>`。
+ * 供 journal 使用；oid 无法解析时返回 null（调用方整条命令报错，不写占位）。
+ */
+export async function commitSubject(
+  exec: ExecFn,
+  dir: string,
+  oid: string,
+): Promise<string | null> {
+  const out = await query(exec, dir, ["show", "-s", "--format=%s", oid]);
+  if (out === null) {
+    return null;
+  }
+  const subject = out.trim();
+  return subject === "" ? null : subject;
+}

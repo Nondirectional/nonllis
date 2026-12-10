@@ -1,0 +1,61 @@
+---
+name: nonllis-before-dev
+description: "Only in projects with a .nonllis/ directory. Loads task context and project specs before writing code: reads prd.md, design.md if present, then .nonllis/spec/index.md's Pre-Development Checklist and the files it points to, and states a change boundary for non-trivial tasks. Use when about to edit code yourself (Status in_progress), or to brief a dispatched worker."
+---
+
+# nonllis-before-dev：动手写代码之前
+
+把"规范要读了才生效"落在动作上：按顺序读完上下文与规范，再写第一行代码。写代码前**必须**执行本流程；也用于给派发的 worker 准备上下文说明。规范靠回忆等于没有规范——每次都要真读。
+
+## 何时加载本 skill
+
+- `Status: in_progress` 且准备**自己**改代码：先走完阅读顺序与变更边界。
+- 准备派发 `worker`：主模型自己读完（便于审查产出），并按下方契约写派发参数。
+- `Status: planning`：不要加载本流程——planning 阶段禁止改产品代码，用 nonllis-brainstorm。
+
+## 阅读顺序（按序执行，不要跳）
+
+1. 读当前任务的 `.nonllis/tasks/<name>/prd.md`：需求与验收标准。这是"做什么"的唯一依据。
+2. 若存在 `.nonllis/tasks/<name>/design.md`：方案、模块边界、契约、取舍。这是"怎么做"的既定结论，不要自行另起方案。
+3. 读 `.nonllis/spec/index.md`，找到 **Pre-Development Checklist** 段。
+4. 把该段指向的规范文件逐个读完。**index 是指针不是目标**——只读 index 不读具体文件等于没读。
+5. 任务目录有 `research/*.md` 时一并读，里面常有前置调研的 file:line 结论。
+
+## 非平凡任务：先声明变更边界
+
+非平凡 = 跨多文件、跨层、改公共接口，或修改不是你刚写的代码。动手前先写下：
+
+- **最小行为差距**：现在实际发生什么 vs 应该发生什么，一句话
+- **行为真正所在的位置**：在行为发生处修，而不是在最好下手处修
+- **预期改哪些文件**：每个文件为什么必须改
+- **明确不做什么**：本任务范围外的事项，防止顺手扩大
+- 如需顺带局部重构：如何证明它没有改变行为（例如重构前后跑同一组测试）
+
+小而清晰的任务不需要这一步，直接做。动手过程中发现真实范围明显大于声明时：停下来说明原因和证据，不要自行扩大改动——扩大范围是用户的决策。
+
+边界声明的样子（写在回复或派发参数里即可，不用建文件）：
+
+> 最小行为差距：`archive` 后 active-task 指针未清除，`current` 仍返回已归档任务。
+> 行为所在处：`tasks.ts` 的 archive 分支（不在调用侧事后补删）。
+> 预期改动：`tasks.ts`（清指针）、`test/tasks.test.ts`（回归用例）。
+> 不做：多任务级联归档、指针文件格式变更。
+
+## 派发 worker 时
+
+- 用 `acp_delegate` 的 `worker`，`task` 首行写 `Active task: .nonllis/tasks/<name>`
+- 附上 prd.md、design.md（若有）、`.nonllis/spec/index.md` 的**绝对路径**；子代理运行在干净上下文里，自己会读文件，不要粘贴文件内容
+- 告知 worker 禁止 `git commit` / `push` / `merge` / `--amend`，不得嵌套派发子代理
+- 需要前置调研时派 `researcher`，要求产物落 `.nonllis/tasks/<name>/research/`
+
+## 完成标志
+
+本流程完成 = 阅读顺序五步全部读过 + （非平凡任务）变更边界已声明。此时才算准备好写代码；跳过阅读直接动手是违反工作流，不是节省时间。
+
+多任务并存时只读当前 active 任务（`.nonllis/RUNTIME/active-task` 指向的那个）；不要把别的任务的产物当成约束。
+
+## 读完之后
+
+- 规范与 prd 冲突时，先向用户指出冲突，不要自行裁决。
+- 发现 spec 缺失本任务需要的约定时，记下来；完成后由 nonllis-update-spec 决定是否补写。
+- `.nonllis/spec/index.md` 缺失或没有 Pre-Development Checklist 段时，如实告知用户并继续（不要因此阻塞实现），建议用户用 nonllis-update-spec 补建。
+- 然后按变更边界动手，或按上面的契约派发。

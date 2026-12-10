@@ -1,0 +1,69 @@
+---
+name: nonllis-brainstorm
+description: "Only in projects with a .nonllis/ directory. Runs requirements discovery during the planning phase: asks one highest-value question at a time, researches the codebase before asking the user, updates prd.md after every answer, writes design.md only when trigger conditions are met, and calls nonllis_task start only after the user approves prd.md. Use when Status is planning or requirements are unclear."
+---
+
+# nonllis-brainstorm：规划期需求澄清
+
+把用户的一句需求变成一份可批准的 `prd.md`（必要时加 `design.md`）。在 `Status: planning` 时使用；`Status: no_task` 且本回合要改仓库文件时，先 `nonllis_task create` 再进入本流程。
+
+## 不可协商的规划契约
+
+- "帮我做 X"、"可以开始"都**不是**对 prd 内容的批准。只有用户明确批准 `prd.md` 之后，才能调用 `nonllis_task` 的 `start`。
+- 只要还有属于用户的产品决策（范围、交互、兼容性、风险容忍、验收行为）未定，就以一个问题结束回合，不要开工。
+- planning 阶段**禁止修改产品代码**。可以写的只有任务目录内的文件：`prd.md`、`design.md`、`research/*.md`。
+
+## 证据规则：能查代码就不要问用户
+
+向用户提问之前，先检查答案是否已经在仓库里：
+
+- 代码、测试、配置、文档、`.nonllis/spec/`、历史任务的 prd / Decisions
+- 需要大范围调研时派 `acp_delegate` 的 `researcher`，产物落到 `.nonllis/tasks/<name>/research/`
+
+只有产品意图、偏好、范围边界、风险取舍才问用户。仓库能回答的事实（现状行为、技术约束）自己查。已有的代码模式只是选项与建议证据，不等于用户已经做过决策。
+
+## 规划流程
+
+1. 用户提出需求且需要建任务：`nonllis_task create`（title 从用户原话提炼），进入 planning。
+2. 把已知信息先写进 `.nonllis/tasks/<name>/prd.md`（模板已由 create 生成）：Goal、Requirements、Acceptance Criteria。
+3. 查证据（自己查或派 researcher），把发现分成三类：已确认事实（写进 prd 对应节）、仍需用户拍板的决策、判定为范围外的事项。
+4. 若还有需要用户拍板的问题：**只问一个最高价值的问题**，附你的建议与取舍，然后结束回合。同一回合不做实现。
+5. 用户回答后：**立即更新 prd.md**，重新盘点未决问题，回到第 3 步。
+6. 未决问题清零后：检查是否满足 design.md 触发条件（见下），满足才写 `.nonllis/tasks/<name>/design.md`。
+7. 通读一遍 prd.md 收敛：去掉重复事实、清掉已解决的临时讨论、确认每条验收标准可观测可测试、保留 file:line 锚点。
+8. 把 prd.md（及 design.md 摘要）展示给用户，请求批准，结束回合。
+9. 用户在后续消息里明确批准：调用 `nonllis_task` 的 `start`。批准之后 prd 又发生实质变化时，重新展示并请求批准。
+
+## 一次一问
+
+- 每条消息最多一个问题。
+- 每个问题包含四件事：要定什么决策、为什么重要、你的建议、选另一边的代价。
+- 不问流程问题（"要不要我继续调研"这类自己直接做）。
+- 建议不是默认值：用户没点头，就不要替用户把建议当成已定决策。
+- 需求与证据已经能回答一切时，不要硬造问题，直接进入第 7 步。
+
+## design.md 触发条件
+
+满足任一条才写 `design.md`，否则不写（轻量任务只有 prd.md 就够）：
+
+- 任务会**新增接口**（对外命令 / API / 工具签名）
+- **数据结构变更**（schema、文件格式、字段含义）
+- 需要在 **≥3 个模块之间做取舍**
+
+design.md 记录：方案与模块边界、数据流与契约、兼容性影响、关键取舍及理由。
+
+## prd.md 结构（与模板保持一致）
+
+- `## Goal`：一句话，要达成什么
+- `## Requirements`：条目化需求，保留 file:line 锚点
+- `## Acceptance Criteria`：可观测、可测试的验收标准
+- `## Plan`（可选）：多步任务才写执行顺序
+- `## Decisions`（可选）：做过的取舍与理由
+
+## 完成标准（start 之前自查）
+
+- [ ] Requirements 与 Acceptance Criteria 各有实质内容（start 门禁会校验空壳）
+- [ ] 范围内 / 范围外都明确
+- [ ] 用户决策全部解决，没有遗留的阻塞问题
+- [ ] 触发条件满足时 design.md 已写
+- [ ] 用户已明确批准最新版 prd.md
