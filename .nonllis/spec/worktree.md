@@ -43,6 +43,37 @@
 | 主工作树不可解析（非 git / prune / bare） | 降级单根，注入不出 `Checkout:` worktree 标记，守卫不触发 |
 | 裸仓（bare + linked worktree） | 无主工作树 → 同样降级单根（否则收口指令指向一个没有工作树的路径） |
 
+## worktree 生命周期（`nonllis_worktree`）
+
+配置 `<repoRoot>/.nonllis/worktree.json`（主 checkout 一份，worktree 只读同一份）：
+
+```json
+{
+  "create": "nonllis | hook",
+  "root": "../{repo}-wt/{slug}",
+  "branch": "feat/{slug}",
+  "hooks": {
+    "up":    { "command": ["python3", "scripts/workflow/wt_up.py", "{slug}"], "timeout_seconds": 900 },
+    "merge": { "command": ["python3", "scripts/workflow/wt_merge.py", "{slug}"] },
+    "down":  { "command": ["python3", "scripts/workflow/wt_down.py", "{slug}"] }
+  }
+}
+```
+
+| 规则 | 说明 |
+|---|---|
+| 占位符 | `{repo}` `{slug}` `{task}` `{base}` `{branch}`；`{slug}` = 显式参数 → 否则任务名去 `^\d{2}-\d{2}-`；不合法就要求显式传，不猜 |
+| `root` | 渲染后必须落在 repoRoot **之外**；绝对路径、未知占位符、空值都在校验期拒绝 |
+| `create:"hook"` | 必须有 `hooks.up`；hook 成功且 `git worktree list` 核验通过后，nonllis 才搬任务目录（顺序不可反） |
+| hook 执行 | argv 数组、不经 shell、cwd = 主 checkout、默认 timeout 600s（上限 3600）；输出各截尾 4KB；**不注入环境变量**（`pi.exec` 无 `env`，需要就用 `bash -c`） |
+| `up` | rename 任务目录（**不复制**）→ 写 `task.json.branch`（原值为空/`main`/同值时）→ 清本会话指针（任务已不在本 checkout）；拒绝 base 上已提交同名目录、非法分支名、非空路径（`force` 只清空目录，文件直接拒） |
+| `merge` | 合流后核验任务目录回到主 checkout：缺则首行报 anomaly 且**不写指针**（写一条指向不存在目录的指针等于制造 stale）；任务目录只在 worktree 且未提交 → 合流前就拒绝 |
+| `down` | 主仓已归档 → worktree 副本的 `in_progress` 视为过期视图，放行；只报告分支现状，**不删分支**（删分支是项目脚本的保险丝）；拒绝 in_progress / 脏 / 未提交任务目录（`force` 放行）；未注册残留用 `force` 清目录 |
+| 「脏」的口径 | 任务目录**整体未跟踪**时整块忽略（up 刚搬进来的形态）；一旦目录里有任何已跟踪文件，目录内的新增/修改/删除**全部算脏**——否则 `remove --force` 会静默丢掉「已跟踪 task.json + 新增 design.md」这种半提交状态 |
+| 已知限制 | `locked` worktree 需要 `git worktree unlock` 后单次 `--force` 才删得掉；status 目前不预警 locked |
+| 失败回滚 | hook 失败**不回滚**已创建的 worktree（避免删掉 hook 写的 slot/env）；任务目录保证未搬，`status` 会报出半装配状态 |
+| 与 `nonllis_task status` 分工 | `nonllis_worktree status` 答「装配对不对」，`nonllis_task status` 答「任务与指针跨 checkout 是否一致」 |
+
 ## 性能代价
 
 `list` 的 `Worktrees:` 段与 `status` 的 tasks 段会对每个 checkout 的每个任务跑一次 `git ls-files`（3s 超时上限/次）。worktree × 任务数多时会变慢，但只在显式调用时发生，注入路径没有 git 查询。
@@ -73,6 +104,6 @@ await runTaskAction({ action: "start", name }, wtWs, packageRoot, exec); // → 
 
 ## 相关文件
 
-- 实现：`extensions/nonllis/workspace.ts`、`pointers.ts`、`tasks.ts`（`readActiveTask` / `locateTaskDir` / `actionStatus`）
-- 设计：`docs/design.md` §2（RUNTIME 作用域）、§3.1–3.3、§3.5（action 表）、§9（错误矩阵）
+- 实现：`extensions/nonllis/workspace.ts`、`pointers.ts`、`tasks.ts`（`readActiveTask` / `locateTaskDir` / `actionStatus`）、`worktree.ts`、`worktree-config.ts`
+- 设计：`docs/design.md` §2（RUNTIME 作用域）、§3.1–3.3、§3.5（action 表）、§3.7（`nonllis_worktree`）、§5.5（hook 契约）、§9（错误矩阵）
 - 注入表现：`context.ts` 的 `Checkout:` / `Others:` 行

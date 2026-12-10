@@ -16,17 +16,23 @@
 
 ```
 nonllis/                               ← ~/Projects/nonllis，pi install ~/Projects/nonllis
+├── README.md                           ← 安装、四个工具、关键约定、文档指针
 ├── package.json
 ├── CHANGELOG.md                        ← 可选；pi 读它显示 "Extension Updates"
 ├── extensions/
 │   └── nonllis/
 │       ├── index.ts                    ← 装配：事件绑定、注册 tool/command（~120 行）
-│       ├── context.ts                  ← 注入文本构造：startup / state / warning（~200 行）
-│       ├── workflow.ts                 ← workflow.md 定位与 [workflow-state:*] 解析（~80 行）
-│       ├── tasks.ts                    ← 任务 CRUD、指针、归档（~250 行）
-│       ├── journal.ts                  ← journal 追加、轮转、index.md 区块（~200 行）
-│       ├── git.ts                      ← branch / dirty / log 查询（~60 行）
-│       └── init.ts                     ← /nonllis-init 骨架生成 + AGENTS.md 标记块（~120 行）
+│       ├── context.ts                  ← 注入文本构造：startup / state / warning
+│       ├── workflow.ts                 ← workflow.md 定位与 [workflow-state:*] 解析
+│       ├── tasks.ts                    ← 任务 CRUD、指针读取、归档、status doctor
+│       ├── pointers.ts                 ← 仓库级 + 会话级 active 指针（RUNTIME/sessions/*.json + 镜像）
+│       ├── workspace.ts                ← 双根解析（checkoutRoot / repoRoot / isWorktree / sessionKey）
+│       ├── worktree.ts                 ← nonllis_worktree：up / merge / down / status
+│       ├── worktree-config.ts          ← .nonllis/worktree.json 解析、校验、模板渲染
+│       ├── journal.ts                  ← journal 追加、轮转、index.md 区块
+│       ├── git.ts                      ← branch / dirty / log / worktree 查询
+│       ├── atomic.ts / task-name.ts    ← 叶模块（原子写、任务名校验），避免循环 import
+│       └── init.ts                     ← /nonllis-init 骨架生成 + AGENTS.md 标记块
 ├── workflow.md                         ← 默认工作流（package 内置，§6）
 ├── skills/
 │   ├── nonllis-brainstorm/SKILL.md
@@ -191,6 +197,8 @@ index.ts ──→ workspace.ts   （双根解析：checkoutRoot / repoRoot / is
    │        │      ──→ tasks.ts ──→ pointers.ts ──→ atomic.ts / task-name.ts
    │        │                  ──→ git.ts / workspace.ts
    │        └──────→ journal.ts（复用 tasks 的 writeFileAtomic / localDate）
+   ├──→ worktree.ts ──→ worktree-config.ts
+   │        │        ──→ pointers.ts / tasks.ts / workspace.ts / git.ts
    ├──→ init.ts
    └──→ tasks.ts（nonllis_task 工具）
 
@@ -201,7 +209,7 @@ index.ts ──→ workspace.ts   （双根解析：checkoutRoot / repoRoot / is
 
 | 事件 | 行为 |
 |---|---|
-| `session_start` | `root = findRoot(ctx.cwd)`；`workspace = await resolveWorkspace(exec, root, sessionKey)`（`git worktree list --porcelain` 首条 = 主工作树；失败降级为单根）；置 `firstTurn = root !== null`；`registerTool(nonllis_init)` **无条件注册**（未 init 项目也要能调）；`root` 非 null 时再 `registerTool(nonllis_task)` 与 `registerTool(nonllis_journal)`（文档：此处注册即时生效，无需 reload）。`root` 为 null 时 `before_agent_start` 直接返回 |
+| `session_start` | `root = findRoot(ctx.cwd)`；`workspace = await resolveWorkspace(exec, root, sessionKey)`（`git worktree list --porcelain` 首条 = 主工作树；失败降级为单根）；置 `firstTurn = root !== null`；`registerTool(nonllis_init)` **无条件注册**（未 init 项目也要能调）；`root` 非 null 时再 `registerTool(nonllis_task)`、`registerTool(nonllis_journal)` 与 `registerTool(nonllis_worktree)`（文档：此处注册即时生效，无需 reload）。`root` 为 null 时 `before_agent_start` 直接返回 |
 | `before_agent_start` | 每轮：`ctx.systemPromptOptions.sections.nonllis_state = buildStateSection({ws, workflow})`；若 `firstTurn` 再追加 `sections.nonllis_startup = buildStartupSection(ws, …)`（journal 统计读 `ws.repoRoot`）并置 `firstTurn = false` |
 | 模块级 | `registerCommand("nonllis-journal", …)`：用户手动入口，解析参数后调同一 `runJournal`；不依赖 root |
 | `tool_call`（bash） | 不做 env 注入（v0.1 无 Python 脚本需要会话身份） |
@@ -303,6 +311,41 @@ parameters: Type.Object({
 4. 返回创建的文件清单，提示 `/reload` 不需要（extension 在下一轮 `before_agent_start` 自动识别）。
 5. 工具在 `session_start` 时**无条件注册**（即使 cwd 下尚无 `.nonllis/`），否则未 init 的项目里模型调不了它；`nonllis_task` 则仍只在 root 找到后才注册。执行时先 `findRoot(ctx.cwd)`：已有 root → 在该 root 上幂等补缺并提示"已存在于 <root>"；没有 → 以 `ctx.cwd` 为项目根创建。工具描述写明"在项目根目录调用"。
 
+### 3.7 `nonllis_worktree` 工具（`worktree.ts` + `worktree-config.ts`）
+
+前置：项目在主 checkout 放 `.nonllis/worktree.json`；没有这个文件时工具仍注册（否则模型连「为什么没有」都看不到），
+动作返回 `no .nonllis/worktree.json …`。`status` 在配置缺失/损坏时照样能跑——它本身就是用来看这种状态的。
+
+| action | 前置 | 行为 | 拒绝条件（全部零写盘） |
+|---|---|---|---|
+| `up` | 主 checkout | 建 worktree（`create:"nonllis"` 自己 `git worktree add -b`；`create:"hook"` 跑 `hooks.up` 后核验 `git worktree list`）→ **rename** 任务目录进 worktree → 写 `task.json.branch` → 清本会话指针 | 在 worktree 内；路径已注册；分支已存在；分支名过不了 `git check-ref-format`；任务目录不在本 checkout；任务目录已在别的 worktree；base 上已提交同名任务目录；目标路径非空（`force` 只放行空目录；是普通文件直接拒绝） |
+| `merge` | 主 checkout | `hooks.merge` 或 `git merge --no-ff --no-edit <branch>` → 核验任务目录回到主 checkout（缺则首行报 anomaly，**不写指针**）→ 目录在时把本会话指针指向该任务 | 在 worktree 内；无该 worktree；注册了但目录不在盘上；task 非 `in_progress`；worktree 有未提交改动（`allow_dirty` 放行）；任务目录只在 worktree 且未提交到分支；主 checkout 处于合并中间态（`MERGE_HEAD`） |
+| `down` | 主 checkout | `hooks.down` 或 `git worktree remove --force` + `prune` → 核验目录消失 → 报告分支是否还在（**nonllis 不删分支**）。主仓已归档时视 worktree 副本的 `in_progress` 为过期视图，照常放行 | 在 worktree 内；task `in_progress`（`force` 放行；已归档不算）；worktree 有未提交改动（`force`；任务目录**整体未跟踪**时才忽略，一旦目录里有跟踪文件，新增/修改/删除全算脏）；任务目录在 worktree 里未提交（`force`）；未注册残留（`force` 清目录） |
+| `status` | 任意 checkout（只读） | `config:` / `worktrees:` / `checks:` / `anomalies:` 四段：配置摘要、每个 worktree 的分支/脏文件/持有任务；checks 含分支与 `task.json` 一致性、未提交任务目录、**hook 命令是否可执行**、同内容双副本（合流后未拆除）；anomalies 含路径缺失、未注册路径、内容不同的双副本、worktree 内的会话指针 | — |
+
+**配置**（`worktree-config.ts`，校验错误文案即契约）：
+
+```json
+{
+  "create": "nonllis | hook",
+  "root": "../{repo}-wt/{slug}",
+  "branch": "feat/{slug}",
+  "hooks": {
+    "up":    { "command": ["python3", "scripts/workflow/wt_up.py", "{slug}"], "timeout_seconds": 900 },
+    "merge": { "command": ["python3", "scripts/workflow/wt_merge.py", "{slug}"] },
+    "down":  { "command": ["python3", "scripts/workflow/wt_down.py", "{slug}"] }
+  }
+}
+```
+
+- 占位符：`{repo}` `{slug}` `{task}` `{base}` `{branch}`；`{slug}` = 显式参数 → 否则任务名去 `^\d{2}-\d{2}-`，不合法就要求显式传（不猜）。
+- `root` 渲染后必须落在 repoRoot **之外**（否则会把工作树建进自己的工作树）；绝对路径直接拒绝。
+- `create:"hook"` 必须有 `hooks.up`；未知 hook 名、未知占位符、空 `command`、`timeout_seconds` 越界都在校验期拒绝。
+- hook 契约见 §5；`create:"hook"` 时 nonllis 只在 hook 成功后搬任务目录（顺序不能反：hook 失败必须零搬运）。
+
+**为什么不合并进 `nonllis_task status`**：两者回答不同问题——`nonllis_task status` 答「任务与指针跨 checkout 是否一致」，
+`nonllis_worktree status` 答「worktree 装配得对不对（配置、hook、分支、未提交任务目录）」；合并后输出过长且 prompt 面积翻倍。
+
 ## 4. Journal（`journal.ts`）
 
 提供 tool `nonllis_journal`（模型在 finish 流程中自主调用）与命令 `/nonllis-journal`（用户手动入口），**两者复用同一实现** `runJournal(params, root, exec)`：
@@ -383,6 +426,13 @@ parameters: Type.Object({
 - `commitSubject(dir, oid)`：`git show -s --format=%s <oid>`。
 - 全部通过 `pi.exec`（无 shell），`timeout: 3000`；失败降级为 null，不阻塞注入。
 
+### 5.5 worktree hook 执行
+
+- argv 数组、不经 shell；每个元素渲染占位符；cwd 固定主 checkout；`timeout_seconds` 默认 600、上限 3600；透传 `signal`（`/stop` 能杀掉长跑 hook）。
+- **不注入 `NONLLIS_*` 环境变量**：`pi.exec` 的 `ExecOptions` 只有 `cwd/timeout/signal/maxBuffer`；需要环境变量的项目自己用 `bash -c`。
+- 输出 stdout/stderr 各截尾 4KB 回传（`… (truncated)` 前缀），非 0 退出 → `ok:false` + 退出码 + 输出尾部。
+- hook 失败**不回滚**已创建的 worktree：`git worktree remove --force` 可能删掉 hook 写进去的 slot/env，保留现场 + `status` 报出 + `down` 指令更安全。
+
 ## 6. workflow.md（package 内置默认，全文）
 
 ```markdown
@@ -395,12 +445,14 @@ parameters: Type.Object({
 3. Persist everything — research, decisions, and lessons go into task files or `spec/`; conversations get compacted, files don't.
 4. One task at a time — finish or archive the active task before starting another.
 5. Capture learnings — before archiving, run `nonllis-update-spec`.
+6. Repo-level actions live in the main checkout — in a git worktree you implement and commit only; `archive` and `journal` are refused there by the tools. Check the injected `Checkout:` line to know where you are.
+7. Worktree lifecycle is a tool, not a ritual — when `.nonllis/worktree.json` exists, `nonllis_worktree up|merge|down` owns branch/worktree creation, the task-dir move and teardown. Never copy a task directory between checkouts by hand; `nonllis_worktree status` explains a half-built state. Keep a new task dir uncommitted until `up` has moved it — committing it on the base branch makes `up` refuse (the new worktree would get a second copy).
 
 ## Phase Index
 
 Plan     → create task → write prd.md (+ design.md if needed) → user approves → start
 Execute  → worker implements → reviewer checks → fix → repeat until clean
-Finish   → update spec → commit plan (user approves once) → archive → journal
+Finish   → update spec → commit plan (user approves once) → merge in the main checkout (`nonllis_worktree merge` when worktree.json exists, else `git merge --no-ff`) → archive + journal there → `nonllis_worktree down` once the worktree is retired
 
 ### Gates
 
@@ -428,7 +480,7 @@ Task is in planning. Load nonllis-brainstorm if requirements are unclear; keep p
 [/workflow-state:planning]
 
 [workflow-state:in_progress]
-Implementation allowed. Dispatch worker via acp_delegate with the Active task prefix and file paths; then reviewer; fix and repeat until reviewer is clean. Load nonllis-before-dev before editing code yourself and nonllis-check after. When done: load nonllis-update-spec, then present the commit plan and wait for approval, then run /nonllis-finish.
+Implementation allowed. Dispatch worker via acp_delegate with the Active task prefix and file paths; then reviewer; fix and repeat until reviewer is clean. Load nonllis-before-dev before editing code yourself and nonllis-check after. When done: load nonllis-update-spec, then present the commit plan and wait for approval, then run /nonllis-finish. In a worktree, finish means: commit here, then merge into the main checkout (`nonllis_worktree merge` when worktree.json exists, else `git merge --no-ff`), then run archive/journal there — the tools refuse them here.
 [/workflow-state:in_progress]
 ```
 
@@ -479,6 +531,17 @@ Implementation allowed. Dispatch worker via acp_delegate with the Active task pr
 | 任务目录未被任何 commit 跟踪 | `status` 报 `untracked task dir:`；`in_progress` 时另报 `task dir not in any branch history:` |
 | 指针目标目录不存在 | `readActiveTask` 判 stale 并清本会话指针 + 注入 `Stale pointer cleared`；镜像指向别的 checkout 的活任务时只注入 `Stale pointer ignored: …`、不动共享镜像；`status` 报 `pointer target missing` |
 | 主工作树不可解析（非 git / prune / bare） | 降级单根（`repoRoot = checkoutRoot`），注入不出现 worktree 标记，守卫不触发 |
+| `.nonllis/worktree.json` 缺失 | `nonllis_worktree` 的动作返回 `no .nonllis/worktree.json …` + schema 位置；`status` 仍可跑并只报告配置缺失 |
+| `worktree.json` 非法（JSON/字段/占位符/路径逃逸） | `ok:false` + 点名出错的字段；不跑 hook、不写盘 |
+| worktree 动作在 worktree 内调用 | `ok:false` + 「must run in the main checkout: <repoRoot>」（先于配置检查，避免误导为配置问题） |
+| `up` 的 hook 失败 | `ok:false` + 退出码与输出尾部；任务目录**未**搬迁，已创建的 worktree 保留由 `status`/`down` 处理 |
+| `up` 目标路径非空 | `ok:false`；`force` 只放行空目录残留（不覆盖任何文件） |
+| `up` 时任务目录已提交在基线分支 | `ok:false`（新 worktree 会自带第二份）；提示 up 前保持未提交、首次提交放任务分支 |
+| `merge` 时任务目录只在 worktree 且未提交 | `ok:false`；untracked 不参与 merge，合流后目录回不到主 checkout |
+| `merge` 时主 checkout 处于合并中间态 | `ok:false` + 「先收尾或 git merge --abort」；走项目 hook 时由 hook 负责 |
+| `up` 分支已存在 | `ok:false`，要求换 slug 或先删分支；不自动复用分支 |
+| `down` 时任务目录在 worktree 未提交 | `ok:false`（down 会删掉它）；提交/合流或 `force` 才继续 |
+| `down` 后分支是否还在 | nonllis 不删分支，只报告现状（删分支是项目脚本的保险丝） |
 
 ## 10. 测试策略
 

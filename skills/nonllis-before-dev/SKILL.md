@@ -55,6 +55,10 @@ description: "Only in projects with a .nonllis/ directory. Loads task context an
 
 在 worktree 里工作时（注入的 `Checkout:` 行不是 `main`）：本 checkout 只做实现与提交，`archive` / `journal` 会被工具拒绝——那是仓库级动作，回到主 checkout 执行。
 
+项目有 `.nonllis/worktree.json` 时，worktree 的建/合/拆不要手工做：开工前 `nonllis_worktree up`（它会把任务目录搬进新 worktree 并清掉本会话指针），收口时在主 checkout `nonllis_worktree merge`，拆掉时 `nonllis_worktree down`。只读诊断用 `nonllis_worktree status`（配置/装配问题）与 `nonllis_task status`（任务与指针问题），两者回答的问题不同。
+
+`up` 之前别把新任务目录提交到基线分支（提交了它就会随 worktree 出现第二份，`up` 会拒绝）；任务目录在任务分支上首次提交。任务目录里的改动：只有整体未跟踪时才被当作「正常」，一旦有文件被跟踪，目录内的新增/修改都算脏，`merge`/`down` 会拦。
+
 ## 读完之后
 
 - 规范与 prd 冲突时，先向用户指出冲突，不要自行裁决。
