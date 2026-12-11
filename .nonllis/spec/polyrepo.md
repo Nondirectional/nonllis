@@ -202,6 +202,27 @@ repos:
 
 `ws.repos` 存在时，oid 解析对 `[ws.checkoutRoot, ...ws.repos.map(r => r.root)]` 逐个尝试 `commitSubject`，**任一命中即通过**，证据表记 `{oid, subject, repo: id | null}`；全部失败才报错（错误文案列出尝试过的仓）。`Git Commits` 表每行追加 ` @<repoId>` 后缀（纪律根命中时不加）。
 
+## ExecFn 适配器契约（index.ts `makeExecFn`）
+task 12-11-fix-exec-cwd-override 的教训。上面「逐仓尝试」与注入 `Repo:` 行、doctor `repos:` 段、`start` 记录的 branch 全部依赖同一件事：**`exec` 真的在调用方指定的目录里跑**。整个扩展只有 `index.ts` 的 `makeExecFn` 一处把 `pi.exec` 包成 `ExecFn`，它是所有跨仓查询的单一注入点，语义是：
+
+- **per-call `cwd` 优先**：调用方传了 `opts.cwd` 就用它的，这是指令不是建议；
+- 没传才回落到**会话 cwd**（`ctx.cwd`）。不要交给 pi 自己兜底——pi 的缺省是**扩展加载时**的目录，比工具调用现场的 `ctx.cwd` 旧；
+- `timeout` / `signal` 原样透传。
+
+```ts
+// Wrong：cwd 放在 ...opts 之后 → 调用方每次传的目录都被覆盖成会话 cwd
+//   → polyrepo 里所有 git show 都在纪律根跑，成员仓的 oid 永远 "not found in ., backend, frontend"
+//   → 注入 Repo: 行 / doctor repos: 段 / start 写进 task.json 的 branch 全是会话 cwd 所在仓的值（静默错）
+return (command, args, opts) => piExec(command, args, { ...opts, cwd });
+
+// Correct：展开顺序就是契约
+return (command, args, opts) => piExec(command, args, { ...opts, cwd: opts?.cwd ?? cwd });
+```
+
+**所有 `exec(` 调用点必须显式传 `cwd`**（`git.ts` 的 `query`、`workspace.ts` / `tasks.ts` / `worktree.ts` 的直接调用均如此），不依赖回落；回落只给未来新增的、确实以会话目录为语义的调用留口。
+
+**测试纪律**：业务单测里把 `fx.exec` 直接喂给 `runJournal` / `runTaskAction` 时，适配器被绕过——它能全绿而真实链路是坏的（这正是本 bug 潜伏一个任务周期的方式）。改动 `makeExecFn` 或新增 exec 适配器时，必须在 `test/unit/index.test.ts` 用 mock `ExtensionAPI` 走一遍 `session_start → tool.execute` 的整链路（现有 polyrepo journal 用例即为锚点），并把 pi.exec 收到的 `cwd` 记下来断言落在成员仓。
+
 ## 单仓 ↔ polyrepo 行为差异
 
 | 场景 | 行为 |
@@ -225,6 +246,7 @@ repos:
 | 同名任务在任两个候选根（含未定线跨线同名） | `start`/`archive`/`finish` 拒绝并列两条路径；`list` / `status` 报 anomaly |
 | cwd 不在纪律根之下（如在 `~/` 启动却指向别处） | `resolveLine` 走不到 cwd 分支（相对路径以 `..` 开头）→ 无线 |
 | journal 的 oid 在纪律根与所有成员仓都解析不了 | `Cannot resolve commit <oid>: git show failed or commit not found in <tried>. Nothing was written.`（`<tried>` = `.` + 各成员仓主检出 rel） |
+| 成员仓 oid 明明存在（`git -C <repo> show` 好）却报上面这条 | 不是对象缺失，是 exec 没在成员仓跑：查 `makeExecFn` 是否把调用方 `cwd` 覆盖了（见 §ExecFn 适配器契约） |
 
 ## Why
 
