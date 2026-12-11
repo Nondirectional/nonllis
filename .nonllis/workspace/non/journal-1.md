@@ -183,3 +183,49 @@
 - P1：polyrepo worktree 编排——hook 驱动的 up/merge/down + task.json.repos 绑定 + 多仓 status 体检（twt.sh 硬依赖 Trellis 布局，项目侧需薄适配脚本，属 biohub-platform 仓库）
 - P2：nonllis_init 支持 repos 参数 + biohub-platform 落地清单（由用户手动执行）
 - biohub-platform 启用前先 git -C backend/frontend worktree list 留底；首次在 lines/<line>/ 下开会话验证注入
+
+
+## Session 5: polyrepo P2：nonllis_init 生成 repos.json、落地清单、spec 沉淀
+<!-- nonllis:session 5 -->
+
+**Date**: 2026-12-11
+**Task**: 12-11-polyrepo-p2-init
+**Branch**: `main`
+
+### Summary
+
+让 polyrepo 的启用路径完整：nonllis_init 传 repos/lines 一步生成规范化 manifest，用户拿到可照做的落地清单；全程不改 biohub-platform
+
+### Decisions
+
+- init 是 manifest 的生成器不是第二个校验器：参数→补缺→validateReposConfig→写规范化结果；校验放在 M6 备料阶段，与模板缺失同一道门（零写盘）
+- init 参数允许比 manifest 更省：label/lines 整体/lines.dir/lines.env/lines.repos/lines.repos[].path 六项补缺；校验统一在 repos-config，文案不复写
+- AGENTS.md 托管块与盘上 manifest 同源（blockForDisk）：有参数用本次 config，无参数读盘——修掉 design §3 的逻辑漏洞（无参幂等重跑会把 - Repos: 行降级掉，而 prompt 恰恰写着「无参数」）
+- repos.json 已存在时 skipped 不覆盖：用户手改过的 manifest 不被工具静默重置
+- 2.2（journal Branch: 多仓形态）推到 P1：依赖 task.json.repos 绑定字段；强行多值破坏 index.md session-history 表「一行一值」读法
+- 不做自动探测（沿用 P0 D1）：传 repos 才生成；探测会扫到 lines/** 下 12 个 .git
+- Repos: 行形态固定 <n> repo(s) 不做单复数，钉进 spec；rollout 的 Code root: 从「已知限制」移到「操作建议」——它是派发约定不是契约
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `a4caab4` | feat(polyrepo): P2 — nonllis_init 生成 repos.json、落地清单、spec 沉淀 |
+
+### Testing
+
+- [OK] [OK] npm test：11 文件 286 用例全绿（基线 274 → 新增 12：init 7+2、index 3）
+- [OK] [OK] npm run typecheck 零错误
+- [OK] [OK] 零退化：reviewer 用 git show HEAD 版本与工作区在 5 个场景（空目录 / 完整块 / 残缺块 / 无块 / 二次执行）做字节级对比，全部一致
+- [OK] [OK] 夹具端到端：makePolyrepo 无 manifest → runInit 传 repos → loadReposConfig ok 且 config 与手写深相等 → resolvePolyWorkspace 在 lines/hy/backend 下 line === hy、2 仓
+- [OK] [OK] reviewer 一轮：应修 3（块降级、prompt 无参数、design §3.6 findRoot 陈述）+ 建议 6，全部修复
+- [OK] [OK] 全程未对真实 biohub-platform 做任何操作
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- 用户按 docs/polyrepo-rollout.md 在 biohub-platform 手动启用（留底 → init 传 repos → 在 lines/<line>/ 下验证注入）
+- P1：polyrepo worktree 编排（hook 驱动）+ task.json.repos 绑定 + journal Branch: 多仓形态；前置 Step 1.0 调研 twt.sh 适配（属 biohub-platform 仓库任务，单独决策）
