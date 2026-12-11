@@ -134,7 +134,7 @@ Workflow: package default
 ### state 段（每轮）
 
 - `Task:` 行的 `(in worktree X)` / `(in the main checkout)` 判定改为：任务目录在 `ws.repos` 任一根之下 → `(in <repoId>)`；否则沿用既有 checkout 判定。单仓（`repos` undefined）逻辑不变。
-- `Others:` 行有线时追加线标签：`12-10-x (in_progress, hy)`；任务在别的仓时 `(in_progress, backend)`。
+- `Others:` 行形态 `12-10-x (in_progress, main, hy)`：线标签来自该任务 `task.json.line`，不是本会话的线；任务无 `line` 字段时不加标签。任务在别的仓时 `(in_progress, backend)`。
 - manifest 非法 → state 段整段替换为：
 
 ```
@@ -152,9 +152,10 @@ Fix or remove .nonllis/repos.json — until then nonllis runs in single-repo mod
 ## 任务目录契约
 
 - 任务根候选序（纯函数 `taskRootsFor(ws)`）：有线 → `[tasks/lines/<line>, tasks]`；无线 → `[tasks]`。`create` 只写第一个候选；所有查找（`locateTaskDir`、`readCheckoutTasks`、`journal` 的 `resolveTaskDir`）按序探，取第一个存在。
-- 同名任务同时出现在两处 → `start` / `archive` / `finish` 拒绝并列出两条路径：`task <name> exists in both tasks/lines/<line>/<name> and tasks/<name>; remove or rename one`；`list` 报 anomaly `duplicate task dir: <name> in tasks/lines/<line> and tasks`。`readActiveTask` 遇到双份取第一个候选不报错。
+- 同名冲突：两处候选根下**目录都存在**（不论 task.json 是否可读）→ `start`/`archive`/`finish` 拒绝并列两条路径；`list` 报 anomaly。`readActiveTask` 取第一个存在的目录（不报错）。显式 `name` 的 `start`/`finish`/`archive` 只探当前线 + 平铺两个候选根；任务只在指针记录的**另一条线**时，需通过 active 指针路径（`finish` 省略 name）操作。拒绝文案：`task <name> exists in both tasks/lines/<line>/<name> and tasks/<name>; remove or rename one`；anomaly 文案：`duplicate task dir: <name> in tasks/lines/<line> and tasks`。
 - `archive/YYYY-MM/` 全局唯一，**不按线分**。
 - `create` 在有线时给 `task.json` 追加 `"line": "<line>"`（`notes` 之后；仅 polyrepo 且有线时写，单仓字节不变）；`TaskJson` 追加可选 `line?: string`。
+- `list` 条目在线目录下时 status 后加 ` [line]`；anomaly 行紧跟 `(active: …)` 之后。
 - `start` 记录分支：polyrepo 下取**第一个成员仓**的分支写入顶层 `branch`（与 `twt.sh` 口径），返回文本追加每个仓的分支行 `Repo <id>: <branch>`。
 - `lines` 目录名：仅在 `ws.line !== undefined`（manifest 含 `lines` 段）时，`readCheckoutTasks` / `buildDirName` 跳过 `tasks/` 下名为 `lines` 的一级目录（此时它是容器不是任务）；单仓下不跳过，避免误伤。
 
@@ -165,6 +166,8 @@ Fix or remove .nonllis/repos.json — until then nonllis runs in single-repo mod
 1. `taskDirsFor(ws, own.task)`（当前线的候选根，含平铺）；
 2. 指针带 `line` 且 ≠ `ws.line` → `tasks/lines/<pointer.line>/<task>`；
 3. 既有 worktree 候选（`own.checkout`、`repoRoot`）不变。
+
+`readActiveTask` 返回的 `ActiveTask.line`：命中目录所在的线（`tasks/lines/<line>/` 下为该线名；平铺 / stale 为 `null`）。供 doctor 与测试判断任务归属。
 
 旧 4 字段文件读出两字段为 null；新指针字段写盘顺序稳定。
 

@@ -19,10 +19,11 @@ import { Type } from "typebox";
 import { statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { buildStateSection, buildStartupSection, readJournalInfo } from "./context.ts";
+import { buildStateSection, buildStartupSection, readJournalInfo, type RepoGitInfo, type StartupOpts } from "./context.ts";
 import { branch, dirtyCount, type ExecFn } from "./git.ts";
 import { runInit } from "./init.ts";
 import { parseJournalArgs, runJournal } from "./journal.ts";
+import { loadReposConfig } from "./repos-config.ts";
 import { runTaskAction, type TaskActionParams } from "./tasks.ts";
 import { resolveWorkflow } from "./workflow.ts";
 import { runWorktreeAction, type WorktreeParams } from "./worktree.ts";
@@ -350,10 +351,34 @@ export default function nonllisExtension(pi: ExtensionAPI): void {
     // 3) 首轮环境段：git 与 journal 查询只发生在这里，失败都降级不阻塞
     if (firstTurn) {
       const exec = makeExecFn(pi.exec, ctx.cwd);
-      const [branchName, dirty] = await Promise.all([branch(exec, root), dirtyCount(exec, root)]);
       // journal 是仓库级状态：worktree 里读到的是分叉副本，统一读主 checkout（prd R5）
       const journalInfo = readJournalInfo(ws.repoRoot);
-      sections.nonllis_startup = buildStartupSection(ws, { branch: branchName, dirty }, journalInfo, workflow);
+      // lines.dir / env 从 repos.json 同步读（纯读盘，开销可忽略）；不塞进 Workspace，
+      // 让既有字段与 return 保持原样。读失败时 configError 已让 state 段出 warning，
+      // startup 段退化为单仓形态（查纪律根的 Branch），不输出 Line:/Repo: 行。
+      const configResult = ws.repos !== undefined ? loadReposConfig(root) : null;
+      if (ws.repos !== undefined && configResult !== null && configResult.ok) {
+        // polyrepo：分支/脏文件要查每个成员仓，而不是纪律根。
+        // 为什么 polyrepo 下不查纪律根的 Branch：根仓只纳管 .trellis/ 等纪律文件，分支与业务代码无关；
+        // 在 lines/hy/backend 开会话时模型关心的是 backend/frontend 的分支和脏文件，
+        // 所以逐成员仓查询并输出 Repo 行。branch 返回 "HEAD" 即 detached。
+        const repos: RepoGitInfo[] = await Promise.all(
+          ws.repos.map(async (r): Promise<RepoGitInfo> => {
+            const [b, d] = await Promise.all([branch(exec, r.root), dirtyCount(exec, r.root)]);
+            return { id: r.id, branch: b, dirty: d, ...(b === "HEAD" ? { detached: true } : {}) };
+          }),
+        );
+        const lines = configResult.config.lines;
+        const opts: StartupOpts | undefined =
+          lines === undefined
+            ? undefined
+            : { linesDir: lines.dir, ...(lines.env !== undefined ? { linesEnv: lines.env } : {}) };
+        sections.nonllis_startup = buildStartupSection(ws, { repos }, journalInfo, workflow, opts);
+      } else {
+        // 单仓 / manifest 非法：既有逻辑一行不变，查纪律根的 Branch。
+        const [branchName, dirty] = await Promise.all([branch(exec, root), dirtyCount(exec, root)]);
+        sections.nonllis_startup = buildStartupSection(ws, { branch: branchName, dirty }, journalInfo, workflow);
+      }
       firstTurn = false;
     }
   });

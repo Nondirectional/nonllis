@@ -29,6 +29,13 @@ export interface SessionPointer {
   checkout: string;
   branch: string | null;
   updated_at: string;
+  /**
+   * 客户线名（polyrepo 有线时写；旧文件读出为 null）。
+   * 写盘顺序在既有 4 字段之后，且只在 extra 传入时才写，单仓指针字节不变。
+   */
+  line?: string | null;
+  /** cwd 相对纪律根的 posix 路径（旧文件读出为 null；绝对路径 / 反斜杠不信任）。 */
+  cwd?: string | null;
 }
 
 /** 读到指针的来源；doctor 与注入需要区分。 */
@@ -40,6 +47,8 @@ export interface OwnPointer {
   source: PointerSource;
   /** 指针记录的 checkout 相对路径（legacy 来源时为 null）。 */
   checkout: string | null;
+  /** 指针记录的线名（旧文件 / legacy 镜像为 null）。 */
+  line: string | null;
 }
 
 /** 各来源的指针文件绝对路径。 */
@@ -119,11 +128,20 @@ export function readSessionPointer(repoRoot: string, sessionKey: string): Sessio
   if (!tombstone && (typeof obj.task !== "string" || !isValidTaskName(obj.task))) {
     return null;
   }
+  // 新字段只挑已知键；旧文件没有这两项 → null。line 必须是字符串（null 也算合法「无线」）。
+  const line = typeof obj.line === "string" || obj.line === null ? obj.line : null;
+  // cwd 复用 safeCheckout 的口径：绝对路径 / 反斜杠不信任，统一归 null；
+  // 空串也没有意义，归 null。
+  const cwd = typeof obj.cwd === "string" && obj.cwd !== "" && !isAbsolute(obj.cwd) && !obj.cwd.includes("\\")
+    ? obj.cwd
+    : null;
   return {
     task: tombstone ? null : (obj.task as string),
     checkout: safeCheckout(obj.checkout),
     branch: typeof obj.branch === "string" ? obj.branch : null,
     updated_at: typeof obj.updated_at === "string" ? obj.updated_at : "",
+    line,
+    cwd,
   };
 }
 
@@ -134,17 +152,17 @@ export function readSessionPointer(repoRoot: string, sessionKey: string): Sessio
 export function readOwnPointer(ws: Workspace): OwnPointer | null {
   const session = readSessionPointer(ws.repoRoot, ws.sessionKey);
   if (session !== null) {
-    return { task: session.task, source: "session", checkout: session.checkout };
+    return { task: session.task, source: "session", checkout: session.checkout, line: session.line ?? null };
   }
   const mirror = readLegacyPointer(ws.repoRoot);
   if (mirror !== null) {
     // 不在这里校验名字：非法名字要交给 readActiveTask 走 stale 上报 + 清理路径
-    return { task: mirror, source: "legacy", checkout: null };
+    return { task: mirror, source: "legacy", checkout: null, line: null };
   }
   if (ws.isWorktree) {
     const local = readLegacyPointer(ws.checkoutRoot);
     if (local !== null) {
-      return { task: local, source: "legacy-checkout", checkout: "." };
+      return { task: local, source: "legacy-checkout", checkout: ".", line: null };
     }
   }
   return null;
@@ -161,6 +179,7 @@ export function writeOwnPointer(
   task: string,
   branch: string | null,
   checkoutOverride?: string,
+  extra?: { line?: string | null; cwd?: string | null },
 ): void {
   const dir = join(ws.repoRoot, RUNTIME_DIR, SESSIONS_SUBDIR);
   mkdirSync(dir, { recursive: true });
@@ -169,6 +188,8 @@ export function writeOwnPointer(
     checkout: checkoutOverride ?? checkoutRelPath(ws),
     branch,
     updated_at: new Date().toISOString(),
+    // 只有传入 extra 才写两个新键——单仓既有调用点不传，指针字节完全不变。
+    ...(extra !== undefined ? { line: extra.line ?? null, cwd: extra.cwd ?? null } : {}),
   };
   writeFileAtomic(sessionFile(ws.repoRoot, ws.sessionKey), `${JSON.stringify(pointer, null, 2)}\n`);
   // 镜像：新开会话 / 非 pi 入口仍能看到「仓库当前任务」
@@ -188,6 +209,8 @@ export function clearOwnPointer(ws: Workspace, expectTask: string | null): void 
     checkout: checkoutRelPath(ws),
     branch: null,
     updated_at: new Date().toISOString(),
+    // 墓碑带线（polyrepo）：即使 task 清空，会话仍记得自己属于哪条线。
+    ...(ws.line !== undefined ? { line: ws.line ?? null } : {}),
   };
   mkdirSync(join(ws.repoRoot, RUNTIME_DIR, SESSIONS_SUBDIR), { recursive: true });
   writeFileAtomic(sessionFile(ws.repoRoot, ws.sessionKey), `${JSON.stringify(tombstone, null, 2)}\n`);

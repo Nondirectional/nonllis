@@ -19,6 +19,7 @@ import {
   readActiveTask,
   readTaskJson,
   TASKS_DIR,
+  taskRootsFor,
   writeFileAtomic,
   localDate,
 } from "./tasks.ts";
@@ -440,16 +441,19 @@ function tokenize(args: string): string[] {
 // ---------------------------------------------------------------------------
 
 /**
- * 解析显式传入的 task 名到任务目录：先找 `tasks/<name>`，B2：找不到再扫
- * `tasks/archive/<YYYY-MM>/<name>`（任务已归档时，Task/Branch 行仍取自归档后的 task.json）。
- * 返回 null 表示活任务与归档目录里都没有。
+ * 解析显式传入的 task 名到任务目录：按 taskRootsFor(ws) 的候选序先扫活任务区
+ * （polyrepo 下先线目录再平铺），B2：找不到再扫 `tasks/archive/<YYYY-MM>/<name>`
+ * （任务已归档时，Task/Branch 行仍取自归档后的 task.json）。
+ * 返回 null 表示活任务与归档目录里都没有。archive 全局唯一，不按线分。
  */
-function resolveTaskDir(root: string, taskName: string): string | null {
-  const activeDir = join(root, TASKS_DIR, taskName);
-  if (existsSync(activeDir)) {
-    return activeDir;
+function resolveTaskDir(ws: Workspace, taskName: string): string | null {
+  for (const candidate of taskRootsFor(ws)) {
+    const dir = join(candidate.root, taskName);
+    if (existsSync(dir)) {
+      return dir;
+    }
   }
-  const archiveRoot = join(root, TASKS_DIR, "archive");
+  const archiveRoot = join(ws.checkoutRoot, TASKS_DIR, "archive");
   let months: string[];
   try {
     months = readdirSync(archiveRoot);
@@ -467,9 +471,8 @@ function resolveTaskDir(root: string, taskName: string): string | null {
 
 /** Task 行取值失败的提示（task 参数指向不存在的任务时）。 */
 function taskLineFallback(taskName: string | undefined, ws: Workspace, title: string): { task: string; error?: string } {
-  const root = ws.checkoutRoot;
   if (taskName !== undefined) {
-    const dir = resolveTaskDir(root, taskName);
+    const dir = resolveTaskDir(ws, taskName);
     if (dir === null) {
       return { task: title, error: `Task directory not found: .nonllis/tasks/${taskName}` };
     }
@@ -480,7 +483,7 @@ function taskLineFallback(taskName: string | undefined, ws: Workspace, title: st
   if (active !== null) {
     // B2：指针指向的任务可能刚被归档（目录已移入 archive/、活区已找不到）——
     // 用同名目录在活区/归档区各找一次，找到则 Task 行仍是任务目录名（stale 指针已在 readActiveTask 清理）
-    const dir = active.dir ?? resolveTaskDir(root, active.name);
+    const dir = active.dir ?? resolveTaskDir(ws, active.name);
     if (dir !== null) {
       const read = readTaskJson(join(dir, "task.json"));
       return { task: read.ok ? read.task.name : active.name };
@@ -556,7 +559,7 @@ export async function runJournal(params: JournalParams, ws: Workspace, exec: Exe
   // 取不到（无任务 / branch 为 null / task.json 损坏）才退到当前分支；非 git 仓库两者都 null → 省略 Branch 行
   if (params.task !== undefined || fallback.task !== title) {
     // B2：fallback.task 可能是归档任务，用 resolveTaskDir 找到实际目录再读
-    const taskDir = resolveTaskDir(root, fallback.task);
+    const taskDir = resolveTaskDir(ws, fallback.task);
     const read = taskDir !== null ? readTaskJson(join(taskDir, "task.json")) : { ok: false as const, problem: "" };
     branchName = read.ok ? read.task.branch : null;
   }

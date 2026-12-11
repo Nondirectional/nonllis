@@ -19,7 +19,7 @@ import {
   renameSync,
   writeFileSync,
 } from "node:fs";
-import { join, resolve } from "node:path";
+import { isAbsolute, join, relative, resolve } from "node:path";
 import { writeFileAtomic } from "./atomic.ts";
 import { branch, dirtyCount } from "./git.ts";
 import type { ExecFn } from "./git.ts";
@@ -56,6 +56,8 @@ export interface TaskJson {
   branch: string | null;
   parent: string | null;
   notes: string;
+  /** 客户线名（polyrepo 有线时写；单仓不写，避免 task.json 字节变化）。 */
+  line?: string;
 }
 
 /** 七个 action。 */
@@ -82,7 +84,9 @@ export function localDate(now: Date = new Date()): string {
 /** 按 design 固定字段顺序与格式（2 空格缩进 + 尾随换行）原子写 task.json。 */
 export function writeTaskJson(file: string, task: TaskJson): void {
   // 用显式字面量重建对象，保证字段顺序与 design.md §2 一致（JSON.stringify 保留插入顺序）
-  const ordered: TaskJson = {
+  // line 是可选字段：单仓（line===undefined）时一个字节都不多写，保证既有 task.json 不变；
+  // polyrepo 有线时它排在 notes 之后，写盘顺序稳定。
+  const ordered = {
     name: task.name,
     title: task.title,
     status: task.status,
@@ -91,6 +95,7 @@ export function writeTaskJson(file: string, task: TaskJson): void {
     branch: task.branch,
     parent: task.parent,
     notes: task.notes,
+    ...(task.line !== undefined ? { line: task.line } : {}),
   };
   writeFileAtomic(file, `${JSON.stringify(ordered, null, 2)}\n`);
 }
@@ -131,6 +136,8 @@ export function readTaskJson(file: string): ReadResult {
       branch: typeof obj.branch === "string" ? obj.branch : null,
       parent: typeof obj.parent === "string" ? obj.parent : null,
       notes: typeof obj.notes === "string" ? obj.notes : "",
+      // 只有字符串才算有效线名；旧 task.json 没这个字段 → undefined。
+      line: typeof obj.line === "string" ? obj.line : undefined,
     },
   };
 }
@@ -161,6 +168,8 @@ export interface ActiveTask {
   dir: string | null;
   /** 指针记录的 checkout 相对路径（legacy 来源为 null）。 */
   checkout: string | null;
+  /** 任务实际所在的线目录（平铺为 null；后续 context 可能消费）。 */
+  line?: string | null;
 }
 
 /**
@@ -178,20 +187,33 @@ export function readActiveTask(ws: Workspace): ActiveTask | null {
   // M3：指针内容本身非法（如 `../x`）同样视为 stale——不能拿它去拼路径探测存在性
   if (!isValidTaskName(own.task)) {
     clearOwnPointer(ws, own.task);
-    return { name: own.task, stale: true, source: own.source, dir: null, checkout: own.checkout };
+    return { name: own.task, stale: true, source: own.source, dir: null, checkout: own.checkout, line: null };
   }
-  const candidates = [taskDir(ws.checkoutRoot, own.task)];
+  // 候选序（spec/polyrepo.md §指针契约）：
+  // 1) 当前线的候选根（线目录 → 平铺）；
+  // 2) 指针带 line 且与当前线不同 → 那条线的目录（任务可能在别的线建的）；
+  // 3) 既有 worktree 候选：指针记录的 checkout、repoRoot——这两条顺序保持单仓语义不变。
+  const candidates: { dir: string; line: string | null }[] = taskRootsFor(ws).map((candidate) => ({
+    dir: join(candidate.root, own.task!),
+    line: candidate.line,
+  }));
+  if (typeof own.line === "string" && own.line !== "" && own.line !== ws.line) {
+    candidates.push({
+      dir: join(ws.checkoutRoot, TASKS_DIR, "lines", own.line, own.task!),
+      line: own.line,
+    });
+  }
   // 指针明确记录的 checkout 优先于 repoRoot（双副本 anomaly 时以指针为准）
   if (own.checkout !== null && own.checkout !== "." && own.checkout !== checkoutRelPath(ws)) {
-    candidates.push(taskDir(join(ws.repoRoot, own.checkout), own.task));
+    candidates.push({ dir: taskDir(join(ws.repoRoot, own.checkout), own.task!), line: null });
   }
   // 镜像（source=legacy）住在 repoRoot：它的语义等价于 checkout "."
   const mainDir = taskDir(ws.repoRoot, own.task);
-  if (!candidates.includes(mainDir)) {
-    candidates.push(mainDir);
+  if (!candidates.some((item) => item.dir === mainDir)) {
+    candidates.push({ dir: mainDir, line: null });
   }
-  const dir = candidates.find((path) => existsSync(path)) ?? null;
-  if (dir === null) {
+  const hit = candidates.find((item) => existsSync(item.dir)) ?? null;
+  if (hit === null) {
     // 镜像来源且已被别的 checkout 的会话认领 → 只在本 checkout 视为无任务，不动共享镜像
     const sharedElsewhere =
       own.source !== "session" &&
@@ -199,14 +221,103 @@ export function readActiveTask(ws: Workspace): ActiveTask | null {
     if (!sharedElsewhere) {
       clearOwnPointer(ws, own.task);
     }
-    return { name: own.task, stale: true, sharedElsewhere, source: own.source, dir: null, checkout: own.checkout };
+    return { name: own.task, stale: true, sharedElsewhere, source: own.source, dir: null, checkout: own.checkout, line: null };
   }
-  return { name: own.task, stale: false, source: own.source, dir, checkout: own.checkout };
+  return { name: own.task, stale: false, source: own.source, dir: hit.dir, checkout: own.checkout, line: hit.line };
 }
 
-/** 任务目录绝对路径。 */
+/** 任务目录绝对路径（既有调用方与 worktree.ts 在用，保留不动）。 */
 export function taskDir(root: string, name: string): string {
   return join(root, TASKS_DIR, name);
+}
+
+/**
+ * 任务根候选序（spec/polyrepo.md §任务目录契约）。
+ * - 有线（ws.line 是字符串）→ `[<root>/tasks/lines/<line>, <root>/tasks]`：先当前线，再平铺；
+ * - 无线（null / undefined）→ `[<root>/tasks]`。
+ *
+ * `root` 是绝对路径，`rel` 是相对纪律根的展示路径（不带 `.nonllis/` 前缀），
+ * 用于冲突文案 / list anomaly / create 返回文本；`line` 标记该候选对应的线（平铺为 null）。
+ */
+export function taskRootsFor(ws: Workspace): { root: string; rel: string; line: string | null }[] {
+  // TASKS_DIR 是 `.nonllis/tasks`；这里展示路径按契约写 `tasks`（相对 .nonllis/）。
+  const tasksRel = "tasks";
+  const tasksRoot = join(ws.checkoutRoot, TASKS_DIR);
+  if (typeof ws.line === "string") {
+    return [
+      { root: join(tasksRoot, "lines", ws.line), rel: `${tasksRel}/lines/${ws.line}`, line: ws.line },
+      { root: tasksRoot, rel: tasksRel, line: null },
+    ];
+  }
+  return [{ root: tasksRoot, rel: tasksRel, line: null }];
+}
+
+/** 按 taskRootsFor 的候选序映射出某个任务名的全部目录（调用方按序取第一个存在的）。 */
+export function taskDirsFor(ws: Workspace, name: string): string[] {
+  return taskRootsFor(ws).map((candidate) => join(candidate.root, name));
+}
+
+/**
+ * findTaskDir 的命中结果：
+ * - 唯一命中：目录与展示路径；`unreadable: true` 表示目录在但 task.json 读不了，
+ *   调用方随后 readTaskJson 失败会自然产出既有 `Cannot <action> <name>: <problem>` 文案；
+ * - 双份命中：两条展示路径（conflict）。不可读那份的 rel 会带 ` (task.json unreadable)` 标注，
+ *   但 duplicateTaskError 拼契约文案前会把它剥掉，标注只留在返回给调用方的结构里。
+ */
+type FindTaskDirResult = { dir: string; rel: string; unreadable?: true } | { conflict: string[] } | null;
+
+/** 契约文案里的 rel 不带可读性标注；剥掉它，保持 `exists in both …` 逐字不变。 */
+function stripUnreadableTag(rel: string): string {
+  return rel.replace(/ \(task\.json unreadable\)$/, "");
+}
+
+/**
+ * 在所有候选根里按序找任务目录。存在判据是**目录存在**（existsSync），不是 task.json 可读：
+ * `list`（collectWorkspaceTasks）按目录名判重，目录在就计入并报 anomaly；如果这里只认
+ * 「task.json 可读」，就会出现「一处目录在但 task.json 损坏、另一处正常」时工具静默操作
+ * 正常那份、list 却报冲突的口径矛盾——违背 spec「不静默取其一」。所以两处目录都在
+ * → 无论可读性一律交 conflict 给调用方拒绝。
+ */
+function findTaskDir(ws: Workspace, name: string): FindTaskDirResult {
+  const found: { dir: string; rel: string; unreadable: boolean }[] = [];
+  for (const candidate of taskRootsFor(ws)) {
+    const dir = join(candidate.root, name);
+    if (!existsSync(dir)) {
+      continue;
+    }
+    const read = readTaskJson(join(dir, "task.json"));
+    // 不可读的那份在 rel 后追加标注，供调用方结构里辨识；契约文案侧由 stripUnreadableTag 剥离
+    found.push({
+      dir,
+      rel: `${candidate.rel}/${name}${read.ok ? "" : " (task.json unreadable)"}`,
+      unreadable: !read.ok,
+    });
+  }
+  if (found.length === 0) {
+    return null;
+  }
+  if (found.length > 1) {
+    return { conflict: found.map((item) => item.rel) };
+  }
+  const hit = found[0];
+  return hit.unreadable ? { dir: hit.dir, rel: hit.rel, unreadable: true } : { dir: hit.dir, rel: hit.rel };
+}
+
+/**
+ * cwd 相对纪律根的 posix 路径（指针里的 cwd 字段用）。
+ * ws.cwd 本身是 canonicalPath 产出的绝对路径；这里算它相对 checkoutRoot 的路径，
+ * 落在纪律根之外（rel 以 `..` 开头）或恰好等于纪律根时都返回 null——
+ * 指针不能携带纪律根之外的路径，否则跨仓会话会据此拼出目录穿越。
+ */
+function relCwd(ws: Workspace): string | null {
+  if (ws.cwd === undefined) {
+    return null;
+  }
+  const rel = relative(ws.checkoutRoot, ws.cwd);
+  if (rel === "" || rel === ".." || rel.startsWith("../") || isAbsolute(rel)) {
+    return null;
+  }
+  return rel.split("\\").join("/");
 }
 
 // ---------------------------------------------------------------------------
@@ -286,15 +397,26 @@ function slugify(title: string): string {
  * - slug 参数优先；否则由 title 生成。
  * - 目录已存在：显式 slug → 报错（用户明确指定了名字，撞名应让他知道）；
  *   title 派生 slug → 追加 -2、-3 自动去重。
+ * - polyrepo（ws.line !== undefined）：在所有候选根里查重，且跳过 tasks/ 下名为 `lines`
+ *   的一级目录（它是各线任务的容器，不是任务名，design.md §8.1）。
+ *   单仓（ws.line === undefined）：只看 tasks/，且不跳过 `lines`——万一真有个任务叫 lines。
  */
 function buildDirName(
-  root: string,
+  ws: Workspace,
   title: string,
   slug: string | undefined,
 ): { name: string } | { conflict: string } {
   const base = slug !== undefined && slug.trim() !== "" ? slugify(slug) : slugify(title);
   const prefix = localDate().slice(5); // "MM-DD"
-  const exists = (name: string) => existsSync(join(root, TASKS_DIR, name));
+  // 查重看的是各候选根下的目录名（create 只写第一个候选，但查重要覆盖线目录 + 平铺）。
+  const roots = taskRootsFor(ws).map((candidate) => candidate.root);
+  const exists = (name: string) => {
+    // 单仓下 `lines` 可能是真任务名；polyrepo 下它是容器，不能当成撞名。
+    if (name === "lines" && ws.line !== undefined) {
+      return false;
+    }
+    return roots.some((root) => existsSync(join(root, name)));
+  };
 
   if (slug !== undefined && slug.trim() !== "" && exists(`${prefix}-${base}`)) {
     return { conflict: `${prefix}-${base}` };
@@ -366,10 +488,23 @@ export async function locateTaskDir(
   ws: Workspace,
   exec: ExecFn,
   name: string,
-): Promise<{ dir: string; checkout: string; branch: string | null } | null> {
-  const here = taskDir(ws.checkoutRoot, name);
-  if (existsSync(here)) {
-    return { dir: here, checkout: checkoutRelPath(ws), branch: null };
+): Promise<{ dir: string; checkout: string; branch: string | null; conflict?: string[] } | null> {
+  // here 候选改用 findTaskDir：按线 → 平铺探，双份或任一份目录存在时都可能拿 conflict，
+  // 由调用方（start / archive）决定是否拒绝；readActiveTask 那边的双份口径是取第一个不报错。
+  const here = findTaskDir(ws, name);
+  if (here !== null) {
+    if ("conflict" in here) {
+      // conflict 的 rel 可能带 (task.json unreadable) 标注；契约文案必须逐字，剥掉再拼
+      return {
+        dir: taskDirsFor(ws, name)[0],
+        checkout: checkoutRelPath(ws),
+        branch: null,
+        conflict: here.conflict.map(stripUnreadableTag),
+      };
+    }
+    // 目录在但 task.json 不可读：把目录给出去，调用方 readTaskJson 失败时走既有
+    // `Cannot start/finish/archive <name>: <problem>` 文案，无需特判
+    return { dir: here.dir, checkout: checkoutRelPath(ws), branch: null };
   }
   const mainDir = taskDir(ws.repoRoot, name);
   if (ws.isWorktree && existsSync(mainDir)) {
@@ -392,13 +527,16 @@ function actionCreate(
   ws: Workspace,
   packageRoot: string,
 ): ActionResult {
+  // 目录建在第一个候选根：有线 → tasks/lines/<line>/，无线/单仓 → tasks/。
   const root = ws.checkoutRoot;
+  const roots = taskRootsFor(ws);
+  const first = roots[0];
   const title = params.title?.trim();
   if (title === undefined || title === "") {
     return { ok: false, error: "nonllis_task create requires a non-empty `title`." };
   }
 
-  const built = buildDirName(root, title, params.slug);
+  const built = buildDirName(ws, title, params.slug);
   if ("conflict" in built) {
     return {
       ok: false,
@@ -406,7 +544,7 @@ function actionCreate(
     };
   }
   const name = built.name;
-  const dir = taskDir(root, name);
+  const dir = join(first.root, name);
   mkdirSync(dir, { recursive: true });
 
   const template = loadPrdTemplate(packageRoot);
@@ -426,21 +564,45 @@ function actionCreate(
     branch: null,
     parent: params.parent?.trim() || null,
     notes: "",
+    // 有线 polyrepo 才写 line；单仓 / 无线保持 task.json 字节不变。
+    ...(typeof ws.line === "string" ? { line: ws.line } : {}),
   };
   writeTaskJson(join(dir, "task.json"), task);
   // 模板首行 `# <title>` 换成真实标题；其余占位原样保留（brainstorm 阶段来填）
   writeFileSync(join(dir, "prd.md"), template.replace("# <title>", `# ${title}`), "utf8");
-  // branch 在 start 才记录；create 只建指针（仓库级镜像 + 本会话文件）
-  writeOwnPointer(ws, name, null);
+  // branch 在 start 才记录；create 只建指针（仓库级镜像 + 本会话文件）。
+  // 只有 polyrepo（ws.line !== undefined）才追加 line / cwd 两个新键；单仓指针字节不变。
+  if (ws.line !== undefined) {
+    writeOwnPointer(ws, name, null, undefined, { line: ws.line ?? null, cwd: relCwd(ws) });
+  } else {
+    writeOwnPointer(ws, name, null);
+  }
 
   return {
     ok: true,
     text: [
-      `Created .nonllis/tasks/${name}`,
+      `Created .nonllis/${first.rel}/${name}`,
       `Status: planning`,
       `Next: fill in prd.md (Goal / Requirements / Acceptance Criteria). Load the nonllis-brainstorm skill if requirements are unclear, and get user approval before calling nonllis_task with action start.`,
     ].join("\n"),
   };
+}
+
+/** 双份任务的统一拒绝文案（逐字契约，spec/polyrepo.md §任务目录契约）。 */
+function duplicateTaskError(name: string, conflict: string[]): string {
+  return `task ${name} exists in both ${conflict[0]} and ${conflict[1]}; remove or rename one`;
+}
+
+/** polyrepo 下每个成员仓的分支展示行（按 manifest 顺序，逐仓实时查询）。 */
+async function repoBranchLines(ws: Workspace, exec: ExecFn): Promise<string[]> {
+  const lines: string[] = [];
+  for (const repo of ws.repos ?? []) {
+    const repoBranch = await branch(exec, repo.root);
+    // 线检出缺失回退主检出时，行尾标注与注入 Repo: 行同口径，让使用者知道分支来自主检出
+    const fallbackTag = repo.fallback ? " (main checkout fallback)" : "";
+    lines.push(`Repo ${repo.id}: ${repoBranch ?? "n/a"}${fallbackTag}`);
+  }
+  return lines;
 }
 
 async function actionStart(
@@ -464,6 +626,10 @@ async function actionStart(
       error: `Task ${name} not found in this checkout, the main checkout, or any linked worktree.`,
     };
   }
+  // 双份任务：拒绝且零写盘（指针 / task.json 一个字节都不动），列出两条实际路径
+  if (located.conflict !== undefined) {
+    return { ok: false, error: duplicateTaskError(name, located.conflict) };
+  }
   const dir = located.dir;
   const read = readTaskJson(join(dir, "task.json"));
   if (!read.ok) {
@@ -486,8 +652,15 @@ async function actionStart(
   // 收养：任务已 in_progress 但本会话没有指针（典型场景：主仓 start 过，worktree 里首次进入）
   // ——不再报 already in_progress，否则 worktree 侧的指针永远建不起来（non-erp 的 worktree 指针死锁）。
   if (read.task.status === "in_progress") {
-    const branchName = await branch(exec, ws.checkoutRoot);
-    writeOwnPointer(ws, name, branchName, located.checkout);
+    // polyrepo 分支取第一个成员仓（与 twt.sh 口径一致）；单仓沿用 checkout 根
+    const branchName = ws.repos !== undefined
+      ? await branch(exec, ws.repos[0].root)
+      : await branch(exec, ws.checkoutRoot);
+    if (ws.line !== undefined) {
+      writeOwnPointer(ws, name, branchName, located.checkout, { line: ws.line ?? null, cwd: relCwd(ws) });
+    } else {
+      writeOwnPointer(ws, name, branchName, located.checkout);
+    }
     const notes: string[] = [];
     if (read.task.branch !== null && branchName !== null && read.task.branch !== branchName) {
       notes.push(`Branch note: task.json records ${read.task.branch}, this checkout is on ${branchName}.`);
@@ -534,16 +707,30 @@ async function actionStart(
     };
   }
 
-  // branch 记录：非 git 仓库为 null（错误矩阵最后一行），不阻塞 start
-  const branchName = await branch(exec, ws.checkoutRoot);
+  // branch 记录：polyrepo 取第一个成员仓的分支；单仓沿用 checkout 根。
+  // 非 git 仓库为 null（错误矩阵最后一行），不阻塞 start。
+  const branchName = ws.repos !== undefined
+    ? await branch(exec, ws.repos[0].root)
+    : await branch(exec, ws.checkoutRoot);
   read.task.status = "in_progress";
   read.task.branch = branchName;
   writeTaskJson(join(dir, "task.json"), read.task);
-  writeOwnPointer(ws, name, branchName, located.checkout);
+  if (ws.line !== undefined) {
+    writeOwnPointer(ws, name, branchName, located.checkout, { line: ws.line ?? null, cwd: relCwd(ws) });
+  } else {
+    writeOwnPointer(ws, name, branchName, located.checkout);
+  }
 
+  // polyrepo 返回文本追加每仓一行分支（按 manifest 顺序）；单仓文本一字不改。
+  const extra = ws.repos !== undefined ? await repoBranchLines(ws, exec) : [];
   return {
     ok: true,
-    text: `Started ${name}\nStatus: in_progress\nBranch: ${branchName ?? "n/a (not a git repo)"}`,
+    text: [
+      `Started ${name}`,
+      `Status: in_progress`,
+      `Branch: ${branchName ?? "n/a (not a git repo)"}`,
+      ...extra,
+    ].join("\n"),
   };
 }
 
@@ -553,9 +740,15 @@ function actionFinish(params: TaskActionParams, ws: Workspace): ActionResult {
   if (name === undefined) {
     return { ok: false, error: "No active task to finish. Pass `name` if you meant a specific task." };
   }
+  // 双份任务同样拒绝（与 start/archive 同一文案）；findTaskDir 在单仓下等价于原 taskDir 探测。
+  // found.conflict 的 rel 可能带 (task.json unreadable) 标注，拼契约文案前剥掉。
+  const found = findTaskDir(ws, name);
+  if (found !== null && "conflict" in found) {
+    return { ok: false, error: duplicateTaskError(name, found.conflict.map(stripUnreadableTag)) };
+  }
   const dir = active !== null && active.name === name && active.dir !== null
     ? active.dir
-    : taskDir(ws.checkoutRoot, name);
+    : (found !== null ? found.dir : taskDir(ws.checkoutRoot, name));
   const read = readTaskJson(join(dir, "task.json"));
   if (!read.ok) {
     return { ok: false, error: `Cannot finish ${name}: ${read.problem}.` };
@@ -597,6 +790,10 @@ async function actionArchive(
       ok: false,
       error: `Cannot archive ${name}: task directory not found in this checkout, the main checkout, or any linked worktree.`,
     };
+  }
+  // 双份任务：拒绝且零写盘（rename / task.json / 指针一个字节都不动）
+  if (located.conflict !== undefined) {
+    return { ok: false, error: duplicateTaskError(name, located.conflict) };
   }
   // 目录只在某个 worktree 里 → 要求先合流，不自动搬副本（否则会造出两份分叉的 task.json）
   if (located.checkout !== ".") {
@@ -676,11 +873,16 @@ interface TaskEntry {
   created_at: string;
   branch: string | null;
   tracked: boolean;
+  /** 候选根对应的线（平铺为 null）；单仓下恒为 null。 */
+  line?: string | null;
 }
 
-/** 读某个 checkout 的 `.nonllis/tasks/` 一级任务目录（不含 archive）。 */
-function readCheckoutTasks(checkoutRoot: string): TaskEntry[] {
-  const tasksRoot = join(checkoutRoot, TASKS_DIR);
+/**
+ * 读某个 tasks 目录下的一级任务目录（不含 archive）。
+ * `line` 标记这些条目属于哪条线（平铺为 null）；`skipLines` 在 polyrepo 的平铺根上跳过
+ * `lines` 容器目录（它是各线任务的容器，不是任务名，design.md §8.1）。
+ */
+function readTasksInDir(tasksRoot: string, line: string | null, skipLines: boolean): TaskEntry[] {
   let entries: import("node:fs").Dirent[];
   try {
     entries = readdirSync(tasksRoot, { withFileTypes: true });
@@ -689,7 +891,7 @@ function readCheckoutTasks(checkoutRoot: string): TaskEntry[] {
   }
   const out: TaskEntry[] = [];
   for (const entry of entries) {
-    if (!entry.isDirectory() || entry.name === "archive") {
+    if (!entry.isDirectory() || entry.name === "archive" || (skipLines && entry.name === "lines")) {
       continue;
     }
     const read = readTaskJson(join(tasksRoot, entry.name, "task.json"));
@@ -702,6 +904,7 @@ function readCheckoutTasks(checkoutRoot: string): TaskEntry[] {
         title: `(unreadable task.json: ${read.problem})`,
         branch: null,
         tracked: false,
+        line,
       });
       continue;
     }
@@ -712,9 +915,37 @@ function readCheckoutTasks(checkoutRoot: string): TaskEntry[] {
       title: read.task.title,
       branch: read.task.branch,
       tracked: false,
+      line,
     });
   }
   return out;
+}
+
+/** 读某个 checkout 的 `.nonllis/tasks/` 一级任务目录（签名不变，worktree / status 在用）。 */
+function readCheckoutTasks(checkoutRoot: string): TaskEntry[] {
+  return readTasksInDir(join(checkoutRoot, TASKS_DIR), null, false);
+}
+
+/**
+ * 汇总当前 checkout 的任务条目：polyrepo 下对每个候选根各读一次并合并，
+ * 同名取第一个候选（线目录优先）；返回 (条目, 同名冲突名列表)。
+ * 单仓下只有 tasks/ 一个候选，结果与 readCheckoutTasks 完全一致。
+ */
+function collectWorkspaceTasks(ws: Workspace): { entries: TaskEntry[]; duplicates: string[] } {
+  const byName = new Map<string, TaskEntry>();
+  const duplicates: string[] = [];
+  for (const candidate of taskRootsFor(ws)) {
+    // 只有 polyrepo 的平铺根需要跳过 `lines` 容器；线目录根里没有这个子目录。
+    const isFlatRoot = ws.line !== undefined && candidate.rel === "tasks";
+    for (const task of readTasksInDir(candidate.root, candidate.line, isFlatRoot)) {
+      if (byName.has(task.name)) {
+        duplicates.push(task.name);
+      } else {
+        byName.set(task.name, task);
+      }
+    }
+  }
+  return { entries: [...byName.values()], duplicates };
 }
 
 /** 任务目录是否被 git 跟踪（`git ls-files --error-unmatch`）；非 git 返回 null。 */
@@ -755,7 +986,8 @@ async function actionList(ws: Workspace, exec: ExecFn): Promise<ActionResult> {
   }
 
   // 按 created_at 倒序（design.md §3.5）；损坏条目（无日期）沉底
-  const entries = readCheckoutTasks(ws.checkoutRoot).sort((a, b) => {
+  const collected = collectWorkspaceTasks(ws);
+  const entries = collected.entries.sort((a, b) => {
     if (a.created_at !== b.created_at) {
       return b.created_at.localeCompare(a.created_at);
     }
@@ -769,11 +1001,19 @@ async function actionList(ws: Workspace, exec: ExecFn): Promise<ActionResult> {
     if (otherSession !== undefined) {
       tags.push(`session ${otherSession}`);
     }
+    // polyrepo 有线时把线标签跟在 status 后（design.md §4.2 的 list anomaly  companion）
+    const lineTag = typeof entry.line === "string" ? ` [${entry.line}]` : "";
     const suffix = tags.length === 0 ? "" : `  (${tags.join(", ")})`;
-    return `${mark}${entry.name}  ${entry.status}  ${entry.title}${suffix}`;
+    return `${mark}${entry.name}  ${entry.status}${lineTag}  ${entry.title}${suffix}`;
   });
   if (active !== null) {
     lines.push(`(active: ${active.name})`);
+  }
+  // 同名任务同时在线目录与平铺 → 列表末尾报 anomaly（紧跟 (active: …) 之后，先于 Worktrees 段）。
+  // duplicates 非空 ⇒ 候选根有两个 ⇒ ws.line 必是字符串（无线时只有平铺一个候选、不可能重复），
+  // 所以直接非空断言，不做 "?" 投机兑底。
+  for (const name of collected.duplicates) {
+    lines.push(`duplicate task dir: ${name} in tasks/lines/${ws.line!} and tasks`);
   }
 
   // worktree 段：其他 checkout 的任务（只读；doctor 负责 tracked / 分叉诊断）

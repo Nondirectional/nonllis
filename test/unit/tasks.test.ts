@@ -5,24 +5,30 @@
  */
 
 import { afterEach, describe, expect, it } from "vitest";
+import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { createHash } from "node:crypto";
 import { join, resolve } from "node:path";
 import {
   isValidTaskName,
+  localDate,
+  locateTaskDir as locateTaskDirRaw,
   readActiveTask as readActiveTaskRaw,
   readPointer,
   readTaskJson,
   runTaskAction as runTaskActionRaw,
+  taskRootsFor,
   validatePrd,
   writePointer,
   type TaskActionParams,
   type TaskJson,
 } from "../../extensions/nonllis/tasks.ts";
 import type { ExecFn } from "../../extensions/nonllis/git.ts";
-import { fallbackWorkspace, relativeCheckout, resolveWorkspace, type Workspace } from "../../extensions/nonllis/workspace.ts";
+import { loadReposConfig } from "../../extensions/nonllis/repos-config.ts";
+import { canonicalPath, fallbackWorkspace, relativeCheckout, repoViewsFor, resolveWorkspace, type Workspace } from "../../extensions/nonllis/workspace.ts";
 import { readAllPointers } from "../../extensions/nonllis/pointers.ts";
+import { makePolyrepo } from "../fixtures/polyrepo.ts";
 
 /** 每个用例独立的临时项目根 + 假 package 根（带 prd.md 模板）。 */
 function makeRoot(): { root: string; packageRoot: string; cleanup: () => void } {
@@ -835,5 +841,378 @@ describe("worktree：status 指针异常（R7）", () => {
     );
     expect(status.ok).toBe(true);
     if (status.ok) expect(status.text).toContain("pointer target missing: session s1 → 12-99-ghost");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// polyrepo：任务根（任务 12-11-polyrepo-support，design.md §4 / §10）
+// ---------------------------------------------------------------------------
+
+describe.skipIf(spawnSync("git", ["--version"]).status !== 0)("polyrepo：任务根", () => {
+  type Fx = ReturnType<typeof makePolyrepo>;
+
+  /** 从夹具的 manifest 算 RepoView[]，与 context.test.ts 的 polyWs 同款写法。 */
+  function views(fx: Fx, line: string | null) {
+    const loaded = loadReposConfig(fx.platform);
+    if (!loaded.ok) throw new Error(`fixture manifest invalid: ${loaded.error}`);
+    return repoViewsFor(fx.platform, loaded.config, line);
+  }
+
+  /** 手搓 polyrepo 工作区字面量（line / repos / cwd 都填）。 */
+  function polyWs(fx: Fx, overrides: Partial<Workspace> = {}): Workspace {
+    const repos = views(fx, "hy");
+    return {
+      checkoutRoot: canonicalPath(fx.platform),
+      repoRoot: canonicalPath(fx.platform),
+      isWorktree: false,
+      sessionKey: "s1",
+      cwd: canonicalPath(fx.lineRepo("hy", "backend")),
+      line: "hy",
+      lineSource: "cwd",
+      repos: [repos[0], repos[1]],
+      ...overrides,
+    };
+  }
+
+  /** 填好 prd.md 让 start 门禁通过（线目录里的任务）。 */
+  function fillPolyPrd(dir: string): void {
+    writeFileSync(
+      join(dir, "prd.md"),
+      "# t\n\n## Requirements\n\n- r\n\n## Acceptance Criteria\n\n- [x] a\n",
+      "utf8",
+    );
+  }
+
+  /** 从 create 返回文本第一行解析任务名（兼容线目录与平铺前缀）。 */
+  function createdName(result: { ok: true; text: string }): string {
+    return result.text.split("\n")[0].split("/").pop()!;
+  }
+
+  /** 独立临时目录 + 夹具，登记 cleanup。 */
+  function fixture(): { fx: Fx; pkg: string } {
+    const tmp = mkdtempSync(join(tmpdir(), "nonllis-test-polytsk-"));
+    cleanedDirs.push(tmp);
+    const fx = makePolyrepo(tmp);
+    return { fx, pkg: packageRootOf(fx.platform) };
+  }
+
+  it("有线 create → 目录在 tasks/lines/hy/，task.json 含 line，返回文本含该路径，指针含 line/cwd", async () => {
+    const { fx, pkg } = fixture();
+    const ws = polyWs(fx);
+    const created = await runTaskActionRaw({ action: "create", title: "线任务", slug: "line-task" }, ws, pkg, fx.exec);
+    expect(created.ok).toBe(true);
+    if (!created.ok) return;
+    const name = createdName(created);
+    expect(created.text).toContain(`Created .nonllis/tasks/lines/hy/${name}`);
+    // 目录确实建在线目录
+    const dir = join(fx.platform, ".nonllis", "tasks", "lines", "hy", name);
+    expect(existsSync(join(dir, "task.json"))).toBe(true);
+    expect(existsSync(join(fx.platform, ".nonllis", "tasks", name))).toBe(false);
+    // task.json 含 line 键（在 notes 之后）
+    const raw = JSON.parse(readFileSync(join(dir, "task.json"), "utf8"));
+    expect(raw.line).toBe("hy");
+    expect(Object.keys(raw)).toEqual([
+      "name", "title", "status", "created_at", "completed_at", "branch", "parent", "notes", "line",
+    ]);
+    // 指针含 line:"hy" 与 cwd（相对纪律根的 posix 路径）
+    const pointer = JSON.parse(readFileSync(join(fx.platform, ".nonllis", "RUNTIME", "sessions", "s1.json"), "utf8"));
+    expect(pointer.line).toBe("hy");
+    expect(pointer.cwd).toBe("lines/hy/backend");
+  });
+
+  it("无线（line:null，有 manifest）create → 目录在 tasks/，task.json 无 line 键，指针含 line:null", async () => {
+    const { fx, pkg } = fixture();
+    const ws = polyWs(fx, { line: null, lineSource: "none" });
+    const created = await runTaskActionRaw({ action: "create", title: "平铺任务", slug: "flat-task" }, ws, pkg, fx.exec);
+    expect(created.ok).toBe(true);
+    if (!created.ok) return;
+    const name = createdName(created);
+    expect(created.text).toContain(`Created .nonllis/tasks/${name}`);
+    expect(existsSync(join(fx.platform, ".nonllis", "tasks", name, "task.json"))).toBe(true);
+    const raw = JSON.parse(readFileSync(taskJsonFile(fx.platform, name), "utf8"));
+    expect(raw).not.toHaveProperty("line");
+    const pointer = JSON.parse(readFileSync(join(fx.platform, ".nonllis", "RUNTIME", "sessions", "s1.json"), "utf8"));
+    expect(pointer.line).toBe(null);
+  });
+
+  it("回归锚点：单仓 ws（无 line/repos/cwd）create → task.json 与指针文件字节与既有行为一致", async () => {
+    const s = makeRoot();
+    cleanedDirs.push(s.root, s.packageRoot);
+    // 无 repos.json 的临时目录：走最纯粹的既有单仓路径
+    const ws = wsFor(s.root); // 只有 4 个字段，没有 line / repos / cwd
+    const created = await runTaskActionRaw({ action: "create", title: "单仓回归", slug: "single" }, ws, s.packageRoot, notGitExec);
+    expect(created.ok).toBe(true);
+    if (!created.ok) return;
+    const name = createdName(created);
+    // task.json 精确字节：8 字段，无 line，2 空格缩进 + 尾随换行
+    const taskRaw = readFileSync(taskJsonFile(s.root, name), "utf8");
+    const expectedTask = JSON.stringify({
+      name,
+      title: "单仓回归",
+      status: "planning",
+      created_at: localDate(),
+      completed_at: null,
+      branch: null,
+      parent: null,
+      notes: "",
+    }, null, 2) + "\n";
+    expect(taskRaw).toBe(expectedTask);
+    // 指针文件精确字节：4 字段，无 line / cwd（去掉时间戳字段后逐字比对）
+    const pointerRaw = readFileSync(join(s.root, ".nonllis", "RUNTIME", "sessions", "test.json"), "utf8");
+    const pointerObj = JSON.parse(pointerRaw);
+    expect(Object.keys(pointerObj)).toEqual(["task", "checkout", "branch", "updated_at"]);
+    expect(pointerObj.task).toBe(name);
+    expect(pointerObj.checkout).toBe(".");
+    expect(pointerObj.branch).toBe(null);
+    expect(pointerRaw).toBe(JSON.stringify(pointerObj, null, 2) + "\n");
+  });
+
+  it("同名冲突：两处都有合法 task.json → start/archive 拒绝且零写盘；list 报 anomaly 且 * 标记正确", async () => {
+    const { fx, pkg } = fixture();
+    const ws = polyWs(fx);
+    const name = "12-11-dup";
+    const mk = (dir: string): void => {
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(
+        join(dir, "task.json"),
+        JSON.stringify({
+          name, title: "dup", status: "in_progress", created_at: "2026-12-11",
+          completed_at: null, branch: null, parent: null, notes: "",
+        }) + "\n",
+        "utf8",
+      );
+    };
+    const lineDir = join(fx.platform, ".nonllis", "tasks", "lines", "hy", name);
+    const flatDir = join(fx.platform, ".nonllis", "tasks", name);
+    mk(lineDir);
+    mk(flatDir);
+    const expectedError = `task ${name} exists in both tasks/lines/hy/${name} and tasks/${name}; remove or rename one`;
+
+    // 建本会话指针指向它：list 才会打 * 标记（也给 start / archive 一个显式以外的入口）
+    mkdirSync(join(fx.platform, ".nonllis", "RUNTIME", "sessions"), { recursive: true });
+    writeFileSync(
+      join(fx.platform, ".nonllis", "RUNTIME", "sessions", "s1.json"),
+      JSON.stringify({ task: name, checkout: ".", branch: null, updated_at: "2026-12-11T00:00:00.000Z", line: "hy" }) + "\n",
+      "utf8",
+    );
+    const before = treeHash(join(fx.platform, ".nonllis"));
+    const started = await runTaskActionRaw({ action: "start", name }, ws, pkg, fx.exec);
+    expect(started.ok).toBe(false);
+    if (!started.ok) expect(started.error).toBe(expectedError);
+    expect(treeHash(join(fx.platform, ".nonllis"))).toBe(before);
+
+    const archived = await runTaskActionRaw({ action: "archive", name }, ws, pkg, fx.exec);
+    expect(archived.ok).toBe(false);
+    if (!archived.ok) expect(archived.error).toBe(expectedError);
+    expect(treeHash(join(fx.platform, ".nonllis"))).toBe(before);
+
+    const list = await runTaskActionRaw({ action: "list" }, ws, pkg, fx.exec);
+    expect(list.ok).toBe(true);
+    if (list.ok) {
+      expect(list.text).toContain(`duplicate task dir: ${name} in tasks/lines/hy and tasks`);
+      // 同名取第一个候选（线目录），* 标记打在带 [hy] 的行上
+      const starLine = list.text.split("\n").find((l) => l.startsWith("* ") && l.includes(name)) ?? "";
+      expect(starLine).toContain("[hy]");
+      // anomaly 紧跟 (active: …) 之后（本用例有指针所以 (active:) 必在）；不拿 Worktrees: 比
+      const anomalyIdx = list.text.indexOf("duplicate task dir:");
+      const activeIdx = list.text.indexOf("(active: ");
+      expect(activeIdx).toBeGreaterThanOrEqual(0);
+      expect(anomalyIdx).toBeGreaterThan(activeIdx);
+    }
+  });
+
+  it("双份 + 无指针 → finish 显式 name 拒绝且树哈希不变", async () => {
+    const { fx, pkg } = fixture();
+    const ws = polyWs(fx);
+    const name = "12-11-dupfin";
+    const mk = (dir: string): void => {
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(
+        join(dir, "task.json"),
+        JSON.stringify({
+          name, title: "dupfin", status: "planning", created_at: "2026-12-11",
+          completed_at: null, branch: null, parent: null, notes: "",
+        }) + "\n",
+        "utf8",
+      );
+    };
+    mk(join(fx.platform, ".nonllis", "tasks", "lines", "hy", name));
+    mk(join(fx.platform, ".nonllis", "tasks", name));
+    const expectedError = `task ${name} exists in both tasks/lines/hy/${name} and tasks/${name}; remove or rename one`;
+    const before = treeHash(join(fx.platform, ".nonllis"));
+    const finished = await runTaskActionRaw({ action: "finish", name }, ws, pkg, fx.exec);
+    expect(finished.ok).toBe(false);
+    if (!finished.ok) expect(finished.error).toBe(expectedError);
+    expect(treeHash(join(fx.platform, ".nonllis"))).toBe(before);
+  });
+
+  it("线目录损坏 + 平铺正常 → start 拒绝且树哈希不变；平铺损坏 + 线正常 → archive 拒绝且树哈希不变", async () => {
+    const { fx, pkg } = fixture();
+    const ws = polyWs(fx);
+    const name = "12-11-corrupt";
+    // 一处目录在但 task.json 损坏、另一处正常：存在判据是目录，两处都在 → 冲突，
+    // 不能因为一份损坏就静默取另一份（否则与 list 按目录名判重的口径矛盾）
+    const mkBroken = (dir: string): void => {
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, "task.json"), "{not json", "utf8");
+    };
+    const mkGood = (dir: string): void => {
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(
+        join(dir, "task.json"),
+        JSON.stringify({
+          name, title: "corrupt", status: "planning", created_at: "2026-12-11",
+          completed_at: null, branch: null, parent: null, notes: "",
+        }) + "\n",
+        "utf8",
+      );
+    };
+    const lineDir = join(fx.platform, ".nonllis", "tasks", "lines", "hy", name);
+    const flatDir = join(fx.platform, ".nonllis", "tasks", name);
+    const expectedError = `task ${name} exists in both tasks/lines/hy/${name} and tasks/${name}; remove or rename one`;
+
+    // (a) 线目录损坏 + 平铺正常 → start 拒绝，零写盘
+    mkBroken(lineDir);
+    mkGood(flatDir);
+    const beforeA = treeHash(join(fx.platform, ".nonllis"));
+    const started = await runTaskActionRaw({ action: "start", name }, ws, pkg, fx.exec);
+    expect(started.ok).toBe(false);
+    if (!started.ok) expect(started.error).toBe(expectedError);
+    expect(treeHash(join(fx.platform, ".nonllis"))).toBe(beforeA);
+
+    // (b) 平铺目录损坏 + 线正常 → archive 拒绝，零写盘
+    rmSync(lineDir, { recursive: true });
+    rmSync(flatDir, { recursive: true });
+    mkGood(lineDir);
+    mkBroken(flatDir);
+    const beforeB = treeHash(join(fx.platform, ".nonllis"));
+    const archived = await runTaskActionRaw({ action: "archive", name }, ws, pkg, fx.exec);
+    expect(archived.ok).toBe(false);
+    if (!archived.ok) expect(archived.error).toBe(expectedError);
+    expect(treeHash(join(fx.platform, ".nonllis"))).toBe(beforeB);
+  });
+
+  it("locateTaskDir 命中序：只有平铺 → 命中平铺；两处都有 → conflict 含两条路径、dir 是线目录那份", async () => {
+    const { fx } = fixture();
+    const ws = polyWs(fx);
+    const name = "12-11-locate";
+    const mk = (dir: string): void => {
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(
+        join(dir, "task.json"),
+        JSON.stringify({
+          name, title: "locate", status: "planning", created_at: "2026-12-11",
+          completed_at: null, branch: null, parent: null, notes: "",
+        }) + "\n",
+        "utf8",
+      );
+    };
+    // 只有平铺
+    mk(join(fx.platform, ".nonllis", "tasks", name));
+    const flat = await locateTaskDirRaw(ws, fx.exec, name);
+    expect(flat?.dir).toBe(join(fx.platform, ".nonllis", "tasks", name));
+    expect(flat?.conflict).toBeUndefined();
+    // 再加线目录那份 → conflict，dir 取线目录
+    mk(join(fx.platform, ".nonllis", "tasks", "lines", "hy", name));
+    const both = await locateTaskDirRaw(ws, fx.exec, name);
+    expect(both?.dir).toBe(join(fx.platform, ".nonllis", "tasks", "lines", "hy", name));
+    expect(both?.conflict).toEqual([`tasks/lines/hy/${name}`, `tasks/${name}`]);
+  });
+
+  it("start 分支：polyrepo 下 task.json.branch = backend 分支，返回文本含每仓 Repo 行；fallback 仓行尾带 (main checkout fallback)", async () => {
+    const { fx, pkg } = fixture();
+    const ws = polyWs(fx);
+    const created = await runTaskActionRaw({ action: "create", title: "分支任务", slug: "branch-task" }, ws, pkg, fx.exec);
+    expect(created.ok).toBe(true);
+    if (!created.ok) return;
+    const name = createdName(created);
+    const dir = join(fx.platform, ".nonllis", "tasks", "lines", "hy", name);
+    fillPolyPrd(dir);
+    const started = await runTaskActionRaw({ action: "start", name }, ws, pkg, fx.exec);
+    expect(started.ok).toBe(true);
+    const task = readTaskJson(join(dir, "task.json"));
+    expect(task.ok && task.task.branch).toBe("DMS/HY/main");
+    if (started.ok) {
+      expect(started.text).toContain("Repo backend: DMS/HY/main");
+      expect(started.text).toContain("Repo frontend: dev/stand-alone-obio");
+    }
+
+    // 线检出缺失回退主检出的仓（fallback:true）→ 行尾标注与注入 Repo: 行同口径
+    const repos = views(fx, "hy");
+    const fallbackWs = polyWs(fx, { repos: [{ ...repos[0], fallback: true }, repos[1]] });
+    const created2 = await runTaskActionRaw({ action: "create", title: "回退任务", slug: "fallback-task" }, fallbackWs, pkg, fx.exec);
+    expect(created2.ok).toBe(true);
+    if (!created2.ok) return;
+    const name2 = createdName(created2);
+    fillPolyPrd(join(fx.platform, ".nonllis", "tasks", "lines", "hy", name2));
+    const started2 = await runTaskActionRaw({ action: "start", name: name2 }, fallbackWs, pkg, fx.exec);
+    expect(started2.ok).toBe(true);
+    if (started2.ok) {
+      const lines2 = started2.text.split("\n");
+      // fallback 仓行尾带标注；非 fallback 仓整行不带标注（末行无换行，按整行比对）
+      expect(lines2).toContain("Repo backend: DMS/HY/main (main checkout fallback)");
+      expect(lines2).toContain("Repo frontend: dev/stand-alone-obio");
+      expect(lines2.some((l) => l.includes("dev/stand-alone-obio (main checkout fallback)"))).toBe(false);
+    }
+  });
+
+  it("readActiveTask：指针 line:yt 当前 ws.line:hy → 命中 tasks/lines/yt 且 line==='yt'；指针 line:hy 任务只在平铺 → 命中平铺且 line===null", async () => {
+    const { fx } = fixture();
+    const ws = polyWs(fx); // line: "hy"
+    const name = "12-11-crossline";
+    const mk = (dir: string): void => {
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(
+        join(dir, "task.json"),
+        JSON.stringify({
+          name, title: "cross", status: "in_progress", created_at: "2026-12-11",
+          completed_at: null, branch: null, parent: null, notes: "",
+        }) + "\n",
+        "utf8",
+      );
+    };
+    const writePointer = (line: string): void => {
+      mkdirSync(join(fx.platform, ".nonllis", "RUNTIME", "sessions"), { recursive: true });
+      writeFileSync(
+        join(fx.platform, ".nonllis", "RUNTIME", "sessions", "s1.json"),
+        JSON.stringify({ task: name, checkout: ".", branch: null, updated_at: "2026-12-11T00:00:00.000Z", line }) + "\n",
+        "utf8",
+      );
+    };
+    // 1) 任务只在 yt 线目录，指针说 yt（与当前 hy 不同）→ 候选序第 2 条命中
+    mk(join(fx.platform, ".nonllis", "tasks", "lines", "yt", name));
+    writePointer("yt");
+    const cross = readActiveTaskRaw(ws);
+    expect(cross?.name).toBe(name);
+    expect(cross?.stale).toBe(false);
+    expect(cross?.line).toBe("yt");
+
+    // 2) 任务只在平铺，指针说 hy（与当前 ws.line 相同）→ 候选序第 1 条的平铺命中
+    rmSync(join(fx.platform, ".nonllis", "tasks", "lines", "yt", name), { recursive: true });
+    mk(join(fx.platform, ".nonllis", "tasks", name));
+    writePointer("hy");
+    const flat = readActiveTaskRaw(ws);
+    expect(flat?.name).toBe(name);
+    expect(flat?.dir).toBe(join(fx.platform, ".nonllis", "tasks", name));
+    expect(flat?.line).toBeNull();
+  });
+
+  it("buildDirName（经 create 间接验证）：ws.line 有值时 tasks/lines 容器不被当成同名任务", async () => {
+    const { fx, pkg } = fixture();
+    const ws = polyWs(fx);
+    // 手工建 tasks/lines 容器（线目录已存在时它必然在盘上），create 不应因它而撞名
+    mkdirSync(join(fx.platform, ".nonllis", "tasks", "lines"), { recursive: true });
+    expect(existsSync(join(fx.platform, ".nonllis", "tasks", "lines"))).toBe(true);
+    const created = await runTaskActionRaw({ action: "create", title: "容器测试", slug: "container" }, ws, pkg, fx.exec);
+    expect(created.ok).toBe(true);
+    if (created.ok) {
+      const name = createdName(created);
+      // 目录确实建在线目录下，且名字不是 -2（说明 lines 容器未被当成撞名）
+      expect(name).toBe(`${localDate().slice(5)}-container`);
+      expect(existsSync(join(fx.platform, ".nonllis", "tasks", "lines", "hy", name))).toBe(true);
+    }
+    // taskRootsFor 纯函数本身：有线 → 两候选；无线 → 一候选
+    expect(taskRootsFor(ws).map((r) => r.rel)).toEqual(["tasks/lines/hy", "tasks"]);
+    expect(taskRootsFor(polyWs(fx, { line: null })).map((r) => r.rel)).toEqual(["tasks"]);
   });
 });

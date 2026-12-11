@@ -5,7 +5,8 @@
  */
 
 import { afterEach, describe, expect, it } from "vitest";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -14,9 +15,11 @@ import {
   buildWarning,
   readJournalInfo,
 } from "../../extensions/nonllis/context.ts";
+import { loadReposConfig } from "../../extensions/nonllis/repos-config.ts";
 import type { ResolvedWorkflow } from "../../extensions/nonllis/workflow.ts";
 import { resolveWorkflow } from "../../extensions/nonllis/workflow.ts";
-import { fallbackWorkspace } from "../../extensions/nonllis/workspace.ts";
+import { canonicalPath, fallbackWorkspace, repoViewsFor, type RepoView, type Workspace } from "../../extensions/nonllis/workspace.ts";
+import { makePolyrepo } from "../fixtures/polyrepo.ts";
 
 /** 临时项目根脚手架。 */
 function makeRoot(): string {
@@ -410,5 +413,318 @@ describe("worktree：任务目录只在主 checkout（R5）", () => {
     });
     expect(text).toContain("Task: 12-10-mainonly (只在主仓) (in the main checkout)");
     expect(text).toContain("Status: in_progress");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// polyrepo：注入（任务 12-11-polyrepo-support，design.md §3 / §10）
+// ---------------------------------------------------------------------------
+
+/**
+ * polyrepo 注入用例全部用真 git 夹具（makePolyrepo），无 git 环境整体跳过——
+ * 与 test/unit/workspace.test.ts 的 `GIT_AVAILABLE` 守卫同款写法。
+ * 每条用例独立 mkdtempSync + cleanup()，不共享盘状态，避免用例间串味。
+ */
+describe.skipIf(spawnSync("git", ["--version"]).status !== 0)("polyrepo：注入", () => {
+  /** 建好 package 端 workflow 的假 package 根，并登记到全局清理队列。 */
+  function polyPackageRoot(): string {
+    return makePackageRoot();
+  }
+
+  /** 从夹具的 manifest 算出 RepoView[]，喂给手搓的 ws 字面量。 */
+  function views(fx: ReturnType<typeof makePolyrepo>, line: string | null): RepoView[] {
+    const loaded = loadReposConfig(fx.platform);
+    if (!loaded.ok) throw new Error(`fixture manifest invalid: ${loaded.error}`);
+    return repoViewsFor(fx.platform, loaded.config, line);
+  }
+
+  /** 手搓一个 polyrepo 的工作区字面量（不依赖 resolvePolyWorkspace，刻意只测注入层）。 */
+  function polyWs(
+    fx: ReturnType<typeof makePolyrepo>,
+    overrides: Partial<Workspace> = {},
+  ): Workspace {
+    const repos = views(fx, "hy");
+    return {
+      checkoutRoot: canonicalPath(fx.platform),
+      repoRoot: canonicalPath(fx.platform),
+      isWorktree: false,
+      sessionKey: "s1",
+      cwd: canonicalPath(fx.lineRepo("hy", "backend")),
+      line: "hy",
+      lineSource: "cwd",
+      repos: [repos[0], repos[1]],
+      ...overrides,
+    };
+  }
+
+  /** 建线目录与 shared 目录（spec/lines/hy 与 spec/shared）。 */
+  function makeSpecLayers(fx: ReturnType<typeof makePolyrepo>, withShared: boolean): void {
+    mkdirSync(join(fx.platform, ".nonllis", "spec", "lines", "hy"), { recursive: true });
+    if (withShared) {
+      mkdirSync(join(fx.platform, ".nonllis", "spec", "shared"), { recursive: true });
+    }
+  }
+
+  /** 写一个会话指针（相对 repoRoot 的 checkout 路径）。 */
+  function writePolyPointer(fx: ReturnType<typeof makePolyrepo>, key: string, task: string, checkout = "."): void {
+    const dir = join(fx.platform, ".nonllis", "RUNTIME", "sessions");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(
+      join(dir, `${key}.json`),
+      JSON.stringify({ task, checkout, branch: null, updated_at: "2026-12-11T00:00:00.000Z" }) + "\n",
+      "utf8",
+    );
+  }
+
+  /** 写一个任务目录（status 可指定）。 */
+  function writePolyTask(fx: ReturnType<typeof makePolyrepo>, dir: string, name: string, status: string): void {
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(
+      join(dir, "task.json"),
+      JSON.stringify({
+        name, title: name, status, created_at: "2026-12-11", completed_at: null,
+        branch: null, parent: null, notes: "",
+      }) + "\n",
+      "utf8",
+    );
+  }
+
+  it("回归锚点：无 repos / line 字段 + 单对象 gitInfo → 与既有完整快照逐字相同", () => {
+    const root = makeRoot();
+    cleanedDirs.push(root);
+    const workflow = resolveWorkflow(root, polyPackageRoot(), STATUSES);
+
+    const text = buildStartupSection(
+      fallbackWorkspace(root),
+      { branch: "main", dirty: 3 },
+      { file: ".nonllis/workspace/non/journal-2.md", lines: 410, sessions: 12 },
+      workflow,
+    );
+    // 直接复用既有期望字符串：既有快照是单仓形态的护栏，polyrepo 不能碰它。
+    expect(text).toBe(
+      [
+        "Checkout: main",
+        "Branch: main | dirty: 3 paths",
+        "Journal: .nonllis/workspace/non/journal-2.md (410 lines, 12 sessions)",
+        "Spec index: .nonllis/spec/index.md",
+        "Workflow: package default",
+      ].join("\n"),
+    );
+  });
+
+  it("polyrepo startup 完整快照（cwd 在 lines/hy/backend，backend 干净、frontend 脏）", () => {
+    const tmp = mkdtempSync(join(tmpdir(), "nonllis-test-polyctx-"));
+    cleanedDirs.push(tmp);
+    const fx = makePolyrepo(tmp);
+    makeSpecLayers(fx, true);
+    fx.makeDirty(fx.lineRepo("hy", "frontend"));
+    const workflow = resolveWorkflow(fx.platform, polyPackageRoot(), STATUSES);
+    const ws = polyWs(fx);
+    const opts = { linesDir: "lines", linesEnv: "NONLLIS_LINE" };
+    const info = {
+      repos: [
+        { id: "backend", branch: "DMS/HY/main", dirty: 0 },
+        { id: "frontend", branch: "dev/stand-alone-obio", dirty: 1 },
+      ],
+    };
+
+    const text = buildStartupSection(ws, info, null, workflow, opts);
+    expect(text).toBe(
+      [
+        "Checkout: main",
+        "Line: hy (from cwd)",
+        "Repo backend: DMS/HY/main | dirty: 0 paths",
+        "Repo frontend: dev/stand-alone-obio | dirty: 1 paths",
+        "Journal: (no journal yet)",
+        "Spec index: .nonllis/spec/index.md",
+        "Spec layers: .nonllis/spec/shared/** → .nonllis/spec/lines/hy/**",
+        "Workflow: package default",
+      ].join("\n"),
+    );
+    // polyrepo 形态不输出 Branch 行（它由每仓的 Repo 行替代）。
+    expect(text).not.toContain("Branch:");
+  });
+
+  it("Line: 三态 + env 未配置", () => {
+    const tmp = mkdtempSync(join(tmpdir(), "nonllis-test-polyctx-"));
+    cleanedDirs.push(tmp);
+    const fx = makePolyrepo(tmp);
+    const workflow = resolveWorkflow(fx.platform, polyPackageRoot(), STATUSES);
+    const info = { repos: [{ id: "backend", branch: "main", dirty: 0 }] };
+    const opts = { linesDir: "lines", linesEnv: "NONLLIS_LINE" };
+
+    // 1) env 来源
+    const envWs = polyWs(fx, { line: "yt", lineSource: "env" });
+    expect(buildStartupSection(envWs, info, null, workflow, opts)).toContain("Line: yt (from NONLLIS_LINE)");
+
+    // 2) 无线（line 为 null，仍是 polyrepo，不应被判成单仓）
+    const noneWs = polyWs(fx, { line: null, lineSource: "none" });
+    expect(buildStartupSection(noneWs, info, null, workflow, opts)).toContain(
+      "Line: (none — start the session under lines/ or set NONLLIS_LINE)",
+    );
+
+    // 3) 未传 linesEnv：括号里只写前半句
+    expect(buildStartupSection(noneWs, info, null, workflow, { linesDir: "lines" })).toContain(
+      "Line: (none — start the session under lines/)",
+    );
+  });
+
+  it("Repo: 变体 n/a / detached / fallback", () => {
+    const tmp = mkdtempSync(join(tmpdir(), "nonllis-test-polyctx-"));
+    cleanedDirs.push(tmp);
+    const fx = makePolyrepo(tmp);
+    const workflow = resolveWorkflow(fx.platform, polyPackageRoot(), STATUSES);
+
+    const backend = views(fx, "hy")[0];
+    const info = {
+      repos: [
+        { id: "backend", branch: null, dirty: null },
+        { id: "frontend", branch: "HEAD", dirty: 2 },
+      ],
+    };
+    const text = buildStartupSection(polyWs(fx), info, null, workflow, { linesDir: "lines", linesEnv: "NONLLIS_LINE" });
+    expect(text).toContain("Repo backend: n/a | dirty: n/a paths");
+    expect(text).toContain("Repo frontend: detached | dirty: 2 paths");
+
+    // detached:true 单独也生效（即便 branch 不是 "HEAD"）
+    expect(buildStartupSection(
+      polyWs(fx),
+      { repos: [{ id: "backend", branch: "main", dirty: 0, detached: true }] },
+      null, workflow,
+    )).toContain("Repo backend: detached | dirty: 0 paths");
+
+    // fallback:true → 行尾标记
+    const fallbackRepo: RepoView = { ...backend, fallback: true };
+    expect(buildStartupSection(
+      polyWs(fx, { repos: [fallbackRepo] }),
+      { repos: [{ id: "backend", branch: "main", dirty: 0 }] },
+      null, workflow,
+    )).toContain("Repo backend: main | dirty: 0 paths (main checkout fallback)");
+  });
+
+  it("Spec layers: 仅列存在的层（shared 省略 / 无线 / 线目录不存在）", () => {
+    const tmp = mkdtempSync(join(tmpdir(), "nonllis-test-polyctx-"));
+    cleanedDirs.push(tmp);
+    const fx = makePolyrepo(tmp);
+    const workflow = resolveWorkflow(fx.platform, polyPackageRoot(), STATUSES);
+    const opts = { linesDir: "lines", linesEnv: "NONLLIS_LINE" };
+    const info = { repos: [{ id: "backend", branch: "main", dirty: 0 }] };
+
+    // 只建 lines/hy → 省略 shared
+    makeSpecLayers(fx, false);
+    expect(buildStartupSection(polyWs(fx), info, null, workflow, opts)).toContain(
+      "Spec layers: .nonllis/spec/lines/hy/**",
+    );
+
+    // 无线 → 无此行
+    expect(buildStartupSection(polyWs(fx, { line: null, lineSource: "none" }), info, null, workflow, opts))
+      .not.toContain("Spec layers:");
+
+    // 线目录不存在 → 无此行（把 hy 线删掉）
+    rmSync(join(fx.platform, ".nonllis", "spec", "lines", "hy"), { recursive: true, force: true });
+    expect(buildStartupSection(polyWs(fx), info, null, workflow, opts)).not.toContain("Spec layers:");
+  });
+
+  it("state 段：configError 整段 warning 优先于一切；lineWarning 首行", () => {
+    const tmp = mkdtempSync(join(tmpdir(), "nonllis-test-polyctx-"));
+    cleanedDirs.push(tmp);
+    const fx = makePolyrepo(tmp);
+    const workflow = resolveWorkflow(fx.platform, polyPackageRoot(), STATUSES);
+
+    // configError → 整段替换为两行 warning
+    expect(buildStateSection({ ws: polyWs(fx, { configError: "repos: bad" }), workflow })).toBe(
+      [
+        "[nonllis-warning]",
+        "repos.json is invalid: repos: bad",
+        "Fix or remove .nonllis/repos.json — until then nonllis runs in single-repo mode.",
+      ].join("\n"),
+    );
+
+    // lineWarning → state 段首行提示，后续 Status 等照常
+    const warnText = buildStateSection({
+      ws: polyWs(fx, { lineWarning: "NONLLIS_LINE=nope is not a line directory under lines/" }),
+      workflow,
+    });
+    expect(warnText.split("\n")[0]).toBe(
+      "Line ignored: NONLLIS_LINE=nope is not a line directory under lines/",
+    );
+    expect(warnText).toContain("Status: no_task");
+
+    // 两者同时存在 → configError 整段替换优先，lineWarning 不出现
+    const both = buildStateSection({
+      ws: polyWs(fx, {
+        configError: "repos: bad",
+        lineWarning: "NONLLIS_LINE=nope is not a line directory under lines/",
+      }),
+      workflow,
+    });
+    expect(both).not.toContain("Line ignored:");
+    expect(both.startsWith("[nonllis-warning]")).toBe(true);
+  });
+
+  it("state 段：Task 尾注——纪律根下无尾注；成员仓下标 (in backend)", () => {
+    const tmp = mkdtempSync(join(tmpdir(), "nonllis-test-polyctx-"));
+    cleanedDirs.push(tmp);
+    const fx = makePolyrepo(tmp);
+    const workflow = resolveWorkflow(fx.platform, polyPackageRoot(), STATUSES);
+    const name = "12-11-x";
+
+    // 任务目录建在纪律根（不在任何成员仓下）+ 本会话指针 → Task 行无 (in <repoId>) 尾注
+    writePolyTask(fx, join(fx.platform, ".nonllis", "tasks", name), name, "in_progress");
+    writePolyPointer(fx, "s1", name);
+    const text = buildStateSection({ ws: polyWs(fx), workflow });
+    expect(text).toContain(`Task: ${name} (${name})`);
+    expect(text).not.toContain("(in backend)");
+    expect(text).not.toContain("(in frontend)");
+
+    // 任务目录建在 backend 线检出，指针 checkout 指向它（换个名字避免被纪律根的同名任务抢先命中）
+    // → readActiveTask 命中该目录，context 检测到它落在 ws.repos[0].root 之下 → Task 行标 (in backend)。
+    const memberName = "12-11-y";
+    const memberDir = fx.lineRepo("hy", "backend");
+    writePolyTask(fx, join(memberDir, ".nonllis", "tasks", memberName), memberName, "in_progress");
+    writePolyPointer(fx, "s1", memberName, "lines/hy/backend");
+    const text2 = buildStateSection({ ws: polyWs(fx), workflow });
+    expect(text2).toContain(`Task: ${memberName} (${memberName}) (in backend)`);
+  });
+
+  it("Others: 线标签来自任务自己的 task.json.line，非本会话的线", () => {
+    const tmp = mkdtempSync(join(tmpdir(), "nonllis-test-polyctx-"));
+    cleanedDirs.push(tmp);
+    const fx = makePolyrepo(tmp);
+    const workflow = resolveWorkflow(fx.platform, polyPackageRoot(), STATUSES);
+
+    // 1) 平铺任务（task.json 无 line 字段）→ 不加线标签，哪怕本会话在 hy 线
+    writePolyTask(fx, join(fx.platform, ".nonllis", "tasks", "12-10-other"), "12-10-other", "planning");
+    writePolyPointer(fx, "s2", "12-10-other");
+    const text = buildStateSection({ ws: polyWs(fx, { line: "hy", lineSource: "cwd" }), workflow });
+    expect(text).toContain("Others: 12-10-other (planning, main)");
+
+    // 2) task.json 带 "line":"yt" → 标它自己的线 yt（本会话在 hy，不受影响）
+    const dir = join(fx.platform, ".nonllis", "tasks", "12-10-other");
+    const raw = JSON.parse(readFileSync(join(dir, "task.json"), "utf8"));
+    raw.line = "yt";
+    writeFileSync(join(dir, "task.json"), `${JSON.stringify(raw)}\n`, "utf8");
+    const text2 = buildStateSection({ ws: polyWs(fx, { line: "hy", lineSource: "cwd" }), workflow });
+    expect(text2).toContain("Others: 12-10-other (planning, main, yt)");
+  });
+
+  it("注入稳定性：同一 fixture 连续两次 startup / state 字节一致", () => {
+    const tmp = mkdtempSync(join(tmpdir(), "nonllis-test-polyctx-"));
+    cleanedDirs.push(tmp);
+    const fx = makePolyrepo(tmp);
+    makeSpecLayers(fx, true);
+    const workflow = resolveWorkflow(fx.platform, polyPackageRoot(), STATUSES);
+    const ws = polyWs(fx);
+    const info = {
+      repos: [
+        { id: "backend", branch: "DMS/HY/main", dirty: 0 },
+        { id: "frontend", branch: "dev/stand-alone-obio", dirty: 1 },
+      ],
+    };
+    const opts = { linesDir: "lines", linesEnv: "NONLLIS_LINE" };
+
+    expect(buildStartupSection(ws, info, null, workflow, opts))
+      .toBe(buildStartupSection(ws, info, null, workflow, opts));
+    expect(buildStateSection({ ws, workflow })).toBe(buildStateSection({ ws, workflow }));
   });
 });

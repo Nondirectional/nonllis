@@ -9,13 +9,15 @@
  *   - active 指针指向不存在的目录 → 视为 no_task，段首加一行 `Stale pointer cleared: <name>`
  *     （指针本身已在 readActiveTask 里删除，design.md §9）。
  *   - active 任务的 task.json 损坏 → 整段替换为 [nonllis-warning]，说清哪个文件、什么问题、建议命令。
+ *   - polyrepo（design.md §3）：startup 多一行 Line: 与每成员仓一行 Repo:（替代纪律根的 Branch:）；
+ *     state 多 configError / lineWarning 两种可见降级。单仓形态逐字节不变（既有完整快照是护栏）。
  */
 
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, sep } from "node:path";
 import { readAllPointers } from "./pointers.ts";
 import { readActiveTask, readTaskJson, TASKS_DIR, taskDir } from "./tasks.ts";
-import { checkoutRelPath, relativeCheckout, repoName, type Workspace } from "./workspace.ts";
+import { checkoutRelPath, relativeCheckout, repoName, type RepoView, type Workspace } from "./workspace.ts";
 import type { ResolvedWorkflow } from "./workflow.ts";
 
 /** 任务目录里可能出现的产物（design.md §2：prd/design 可选，research/ 可选）。 */
@@ -29,6 +31,45 @@ const WORKSPACE_DIR = ".nonllis/workspace/non";
 const NO_JOURNAL = "(no journal yet)";
 /** 非 git 仓库时 branch / dirty 的占位（design.md §9 错误矩阵最后一行）。 */
 const N_A = "n/a";
+
+/** 目录才认（spec 覆盖层 / 线目录判据）；stat 失败一律按不存在处理，不阻塞注入。 */
+function isDirectory(path: string): boolean {
+  try {
+    return statSync(path).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+/** 单个成员仓的 git 查询结果（startup 段用；detached 由调用方从 branch === "HEAD" 标出）。 */
+export interface RepoGitState {
+  branch: string | null;
+  dirty: number | null;
+  detached?: boolean;
+}
+
+/** 带 id 的版本，供 index.ts 按 ws.repos 顺序组装、buildStartupSection 按 id 对齐。 */
+export interface RepoGitInfo extends RepoGitState {
+  id: string;
+}
+
+/**
+ * startup 段的 git 输入：单仓一个结果，polyrepo 一份 repos 数组，非 git 传 null。
+ * 用联合而不是可选字段，是为了让既有调用点（传单对象 / null）的输出逐字节不变。
+ */
+export type StartupGitInput =
+  | { branch: string | null; dirty: number | null }
+  | { repos: RepoGitInfo[] }
+  | null;
+
+/**
+ * startup 段需要的额外信息。Workspace 刻意不存 manifest（保持既有字段与 return 不变），
+ * 所以 lines.dir / lines.env 由调用方从 repos.json 同步读出后传进来。
+ */
+export interface StartupOpts {
+  linesDir?: string;
+  linesEnv?: string;
+}
 
 // ---------------------------------------------------------------------------
 // warning 段
@@ -68,6 +109,16 @@ export interface StateInput {
  */
 export function buildStateSection(input: StateInput): string {
   const { ws, workflow } = input;
+
+  // manifest（repos.json）非法是最高优先级的可见降级：整段替换为 warning。
+  // 必须放在 readActiveTask 之前——后者会删掉 stale 指针，配置坏时不应还有副作用。
+  if (ws.configError !== undefined) {
+    return buildWarning([
+      `repos.json is invalid: ${ws.configError}`,
+      "Fix or remove .nonllis/repos.json — until then nonllis runs in single-repo mode.",
+    ]);
+  }
+
   const active = readActiveTask(ws);
 
   // 指针 stale：readActiveTask 已删掉指针，这里把这件事说给模型听（design.md §9），
@@ -107,11 +158,30 @@ export function buildStateSection(input: StateInput): string {
     }
   }
 
-  // 任务目录不在本 checkout 时标出它实际所在的 checkout（worktree 支持，prd R5）
+  // 任务目录不在本 checkout 时标出它实际所在的 checkout（worktree 支持，prd R5）。
+  // 单仓沿用既有反推；polyrepo 下任务目录恒在纪律根（checkoutRoot）之下，优先看是否落在某成员仓里。
   const taskCheckoutRel =
     taskDirPath === null || taskDirPath.startsWith(ws.checkoutRoot + sep)
       ? null
       : relativeCheckout(ws.repoRoot, dirname(dirname(dirname(taskDirPath))));
+  let taskWhere: string | null;
+  if (ws.repos !== undefined) {
+    // 用 ws.repos === undefined 判单仓；line 为 null 时仍是 polyrepo，不能靠真值判断。
+    const inRepo =
+      taskDirPath === null
+        ? undefined
+        : ws.repos.find(
+            (repo) => taskDirPath === repo.root || taskDirPath.startsWith(repo.root + sep),
+          );
+    taskWhere = inRepo === undefined ? null : ` (in ${inRepo.id})`;
+  } else {
+    taskWhere =
+      taskCheckoutRel === null
+        ? null
+        : taskCheckoutRel === "."
+          ? " (in the main checkout)"
+          : ` (in worktree ${taskCheckoutRel})`;
+  }
 
   // Next 行 + 面包屑正文来自 workflow.md 的当前状态块；缺块可见报错，不静默兜底
   const block = workflow.blocks.get(status);
@@ -121,6 +191,10 @@ export function buildStateSection(input: StateInput): string {
       : firstNonEmptyLine(block) ?? "(empty workflow-state block)";
 
   const lines: string[] = [];
+  // env 指向不存在的线目录：提示放首行（在 Stale pointer 之前），不改后续状态判定。
+  if (ws.lineWarning !== undefined) {
+    lines.push(`Line ignored: ${ws.lineWarning}`);
+  }
   if (staleCleared !== null) {
     lines.push(
       staleShared
@@ -130,13 +204,7 @@ export function buildStateSection(input: StateInput): string {
   }
   lines.push(`Status: ${status}`);
   if (taskName !== null && taskTitle !== null) {
-    const where =
-      taskCheckoutRel === null
-        ? ""
-        : taskCheckoutRel === "."
-          ? " (in the main checkout)"
-          : ` (in worktree ${taskCheckoutRel})`;
-    lines.push(`Task: ${taskName} (${taskTitle})${where}`);
+    lines.push(`Task: ${taskName} (${taskTitle})${taskWhere ?? ""}`);
   }
   const others = buildOthersLine(ws, taskName);
   if (others !== null) {
@@ -167,7 +235,7 @@ export function buildStateSection(input: StateInput): string {
  * 排序键固定（任务名），最多 3 条；任务目录读不到（已归档/已被删）不列入，由 `status` 报 anomaly。
  */
 function buildOthersLine(ws: Workspace, ownTask: string | null): string | null {
-  const rows: { task: string; status: string; checkout: string }[] = [];
+  const rows: { task: string; status: string; checkout: string; line: string | null }[] = [];
   const seen = new Set<string>();
   for (const entry of readAllPointers(ws.repoRoot)) {
     if (entry.key === ws.sessionKey || entry.pointer.task === ownTask || seen.has(entry.pointer.task)) {
@@ -179,15 +247,25 @@ function buildOthersLine(ws: Workspace, ownTask: string | null): string | null {
       continue;
     }
     seen.add(entry.pointer.task);
-    rows.push({ task: entry.pointer.task, status: read.task.status, checkout: entry.pointer.checkout });
+    // 线标签取任务自己的 task.json.line（create 时写入）：别人的任务属于哪条客户线看它自己的档案，
+    // 不能拿本会话的 ws.line 去标——平铺任务 / 别线的任务会被错标。旧 task.json 无 line 字段 → 不加标签。
+    rows.push({
+      task: entry.pointer.task,
+      status: read.task.status,
+      checkout: entry.pointer.checkout,
+      line: typeof read.task.line === "string" ? read.task.line : null,
+    });
   }
   if (rows.length === 0) {
     return null;
   }
   rows.sort((a, b) => a.task.localeCompare(b.task));
-  const shown = rows
-    .slice(0, 3)
-    .map((row) => `${row.task} (${row.status}, ${row.checkout === "." ? "main" : row.checkout})`);
+  const shown = rows.slice(0, 3).map((row) => {
+    const checkout = row.checkout === "." ? "main" : row.checkout;
+    // 三段式 `${task} (${status}, ${checkout}${lineTag})`；任务没有 line 字段（平铺 / 旧数据）→ 不加
+    const lineTag = row.line !== null ? `, ${row.line}` : "";
+    return `${row.task} (${row.status}, ${checkout}${lineTag})`;
+  });
   if (rows.length > 3) {
     shown.push(`+${rows.length - 3} more`);
   }
@@ -223,40 +301,118 @@ function formatJournalLine(info: JournalInfo | null): string {
 }
 
 /**
+ * `Line:` 行——客户线身份与来源（design.md §3.1）。三态：
+ *   hy (from cwd) / hy (from NONLLIS_LINE) / (none — …)
+ * 用 ws.line === undefined 判单仓；line 为 null 表示多仓但无线，不能靠真值判断。
+ * env 未配置时 `(none — …)` 只写前半句（不提 set <env>）。
+ */
+export function formatLine(ws: Workspace, opts?: StartupOpts): string {
+  if (ws.line !== undefined && ws.line !== null) {
+    const source = ws.lineSource === "env" && opts?.linesEnv !== undefined
+      ? `from ${opts.linesEnv}`
+      : "from cwd";
+    return `Line: ${ws.line} (${source})`;
+  }
+  const dir = opts?.linesDir ?? "lines";
+  // (none) 形态固定为 `start the session under <dir>/`；env 配了才追加 `or set <env>`。
+  const tail = opts?.linesEnv !== undefined ? ` or set ${opts.linesEnv}` : "";
+  return `Line: (none — start the session under ${dir}/${tail})`;
+}
+
+/**
+ * `Repo <id>:` 行——单个成员仓的分支/脏文件数（design.md §3.1）。
+ * branch === "HEAD"（detached 时 git rev-parse 的返回）或 detached 标记 → `detached`；
+ * null（非 git / 查询失败）→ `n/a`；fallback:true → 行尾 `(main checkout fallback)`。
+ */
+export function formatRepoLine(
+  repo: RepoView,
+  info: { branch: string | null; dirty: number | null; detached?: boolean },
+): string {
+  const detached = info.detached === true || info.branch === "HEAD";
+  const branch = detached ? "detached" : info.branch ?? N_A;
+  const dirty = info.dirty ?? N_A;
+  const fallback = repo.fallback ? " (main checkout fallback)" : "";
+  return `Repo ${repo.id}: ${branch} | dirty: ${dirty} paths${fallback}`;
+}
+
+/**
+ * `Spec layers:` 行——只列存在的覆盖层，形态 `a → b`（design.md §3.1）。
+ * 无线 / 线目录不存在 → 不出本行；shared 目录不存在则省略它。只做指针层，不做文件级合并。
+ */
+function specLayersLine(ws: Workspace): string | null {
+  if (ws.line === undefined || ws.line === null) return null;
+  const specRoot = join(ws.checkoutRoot, ".nonllis", "spec");
+  const lineDir = join(specRoot, "lines", ws.line);
+  if (!isDirectory(lineDir)) return null;
+  const shared = join(specRoot, "shared");
+  const layers = isDirectory(shared)
+    ? [".nonllis/spec/shared/**", `.nonllis/spec/lines/${ws.line}/**`]
+    : [`.nonllis/spec/lines/${ws.line}/**`];
+  return `Spec layers: ${layers.join(" → ")}`;
+}
+
+/**
  * 构造首轮注入的 startup 段。
  *
  * 形态（design.md §3.3）：
- *   Checkout: main | <worktree 相对路径> (worktree of <repo 目录名>)
- *   Branch: <branch> | dirty: <n> paths
- *   Journal: .nonllis/workspace/non/journal-N.md (<lines> lines, <sessions> sessions)
- *   Spec index: .nonllis/spec/index.md
- *   Workflow: package default | .nonllis/workflow.md
+ *   单仓（逐字节不变）：
+ *     Checkout: main | <worktree 相对路径> (worktree of <repo 目录名>)
+ *     Branch: <branch> | dirty: <n> paths
+ *     Journal: .nonllis/workspace/non/journal-N.md (<lines> lines, <sessions> sessions)
+ *     Spec index: .nonllis/spec/index.md
+ *     Workflow: package default | .nonllis/workflow.md
+ *   polyrepo（ws.repos 存在且传 repos 输入）：
+ *     Checkout: main
+ *     Line: hy (from cwd)
+ *     Repo <id>: <branch> | dirty: <n> paths   ← 每成员仓一行，替代 Branch 行
+ *     Journal: …
+ *     Spec index: …
+ *     Spec layers: …                             ← 仅 spec/lines/<line> 存在时
+ *     Workflow: …
  *
  * @param ws          工作区视图（决定 Checkout 行；非 git / 主仓时只有一行 main）
- * @param gitInfo     branch/dirty 查询结果；null（非 git 仓库）时显示 n/a
+ * @param gitInfo     单仓 branch/dirty 结果、polyrepo 的 repos 数组，或 null（非 git）
  * @param journalInfo journal 统计（调用方传 **repoRoot** 的统计）；null（还没建 journal）时显示 (no journal yet)
  * @param workflow    已解析的 workflow（决定 Workflow 行显示内置还是项目覆盖）
+ * @param opts        polyrepo 的 lines.dir / lines.env（从 repos.json 读，不塞进 Workspace）
  */
 export function buildStartupSection(
   ws: Workspace,
-  gitInfo: { branch: string | null; dirty: number | null } | null,
+  gitInfo: StartupGitInput,
   journalInfo: JournalInfo | null,
   workflow: ResolvedWorkflow,
+  opts?: StartupOpts,
 ): string {
-  const branchText = gitInfo?.branch ?? N_A;
-  const dirtyText = gitInfo?.dirty ?? N_A;
   const source = workflow.source === "project" ? ".nonllis/workflow.md" : "package default";
   const checkout = ws.isWorktree
     ? `${checkoutRelPath(ws)} (worktree of ${repoName(ws)})`
     : "main";
 
-  return [
-    `Checkout: ${checkout}`,
-    `Branch: ${branchText} | dirty: ${dirtyText} paths`,
-    `Journal: ${formatJournalLine(journalInfo)}`,
-    `Spec index: ${SPEC_INDEX}`,
-    `Workflow: ${source}`,
-  ].join("\n");
+  // ws.repos === undefined 判单仓；即便有 repos 视图但调用方传单对象（如 manifest 非法）
+  // 也走单仓形态——单仓既有 5 行一字不变（既有完整快照是护栏）。
+  const poly = ws.repos !== undefined && gitInfo !== null && "repos" in gitInfo;
+  const lines: string[] = [`Checkout: ${checkout}`];
+  if (ws.repos !== undefined && gitInfo !== null && "repos" in gitInfo) {
+    lines.push(formatLine(ws, opts));
+    // 按成员仓视图顺序对齐查询结果：缺失的查询项补 n/a，避免行错位。
+    const infoById = new Map(gitInfo.repos.map((r) => [r.id, r]));
+    for (const repo of ws.repos) {
+      const info = infoById.get(repo.id) ?? { branch: null, dirty: null };
+      lines.push(formatRepoLine(repo, info));
+    }
+  } else {
+    // 单仓形态：既有 Branch 行逐字节不变。
+    const single = gitInfo !== null && "repos" in gitInfo ? null : gitInfo;
+    lines.push(`Branch: ${single?.branch ?? N_A} | dirty: ${single?.dirty ?? N_A} paths`);
+  }
+  lines.push(`Journal: ${formatJournalLine(journalInfo)}`);
+  lines.push(`Spec index: ${SPEC_INDEX}`);
+  if (poly) {
+    const specLayers = specLayersLine(ws);
+    if (specLayers !== null) lines.push(specLayers);
+  }
+  lines.push(`Workflow: ${source}`);
+  return lines.join("\n");
 }
 
 // ---------------------------------------------------------------------------

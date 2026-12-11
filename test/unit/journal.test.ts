@@ -12,7 +12,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runJournal as runJournalRaw, parseJournalArgs } from "../../extensions/nonllis/journal.ts";
 import { readJournalInfo } from "../../extensions/nonllis/context.ts";
-import { fallbackWorkspace } from "../../extensions/nonllis/workspace.ts";
+import { canonicalPath, fallbackWorkspace, repoViewsFor, type Workspace } from "../../extensions/nonllis/workspace.ts";
+import { loadReposConfig } from "../../extensions/nonllis/repos-config.ts";
+import { makePolyrepo } from "../fixtures/polyrepo.ts";
+import { spawnSync } from "node:child_process";
 import type { ExecFn } from "../../extensions/nonllis/git.ts";
 
 /** 单仓测试的工作区视图（sessionKey 固定，非 worktree）。 */
@@ -698,3 +701,101 @@ function treeHash(dir: string): string {
   }
   return hash.digest("hex");
 }
+
+// ---------------------------------------------------------------------------
+// polyrepo：journal 按线找任务目录（任务 12-11-polyrepo-support，design.md §4 / §7）
+// ---------------------------------------------------------------------------
+
+describe.skipIf(spawnSync("git", ["--version"]).status !== 0)("polyrepo：journal 任务目录", () => {
+  /** 真 git 夹具搭 polyrepo，再补上 journal 骨架（fixture 只建 tasks/ 空壳）。 */
+  function polyRoot(): { root: string; ws: Workspace; cleanup: () => void } {
+    const tmp = mkdtempSync(join(tmpdir(), "nonllis-test-polyjr-"));
+    const fx = makePolyrepo(tmp);
+    const journalDir = join(fx.platform, ".nonllis", "workspace", "non");
+    mkdirSync(journalDir, { recursive: true });
+    writeFileSync(
+      join(journalDir, "journal-1.md"),
+      "# Journal - non (Part 1)\n\n> AI development session journal\n> Started: 2026-12-11\n\n---\n\n",
+      "utf8",
+    );
+    writeFileSync(
+      join(journalDir, "index.md"),
+      [
+        "# Workspace Index - non", "", "> Journal tracking for AI development sessions.", "", "---", "",
+        "## Current Status", "", "<!-- @@@auto:current-status -->",
+        "- **Active File**: `journal-1.md`", "- **Total Sessions**: 0", "- **Last Active**: -",
+        "<!-- @@@/auto:current-status -->", "", "---", "", "## Active Documents", "",
+        "<!-- @@@auto:active-documents -->", "| File | Lines | Status |", "|------|-------|--------|",
+        "| `journal-1.md` | ~7 | Active |", "<!-- @@@/auto:active-documents -->", "", "---", "",
+        "## Session History", "", "<!-- @@@auto:session-history -->",
+        "| # | Date | Title | Commits | Branch |", "|---|------|-------|---------|--------|",
+        "<!-- @@@/auto:session-history -->", "", "---", "", "## Notes", "",
+        "- Sessions are appended to journal files", "",
+      ].join("\n"),
+      "utf8",
+    );
+    const loaded = loadReposConfig(fx.platform);
+    if (!loaded.ok) throw new Error(`fixture manifest invalid: ${loaded.error}`);
+    const repos = repoViewsFor(fx.platform, loaded.config, "hy");
+    const ws: Workspace = {
+      checkoutRoot: canonicalPath(fx.platform),
+      repoRoot: canonicalPath(fx.platform),
+      isWorktree: false,
+      sessionKey: "s1",
+      cwd: canonicalPath(fx.lineRepo("hy", "backend")),
+      line: "hy",
+      lineSource: "cwd",
+      repos: [repos[0], repos[1]],
+    };
+    cleanedDirs.push(tmp);
+    return { root: fx.platform, ws, cleanup: fx.cleanup };
+  }
+
+  /** 在线目录下造任务（status / 归档月份可指定）。 */
+  function makeLineTask(root: string, name: string, opts: { status?: string; archived?: string } = {}): void {
+    const dir = opts.archived !== undefined
+      ? join(root, ".nonllis", "tasks", "archive", opts.archived, name)
+      : join(root, ".nonllis", "tasks", "lines", "hy", name);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(
+      join(dir, "task.json"),
+      JSON.stringify({
+        name, title: `线任务 ${name}`, status: opts.status ?? "in_progress",
+        created_at: "2026-12-11", completed_at: null, branch: "DMS/HY/main", parent: null, notes: "",
+      }) + "\n",
+      "utf8",
+    );
+  }
+
+  it("显式 task 指向 tasks/lines/hy/<name> → 条目 Task 行取到任务名", async () => {
+    const { root, ws } = polyRoot();
+    const name = "12-11-line-task";
+    makeLineTask(root, name);
+
+    const result = await runJournalRaw(
+      { title: "线任务记录", summary: "s", task: name },
+      ws,
+      notGitExec,
+    );
+    expect(result.ok).toBe(true);
+    const journal = readFileSync(join(root, ".nonllis", "workspace", "non", "journal-1.md"), "utf8");
+    expect(journal).toContain(`**Task**: ${name}`);
+    expect(journal).toContain("**Branch**: `DMS/HY/main`");
+  });
+
+  it("归档后的线任务（archive/YYYY-MM 全局唯一）也能从 task 参数取到名字", async () => {
+    const { root, ws } = polyRoot();
+    const name = "12-11-archived-line";
+    makeLineTask(root, name, { status: "completed", archived: "2026-12" });
+
+    const result = await runJournalRaw(
+      { title: "归档线任务补记", summary: "s", task: name },
+      ws,
+      notGitExec,
+    );
+    expect(result.ok).toBe(true);
+    const journal = readFileSync(join(root, ".nonllis", "workspace", "non", "journal-1.md"), "utf8");
+    expect(journal).toContain(`**Task**: ${name}`);
+    expect(journal).toContain("**Branch**: `DMS/HY/main`");
+  });
+});
