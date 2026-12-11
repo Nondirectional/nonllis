@@ -1,15 +1,20 @@
 /**
- * index.ts 的单测：导出的纯函数 findRoot（review M5）+ nonllis_init 工具的
- * repos / lines 参数行为（polyrepo Step 2.1b，见文件末尾的 describe）。
- * 入口默认导出的其他部分（task/journal/worktree 工具、事件注入）依赖 pi 运行时，不在单测范围。
+ * index.ts 的单测：导出的纯函数 findRoot（review M5）、ExecFn 适配器 makeExecFn 与
+ * nonllis_init / nonllis_journal 工具的 execute（12-11-fix-exec-cwd-override）。
+ * 工具定义在入口闭包内，统一用最小 mock 的 ExtensionAPI 触发 session_start 后从
+ * registerTool 里取出工具对象直调 execute；不依赖 pi 运行时。
  */
 
 import { afterEach, describe, expect, it } from "vitest";
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import nonllisExtension, { findRoot } from "../../extensions/nonllis/index.ts";
+import nonllisExtension, { findRoot, makeExecFn } from "../../extensions/nonllis/index.ts";
+import { branch, dirtyCount } from "../../extensions/nonllis/git.ts";
+import { worktreeListOf } from "../../extensions/nonllis/workspace.ts";
+import { makePolyrepo } from "../fixtures/polyrepo.ts";
 
 const cleanedDirs: string[] = [];
 afterEach(() => {
@@ -134,5 +139,201 @@ describe("nonllis_init 的 repos / lines 参数（polyrepo Step 2.1b）", () => 
     expect(result.content[0].text).toContain("`lines` requires `repos`");
     // 拦截发生在 runInit 之前：磁盘一个字节都没动
     expect(existsSync(join(dir, ".nonllis"))).toBe(false);
+  });
+});
+
+// ---- ExecFn 适配器 makeExecFn（12-11-fix-exec-cwd-override R3①）----
+//
+// 契约：per-call cwd 优先，没传才回落会话 cwd；timeout / signal 原样透传。
+// 这三条就是 bug 的反面——旧实现 `{ ...opts, cwd }` 在第 ① 条上必红。
+
+describe("makeExecFn（ExecFn 适配器）", () => {
+  /** 假 piExec：只记录收到的 options，返回空结果。 */
+  function recordingPiExec() {
+    const calls: { command: string; args: string[]; options: any }[] = [];
+    const piExec = (command: string, args: string[], options: any) => {
+      calls.push({ command, args, options });
+      return Promise.resolve({ stdout: "", stderr: "", code: 0 });
+    };
+    return { calls, piExec: piExec as unknown as ExtensionAPI["exec"] };
+  }
+
+  it("① 调用方传 cwd → 用调用方的，不被会话 cwd 覆盖", async () => {
+    const { calls, piExec } = recordingPiExec();
+    const exec = makeExecFn(piExec, "/session/root");
+    await exec("git", ["show", "-s", "abc"], { cwd: "/session/root/frontend" });
+    expect(calls[0].options.cwd).toBe("/session/root/frontend");
+  });
+
+  it("② 调用方没传 cwd → 回落会话 cwd", async () => {
+    const { calls, piExec } = recordingPiExec();
+    const exec = makeExecFn(piExec, "/session/root");
+    await exec("git", ["status"]);
+    expect(calls[0].options.cwd).toBe("/session/root");
+  });
+
+  it("③ timeout / signal 透传，且 undefined 的 cwd 也会被补成会话 cwd", async () => {
+    const { calls, piExec } = recordingPiExec();
+    const ac = new AbortController();
+    const exec = makeExecFn(piExec, "/session/root");
+    await exec("git", ["log"], { timeout: 1234, signal: ac.signal });
+    expect(calls[0].options).toEqual({ timeout: 1234, signal: ac.signal, cwd: "/session/root" });
+  });
+
+  it("真 git：polyrepo 夹具下各成员仓的 branch / dirty / worktree 查询落在各自的仓", async () => {
+    const tmp = mkdtempSync(join(tmpdir(), "nonllis-test-execfn-"));
+    cleanedDirs.push(tmp);
+    const fx = makePolyrepo(tmp);
+    // 让 frontend 与纪律根明显不同：切分支 + 弄脏
+    await fx.git(["checkout", "-q", "-b", "feat-toolbar"], fx.frontend);
+    writeFileSync(join(fx.frontend, "wip.txt"), "wip\n", "utf8");
+
+    // 会话开在纪律根；修复前这里的每次查询都被覆盖到 fx.platform。
+    // ExecFn 的返回值比 pi 的 ExecResult 少一个必填 truncated：测试里补齐而不是 cast，
+    // 让类型系统继续把守适配器的输入输出形状。
+    const piExec: ExtensionAPI["exec"] = async (command, args, options) => {
+      const r = await fx.exec(command, args, options);
+      return { ...r, killed: r.killed ?? false, truncated: false };
+    };
+    const exec = makeExecFn(piExec, fx.platform);
+    expect(await branch(exec, fx.backend)).toBe("main");
+    expect(await branch(exec, fx.frontend)).toBe("feat-toolbar");
+    expect(await dirtyCount(exec, fx.frontend)).toBe(1);
+    expect(await dirtyCount(exec, fx.backend)).toBe(0);
+    // frontend 有主检出 + 两条线（hy / yt）= 3 条；修复前查成纪律根自己的 1 条
+    expect(await worktreeListOf(exec, fx.frontend)).toHaveLength(3);
+  });
+});
+
+// ---- nonllis_journal 工具整链路（12-11-fix-exec-cwd-override R3②）----
+//
+// journal.test.ts 的 polyrepo 用例把 fx.exec 直接喂给 runJournal，绕过了 index.ts 的适配器，
+// 所以适配器写反时它们照样全绿。这里走真实链路：session_start → workspace 解析 →
+// nonllis_journal.execute → makeExecFn → runJournal，用 mock pi 把 pi.exec 接到夹具的
+// 真 exec 上，报错形态与 biohub-platform 实报的逐字一致才算复现。
+
+describe.skipIf(spawnSync("git", ["--version"]).status !== 0)("nonllis_journal 工具：polyrepo 跨仓 oid 经适配器", () => {
+  /**
+   * mock pi：exec 接到夹具的真 exec，sessionManager 给固定 id。
+   * 返回每次 pi.exec 收到的 cwd 列表，便于断言查询确实落到了成员仓。
+   */
+  function makePi(fx: ReturnType<typeof makePolyrepo>) {
+    const tools: any[] = [];
+    const handlers: Record<string, any> = {};
+    const execCwds: (string | undefined)[] = [];
+    const pi = {
+      on: (event: string, handler: any) => {
+        handlers[event] = handler;
+      },
+      registerTool: (tool: any) => tools.push(tool),
+      registerCommand: () => {},
+      registerFlag: () => {},
+      registerShortcut: () => {},
+      exec: async (command: string, args: string[], options?: { cwd?: string }) => {
+        execCwds.push(options?.cwd);
+        const r = await fx.exec(command, args, options);
+        return { ...r, killed: r.killed ?? false, truncated: false };
+      },
+    } as unknown as ExtensionAPI;
+    return { pi, tools, handlers, execCwds };
+  }
+
+  /** journal 骨架（夹具只搭 spec/tasks）。 */
+  function writeJournalSkeleton(platform: string): void {
+    const dir = join(platform, ".nonllis", "workspace", "non");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(
+      join(dir, "journal-1.md"),
+      "# Journal - non (Part 1)\n\n> AI development session journal\n> Started: 2026-12-11\n\n---\n\n",
+      "utf8",
+    );
+    writeFileSync(
+      join(dir, "index.md"),
+      [
+        "# Workspace Index - non", "", "> Journal tracking for AI development sessions.", "", "---", "",
+        "## Current Status", "", "<!-- @@@auto:current-status -->",
+        "- **Active File**: `journal-1.md`", "- **Total Sessions**: 0", "- **Last Active**: -",
+        "<!-- @@@/auto:current-status -->", "", "---", "", "## Active Documents", "",
+        "<!-- @@@auto:active-documents -->", "| File | Lines | Status |", "|------|-------|--------|",
+        "| `journal-1.md` | ~7 | Active |", "<!-- @@@/auto:active-documents -->", "", "---", "",
+        "## Session History", "", "<!-- @@@auto:session-history -->",
+        "| # | Date | Title | Commits | Branch |", "|---|------|-------|---------|--------|",
+        "<!-- @@@/auto:session-history -->", "", "---", "", "## Notes", "",
+        "- Sessions are appended to journal files", "",
+      ].join("\n"),
+      "utf8",
+    );
+  }
+
+  /** 在 frontend 造一个真实提交，返回 oid。 */
+  async function commitInFrontend(fx: ReturnType<typeof makePolyrepo>): Promise<string> {
+    writeFileSync(join(fx.frontend, "toolbar.tsx"), "// toolbar\n", "utf8");
+    await fx.git(["add", "-A"], fx.frontend);
+    await fx.git(["commit", "-q", "-m", "fix: 工具栏溢出"], fx.frontend);
+    return (await fx.exec("git", ["rev-parse", "HEAD"], { cwd: fx.frontend })).stdout.trim();
+  }
+
+  /** 走真实链路：session_start（会话 cwd = 纪律根）→ nonllis_journal.execute。 */
+  async function journalThroughTool(
+    fx: ReturnType<typeof makePolyrepo>,
+    sessionCwd: string,
+    params: { title: string; summary: string; commits?: string },
+  ): Promise<{ result: any; execCwds: (string | undefined)[] }> {
+    const { pi, tools, handlers, execCwds } = makePi(fx);
+    nonllisExtension(pi);
+    await handlers["session_start"]({}, { cwd: sessionCwd, sessionManager: { getSessionId: () => "sess-1" } });
+    const tool = tools.find((t) => t.name === "nonllis_journal");
+    if (tool === undefined) throw new Error("nonllis_journal not registered (root not found?)");
+    const result = await tool.execute("t", params, new AbortController().signal, undefined, { cwd: sessionCwd });
+    return { result, execCwds };
+  }
+
+  it("frontend 仓的提交 oid 经工具记录成功，Git Commits 行带 @frontend", async () => {
+    const tmp = mkdtempSync(join(tmpdir(), "nonllis-test-polyoid-tool-"));
+    cleanedDirs.push(tmp);
+    const fx = makePolyrepo(tmp);
+    writeJournalSkeleton(fx.platform);
+    const oid = await commitInFrontend(fx);
+
+    const { result, execCwds } = await journalThroughTool(fx, fx.platform, { title: "前端修复", summary: "s", commits: oid });
+    expect(result.isError).toBeUndefined();
+    expect(result.content[0].text).toContain("Recorded session 1");
+    // 落盘的证据表：成员仓命中 → 带 @frontend
+    const journal = readFileSync(join(fx.platform, ".nonllis", "workspace", "non", "journal-1.md"), "utf8");
+    expect(journal).toContain(`| \`${oid}\` | fix: 工具栏溢出 @frontend |`);
+    // 查询确实按 [纪律根, backend, frontend] 的目录落下去（而不是全在纪律根）
+    expect(execCwds).toContain(fx.frontend);
+    expect(execCwds).toContain(fx.backend);
+  });
+
+  it("会话开在成员仓子目录时，backend 的提交同样能解析（cwd 不被会话目录覆盖）", async () => {
+    const tmp = mkdtempSync(join(tmpdir(), "nonllis-test-polyoid-tool2-"));
+    cleanedDirs.push(tmp);
+    const fx = makePolyrepo(tmp);
+    writeJournalSkeleton(fx.platform);
+    writeFileSync(join(fx.backend, "api.go"), "// api\n", "utf8");
+    await fx.git(["add", "-A"], fx.backend);
+    await fx.git(["commit", "-q", "-m", "feat: 新接口"], fx.backend);
+    const oid = (await fx.exec("git", ["rev-parse", "HEAD"], { cwd: fx.backend })).stdout.trim();
+
+    // 会话 cwd 在 frontend 仓内部：修复前所有 git show 都在 frontend 跑，backend 的 oid 查不到
+    const { result } = await journalThroughTool(fx, fx.frontend, { title: "后端", summary: "s", commits: oid });
+    expect(result.isError).toBeUndefined();
+    const journal = readFileSync(join(fx.platform, ".nonllis", "workspace", "non", "journal-1.md"), "utf8");
+    expect(journal).toContain(`| \`${oid}\` | feat: 新接口 @backend |`);
+  });
+
+  it("三仓都没有的 oid → 报错列出 ., backend, frontend（文案契约不因修复变化）", async () => {
+    const tmp = mkdtempSync(join(tmpdir(), "nonllis-test-polyoid-tool3-"));
+    cleanedDirs.push(tmp);
+    const fx = makePolyrepo(tmp);
+    writeJournalSkeleton(fx.platform);
+    const real = await commitInFrontend(fx);
+    const fake = `${real.slice(0, 39)}${real.endsWith("0") ? "1" : "0"}`;
+
+    const { result } = await journalThroughTool(fx, fx.platform, { title: "t", summary: "s", commits: fake });
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toContain(`Cannot resolve commit ${fake}`);
+    expect(result.content[0].text).toContain("in ., backend, frontend");
   });
 });

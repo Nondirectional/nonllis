@@ -74,11 +74,19 @@ function isDirectory(path: string): boolean {
 }
 
 /**
- * 把 pi.exec 适配成 git.ts 需要的 ExecFn：固定 cwd 为项目根，透传 timeout。
+ * 把 pi.exec 适配成 git.ts 需要的 ExecFn：透传 timeout / signal，cwd 取**调用方传的**，
+ * 没传才回落到会话 cwd。
+ *
+ * ⚠️ 展开顺序是契约：`cwd` 必须放在 `...opts` 之后取 `opts?.cwd ?? cwd`，不能写成
+ * `{ ...opts, cwd }`——那会把调用方每次传的目录无条件覆盖掉。polyrepo 的全部
+ * 跨仓查询（journal 跨仓 oid、注入 Repo 行、doctor repos 段、start 记录的 branch）
+ * 都靠调用方传入成员仓根，覆盖之后一律落到会话 cwd 所在的仓（12-11-fix-exec-cwd-override）。
+ * 回落用会话 cwd 而不是交给 pi 自己兜底：pi 的缺省是**扩展加载时**的目录，比工具
+ * 调用现场的 ctx.cwd 旧，agent 中途切目录后会退化到旧目录。
  * 每个 action 调用现场构造（cwd 来自 ctx），避免闭包持有过期会话状态。
  */
-function makeExecFn(piExec: ExtensionAPI["exec"], cwd: string): ExecFn {
-  return (command, args, opts) => piExec(command, args, { ...opts, cwd });
+export function makeExecFn(piExec: ExtensionAPI["exec"], cwd: string): ExecFn {
+  return (command, args, opts) => piExec(command, args, { ...opts, cwd: opts?.cwd ?? cwd });
 }
 
 /**
@@ -311,8 +319,9 @@ export default function nonllisExtension(pi: ExtensionAPI): void {
           details: undefined,
         };
       }
-      // worktree 动作需要把 cwd 显式指到主 checkout / worktree，不能沿用 makeExecFn 的固定 cwd
-      const exec: ExecFn = (command, args, opts) => pi.exec(command, args, opts);
+      // worktree 动作（worktree.ts 的 git 包装 / hook 执行）都显式传 cwd，与其他工具共用
+      // 同一个适配器即可；不必再维护一套「不回落 cwd」的分叉实现。
+      const exec = makeExecFn(pi.exec, ctx.cwd);
       // defineTool 的类型推导把 action 推成 unknown（StringEnum 的泛型限制），这里收窄回联合类型
       const result = await runWorktreeAction(params as WorktreeParams, activeWs, exec, { signal });
       if (!result.ok) {

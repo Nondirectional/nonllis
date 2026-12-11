@@ -8,7 +8,13 @@
  * - timeout 3000ms：git 查询不该拖慢每轮注入。
  */
 
-/** pi.exec 的最小形状。注入用，避免依赖完整的 ExtensionAPI 类型。 */
+/**
+ * pi.exec 的最小形状。注入用，避免依赖完整的 ExtensionAPI 类型。
+ *
+ * `cwd` 语义是契约：**它是调用方指定的执行目录（指令，不是建议）**，git.ts 里每条 query
+ * 都靠它落到正确的仓——polyrepo 下传的是成员仓根，适配器不得把它覆盖成会话目录
+ * （spec/polyrepo.md §ExecFn 适配器契约，task 12-11-fix-exec-cwd-override）。
+ */
 export type ExecFn = (
   command: string,
   args: string[],
