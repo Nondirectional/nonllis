@@ -26,7 +26,7 @@ import { parseJournalArgs, runJournal } from "./journal.ts";
 import { runTaskAction, type TaskActionParams } from "./tasks.ts";
 import { resolveWorkflow } from "./workflow.ts";
 import { runWorktreeAction, type WorktreeParams } from "./worktree.ts";
-import { fallbackWorkspace, resolveWorkspace, sanitizeSessionKey, type Workspace } from "./workspace.ts";
+import { fallbackWorkspace, resolvePolyWorkspace, resolveWorkspace, sanitizeSessionKey, type Workspace } from "./workspace.ts";
 
 /** 本文件所在目录（<packageRoot>/extensions/nonllis/），package 根是它的上两级。 */
 const MODULE_DIR = dirname(fileURLToPath(import.meta.url));
@@ -308,13 +308,17 @@ export default function nonllisExtension(pi: ExtensionAPI): void {
     // F4：session_start 在 startup/reload/new/resume/fork 时都会触发，
     // 首轮标记在这里重置；/new 之后首轮注入能重新出现。
     firstTurn = root !== null;
-    // 双根解析：checkout 根（当前目录所在工作区）+ 主工作树（仓库级状态的家）；失败降级为单根
+    // 双根解析：checkout 根（当前目录所在工作区）+ 主工作树（仓库级状态的家）；失败降级为单根。
+    // 现在还要把 cwd 与 env 传进去：findRoot 找到纪律根后 cwd 被丢弃，线身份（在 lines/<line>/...
+    // 下开会话）就丢了；env 用于 NONLLIS_LINE 显式指定线。两者都是推线/成员仓视图的输入。
     workspace = root === null
       ? null
-      : await resolveWorkspace(
+      : await resolvePolyWorkspace(
           makeExecFn(pi.exec, ctx.cwd),
           root,
+          ctx.cwd,
           sanitizeSessionKey(ctx.sessionManager.getSessionId()),
+          process.env,
         );
     // nonllis_init 无条件注册（design.md §3.2/§3.6）：未 init 的项目里模型也要能调它——
     // 否则「把项目接上 nonllis」这种自主初始化在 run 中没有入口。执行时以 ctx.cwd 为项目根。

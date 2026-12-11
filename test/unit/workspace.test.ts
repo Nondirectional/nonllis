@@ -16,10 +16,17 @@ import {
   relativeCheckout,
   repoName,
   repoLevelActionError,
+  repoViewsFor,
+  resolveLine,
+  resolvePolyWorkspace,
   resolveWorkspace,
   sanitizeSessionKey,
+  worktreeListOf,
 } from "../../extensions/nonllis/workspace.ts";
 import type { ExecFn } from "../../extensions/nonllis/git.ts";
+import type { RepoView } from "../../extensions/nonllis/workspace.ts";
+import type { ReposConfig } from "../../extensions/nonllis/repos-config.ts";
+import { makePolyrepo } from "../fixtures/polyrepo.ts";
 
 const cleanedDirs: string[] = [];
 afterEach(() => {
@@ -327,5 +334,312 @@ describe.skipIf(!GIT_AVAILABLE)("真 git：双根解析", () => {
     expect(wtWs.isWorktree).toBe(true);
     expect(resolve(wtWs.repoRoot)).toBe(resolve(main));
     expect(resolve(wtWs.checkoutRoot)).toBe(resolve(wt));
+  });
+});
+
+// ---------------------------------------------------------------------------
+// polyrepo：Workspace 新字段（任务 12-11-polyrepo-support）
+// ---------------------------------------------------------------------------
+
+describe("polyrepo：Workspace", () => {
+  /** 纯函数用的假纪律根：只建目录，不碰 git。 */
+  function fakeRoot(): string {
+    return makeDir("poly");
+  }
+
+  /** 造一个只含 dir / env / repos 的 LinesConfig（字段形状照 repos-config.ts 的契约）。 */
+  function linesCfg(dir: string, env?: string, ids: string[] = ["backend", "frontend"]) {
+    return {
+      dir,
+      ...(env !== undefined ? { env } : {}),
+      repos: ids.map((id) => ({ id, path: id })),
+    };
+  }
+
+  describe("resolveLine（纯函数）", () => {
+    it("lines 未配置 → 无线 none，不看 env 也不看 cwd", () => {
+      const root = fakeRoot();
+      expect(resolveLine(root, root, undefined, { NONLLIS_LINE: "hy" })).toEqual({
+        line: null,
+        source: "none",
+      });
+    });
+
+    it("env 命中存在的线目录 → source env", () => {
+      const root = fakeRoot();
+      mkdirSync(join(root, "lines", "hy"), { recursive: true });
+      expect(resolveLine(root, root, linesCfg("lines", "NONLLIS_LINE"), { NONLLIS_LINE: "hy" })).toEqual({
+        line: "hy",
+        source: "env",
+      });
+    });
+
+    it("env 含 '../x' / 'a/b' / '.'：目录存在也必须被白名单拦下 → line null + warning", () => {
+      const root = fakeRoot();
+      // 制造「目录确实存在」的假象：没有白名单时这些值都会混进 line 并拼进 tasks/lines/<line>/。
+      mkdirSync(join(root, "x"), { recursive: true });
+      mkdirSync(join(root, "lines", "a", "b"), { recursive: true });
+      mkdirSync(join(root, "lines"), { recursive: true });
+      const lines = linesCfg("lines", "MY_LINE");
+      for (const value of ["../x", "a/b", "."]) {
+        const result = resolveLine(root, root, lines, { MY_LINE: value });
+        expect(result.line).toBeNull();
+        expect(result.source).toBe("none");
+        expect(result.warning).toContain(`MY_LINE=${value}`);
+      }
+    });
+
+    it("env 值带尾随空格 'hy ' → trim 后拿到 hy（合法且目录存在）", () => {
+      const root = fakeRoot();
+      mkdirSync(join(root, "lines", "hy"), { recursive: true });
+      expect(resolveLine(root, root, linesCfg("lines", "NONLLIS_LINE"), { NONLLIS_LINE: "hy " })).toEqual({
+        line: "hy",
+        source: "env",
+      });
+    });
+
+    it("env 指错目录 → line null + warning，且即使 cwd 在别的线里也不回退", () => {
+      const root = fakeRoot();
+      mkdirSync(join(root, "lines", "hy"), { recursive: true });
+      const cwd = join(root, "lines", "hy", "backend");
+      mkdirSync(cwd, { recursive: true });
+      const result = resolveLine(root, cwd, linesCfg("lines", "MY_LINE"), { MY_LINE: "nope" });
+      expect(result.line).toBeNull();
+      expect(result.source).toBe("none");
+      // warning 里的变量名用 lines.env 的实际值，不是硬编码 NONLLIS_LINE
+      expect(result.warning).toContain("MY_LINE=nope");
+      expect(result.warning).toContain("is not a line directory under lines/");
+    });
+
+    it("cwd 在 lines/hy/backend → hy；cwd 恰为 lines/hy → hy", () => {
+      const root = fakeRoot();
+      const hy = join(root, "lines", "hy");
+      const backend = join(hy, "backend");
+      mkdirSync(backend, { recursive: true });
+      const lines = linesCfg("lines");
+      expect(resolveLine(root, backend, lines, {})).toEqual({ line: "hy", source: "cwd" });
+      expect(resolveLine(root, hy, lines, {})).toEqual({ line: "hy", source: "cwd" });
+    });
+
+    it("cwd 在纪律根本身 / 纪律根之外 → 无线", () => {
+      const root = fakeRoot();
+      mkdirSync(join(root, "lines", "hy"), { recursive: true });
+      const outside = makeDir("outside");
+      const lines = linesCfg("lines");
+      expect(resolveLine(root, root, lines, {})).toEqual({ line: null, source: "none" });
+      expect(resolveLine(root, outside, lines, {})).toEqual({ line: null, source: "none" });
+    });
+
+    it("穿越路径 lines/../x 与非法线名 lines/.git → 无线", () => {
+      const root = fakeRoot();
+      mkdirSync(join(root, "lines", "hy"), { recursive: true });
+      mkdirSync(join(root, "x"), { recursive: true });
+      mkdirSync(join(root, "lines", ".git"), { recursive: true });
+      const lines = linesCfg("lines");
+      expect(resolveLine(root, resolve(root, "lines", "..", "x"), lines, {})).toEqual({
+        line: null,
+        source: "none",
+      });
+      expect(resolveLine(root, join(root, "lines", ".git"), lines, {})).toEqual({
+        line: null,
+        source: "none",
+      });
+    });
+
+    it("lines.env 未配置时，env 里的 NONLLIS_LINE 不生效", () => {
+      const root = fakeRoot();
+      mkdirSync(join(root, "lines", "hy"), { recursive: true });
+      expect(resolveLine(root, root, linesCfg("lines"), { NONLLIS_LINE: "hy" })).toEqual({
+        line: null,
+        source: "none",
+      });
+    });
+  });
+
+  describe("repoViewsFor（纯函数）", () => {
+    it("无线：每仓根 = root/path，rel 正确，label 回填", () => {
+      const root = fakeRoot();
+      mkdirSync(join(root, "backend"), { recursive: true });
+      mkdirSync(join(root, "frontend"), { recursive: true });
+      const config: ReposConfig = {
+        root: ".",
+        repos: [
+          { id: "backend", path: "backend", label: "后端" },
+          { id: "frontend", path: "frontend", label: "前端" },
+        ],
+      };
+      const views: RepoView[] = repoViewsFor(root, config, null);
+      expect(views).toEqual([
+        { id: "backend", label: "后端", root: resolve(root, "backend"), rel: "backend", fallback: false },
+        { id: "frontend", label: "前端", root: resolve(root, "frontend"), rel: "frontend", fallback: false },
+      ]);
+    });
+
+    it("有线且线目录存在：根在线目录下，fallback 全 false", () => {
+      const root = fakeRoot();
+      mkdirSync(join(root, "lines", "hy", "backend"), { recursive: true });
+      mkdirSync(join(root, "lines", "hy", "frontend"), { recursive: true });
+      const config: ReposConfig = {
+        root: ".",
+        repos: [
+          { id: "backend", path: "backend", label: "后端" },
+          { id: "frontend", path: "frontend", label: "前端" },
+        ],
+        lines: linesCfg("lines"),
+      };
+      const views = repoViewsFor(root, config, "hy");
+      expect(views.map((v) => v.root)).toEqual([
+        resolve(root, "lines", "hy", "backend"),
+        resolve(root, "lines", "hy", "frontend"),
+      ]);
+      expect(views.map((v) => v.fallback)).toEqual([false, false]);
+      expect(views[0].rel).toBe("lines/hy/backend");
+    });
+
+    it("有线但线目录缺失：回退主检出 + fallback:true", () => {
+      const root = fakeRoot();
+      mkdirSync(join(root, "backend"), { recursive: true });
+      const config: ReposConfig = {
+        root: ".",
+        repos: [{ id: "backend", path: "backend", label: "后端" }],
+        lines: linesCfg("lines", undefined, ["backend"]),
+      };
+      expect(repoViewsFor(root, config, "yt")).toEqual([
+        { id: "backend", label: "后端", root: resolve(root, "backend"), rel: "backend", fallback: true },
+      ]);
+    });
+
+    it("lines.repos 不含某仓：该仓用主检出且 fallback:false", () => {
+      const root = fakeRoot();
+      mkdirSync(join(root, "lines", "hy", "backend"), { recursive: true });
+      mkdirSync(join(root, "frontend"), { recursive: true });
+      const config: ReposConfig = {
+        root: ".",
+        repos: [
+          { id: "backend", path: "backend", label: "后端" },
+          { id: "frontend", path: "frontend", label: "前端" },
+        ],
+        lines: linesCfg("lines", undefined, ["backend"]),
+      };
+      const views = repoViewsFor(root, config, "hy");
+      expect(views[1]).toEqual({
+        id: "frontend",
+        label: "前端",
+        root: resolve(root, "frontend"),
+        rel: "frontend",
+        fallback: false,
+      });
+    });
+  });
+
+  describe.skipIf(!GIT_AVAILABLE)("resolvePolyWorkspace（真 git）", () => {
+    /** 每条用例独立建夹具并注册清理（afterEach 统一递归删，失败也清理）。 */
+    function withFixture(
+      opts: { withReposJson?: boolean } | undefined,
+      fn: (fx: ReturnType<typeof makePolyrepo>) => Promise<void>,
+    ): Promise<void> {
+      const tmp = mkdtempSync(join(tmpdir(), "nonllis-test-poly-"));
+      cleanedDirs.push(tmp);
+      const fx = makePolyrepo(tmp, opts);
+      return fn(fx);
+    }
+
+    it("回归锚点：无 manifest 时只比 resolveWorkspace 多 cwd 键", async () => {
+      await withFixture({ withReposJson: false }, async (fx) => {
+        const exec = fx.exec;
+        const base = await resolveWorkspace(exec, fx.platform, "s");
+        const poly = await resolvePolyWorkspace(exec, fx.platform, fx.platform, "s", {});
+        // Object.keys 差集恰好是 ["cwd"]：既有 4 字段一个不多不少。
+        const extra = Object.keys(poly).filter((k) => !(k in base));
+        const missing = Object.keys(base).filter((k) => !(k in poly));
+        expect(extra).toEqual(["cwd"]);
+        expect(missing).toEqual([]);
+        expect(poly.cwd).toBe(realpathSync(fx.platform));
+        // 必须显式 delete 掉 cwd：toEqual 忽略 undefined 属性，原来的 {...poly, cwd: undefined}
+        // 即使 poly 多出一堆字段也恒等，等于没断言。
+        const stripped = { ...poly };
+        delete stripped.cwd;
+        expect(stripped).toEqual(base);
+      });
+    });
+
+    it("cwd 在 lines/hy/backend → line hy / cwd，repos 两仓都非 fallback", async () => {
+      await withFixture(undefined, async (fx) => {
+        const cwd = fx.lineRepo("hy", "backend");
+        const ws = await resolvePolyWorkspace(fx.exec, fx.platform, cwd, "s", {});
+        expect(ws.line).toBe("hy");
+        expect(ws.lineSource).toBe("cwd");
+        expect(ws.repos).toHaveLength(2);
+        expect(ws.repos![0].root).toBe(realpathSync(fx.lineRepo("hy", "backend")));
+        expect(ws.repos!.every((r) => !r.fallback)).toBe(true);
+      });
+    });
+
+    it("cwd 在纪律根 → 无线，repos 指向主检出", async () => {
+      await withFixture(undefined, async (fx) => {
+        const ws = await resolvePolyWorkspace(fx.exec, fx.platform, fx.platform, "s", {});
+        expect(ws.line).toBeNull();
+        expect(ws.lineSource).toBe("none");
+        expect(ws.repos).toHaveLength(2);
+        expect(ws.repos![0].root).toBe(realpathSync(fx.backend));
+        expect(ws.repos![1].root).toBe(realpathSync(fx.frontend));
+      });
+    });
+
+    it("NONLLIS_LINE=yt + cwd 在 hy 线 → line yt / env，repos 指向 yt", async () => {
+      await withFixture(undefined, async (fx) => {
+        const ws = await resolvePolyWorkspace(fx.exec, fx.platform, fx.lineRepo("hy", "backend"), "s", {
+          NONLLIS_LINE: "yt",
+        });
+        expect(ws.line).toBe("yt");
+        expect(ws.lineSource).toBe("env");
+        expect(ws.repos![0].root).toBe(realpathSync(fx.lineRepo("yt", "backend")));
+      });
+    });
+
+    it("NONLLIS_LINE=nope → line null + lineWarning 含 is not a line directory，configError 未设", async () => {
+      await withFixture(undefined, async (fx) => {
+        const ws = await resolvePolyWorkspace(fx.exec, fx.platform, fx.platform, "s", { NONLLIS_LINE: "nope" });
+        expect(ws.line).toBeNull();
+        expect(ws.lineSource).toBe("none");
+        expect(ws.lineWarning).toContain("is not a line directory");
+        expect(ws.configError).toBeUndefined();
+      });
+    });
+
+    it("非法 manifest（repos: []）→ repos undefined + configError 含 non-empty array，lineWarning 未设", async () => {
+      await withFixture(undefined, async (fx) => {
+        fx.writeReposJson({ repos: [] });
+        const ws = await resolvePolyWorkspace(fx.exec, fx.platform, fx.platform, "s", {});
+        expect(ws.repos).toBeUndefined();
+        expect(ws.configError).toContain("non-empty array");
+        expect(ws.lineWarning).toBeUndefined();
+      });
+    });
+
+    it("稳定性：同一 fixture 连续两次解析结果 toEqual", async () => {
+      await withFixture(undefined, async (fx) => {
+        const cwd = fx.lineRepo("hy", "backend");
+        const a = await resolvePolyWorkspace(fx.exec, fx.platform, cwd, "s", {});
+        const b = await resolvePolyWorkspace(fx.exec, fx.platform, cwd, "s", {});
+        expect(a).toEqual(b);
+      });
+    });
+
+    it("worktreeListOf：按成员仓根查询 / 非 git 目录返回空数组", async () => {
+      await withFixture(undefined, async (fx) => {
+        // backend 主检出有 hy / yt 两条 linked worktree → 共 3 条记录
+        const entries = await worktreeListOf(fx.exec, fx.backend);
+        expect(entries).toHaveLength(3);
+        expect(entries[0].path).toBe(realpathSync(fx.backend));
+        // 纪律根仓只挂自己（成员仓被 .gitignore 忽略），但仍能正常列出
+        const rootEntries = await worktreeListOf(fx.exec, fx.platform);
+        expect(rootEntries.length).toBeGreaterThanOrEqual(1);
+        // 临时目录里的空子目录（非 git）→ 降级空数组，不抛
+        const nonGit = join(fx.tmp, "not-a-repo");
+        mkdirSync(nonGit);
+        expect(await worktreeListOf(fx.exec, nonGit)).toEqual([]);
+      });
+    });
   });
 });

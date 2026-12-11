@@ -7,11 +7,17 @@
  * - 全部失败降级：非 git / code!==0 / 首条路径不存在 → `repoRoot = checkoutRoot`、`isWorktree = false`，
  *   绝不阻塞状态注入（沿用 git.ts 的降级原则）。
  * - 本模块不 import pi：exec 由调用方注入，单测直接喂 porcelain 文本。
+ *
+ * 任务 12-11-polyrepo-support 起，本模块还负责「纪律根 + cwd + N 个成员仓 + 线」的视图：
+ *   先跑既有的 resolveWorkspace 拿到根仓双根，再叠加 .nonllis/repos.json 推导 line / repos。
+ *   manifest 缺失就是单仓模式（总回滚点）；所有新字段都可选，正是为了让既有的
+ *   fallbackWorkspace / resolveWorkspace 返回值和测试里的 wsFor 字面量一个字都不用改。
  */
 
 import { realpathSync, statSync } from "node:fs";
 import { basename, relative, resolve } from "node:path";
 import { branch, type ExecFn } from "./git.ts";
+import { loadReposConfig, type LinesConfig, type ReposConfig } from "./repos-config.ts";
 
 /** git 查询超时（与 git.ts 一致：不拖慢状态注入）。 */
 const GIT_TIMEOUT_MS = 3000;
@@ -104,18 +110,54 @@ export function sanitizeSessionKey(id: string | null | undefined): string {
   return cleaned === "" || cleaned === "." || cleaned === ".." ? "default" : cleaned;
 }
 
+/** 一个成员仓在会话里的视图（polyrepo 才有；见 spec/polyrepo.md §成员仓视图）。 */
+export interface RepoView {
+  /** manifest 里的 id。 */
+  id: string;
+  /** manifest 的 label，缺省回填 id。 */
+  label: string;
+  /** 成员仓根的绝对路径（canonicalPath 之后）。 */
+  root: string;
+  /** 相对纪律根的 posix 路径，注入与错误文案用。 */
+  rel: string;
+  /** true = 线里的检出目录不存在，回退到了主检出。 */
+  fallback: boolean;
+}
+
 /**
  * 一次会话的工作区视图。
  * - `checkoutRoot`：findRoot 结果（当前 checkout，任务目录与代码在这里）
  * - `repoRoot`：主工作树（仓库级状态：RUNTIME 指针、journal 的唯一写者）
  * - `isWorktree`：当前 checkout 是否 linked worktree
  * - `sessionKey`：会话指针文件名
+ *
+ * 下面这些字段全是可选的：单仓项目根本没有这些概念，可选能让既有 4 字段返回值
+ * （以及测试里的 wsFor 字面量）保持原样，TypeScript 结构类型自然兼容。
+ * `line === undefined` 表示单仓（没有 manifest）；`line === null` 表示多仓但无线。
  */
 export interface Workspace {
   checkoutRoot: string;
   repoRoot: string;
   isWorktree: boolean;
   sessionKey: string;
+  /** canonicalPath(ctx.cwd)：线身份只能从 cwd 推出来，findRoot 之后它被丢掉了。 */
+  cwd?: string;
+  /** 线名；多仓无线为 null；单仓为 undefined。 */
+  line?: string | null;
+  /** 线的来源：env 显式指定 / cwd 推断 / 无线。 */
+  lineSource?: "env" | "cwd" | "none";
+  /** 成员仓视图，按 manifest 顺序；单仓为 undefined。 */
+  repos?: RepoView[];
+  /**
+   * manifest（repos.json）非法时的错误文本。不该让会话启动失败，交给注入层
+   * 整段替换成 warning；与 lineWarning 分开，因为两者注入形态不同。
+   */
+  configError?: string;
+  /**
+   * `resolveLine` 的可见告警（env 指向不存在的线目录）；与 `configError`（manifest 非法）
+   * 分开，因为注入形态不同：前者是 state 段首行的一行提示，后者整段替换为 warning。
+   */
+  lineWarning?: string;
 }
 
 /**
@@ -142,6 +184,186 @@ function isDirectory(path: string): boolean {
     return statSync(path).isDirectory();
   } catch {
     return false;
+  }
+}
+
+/** 线名白名单：只接受字母数字、点、下划线、连字符，且不能是 `.` / `..`（防路径穿越）。 */
+const LINE_NAME_RE = /^[A-Za-z0-9._-]+$/;
+
+/**
+ * 合法线名：走白名单防路径穿越，并排除 `.` / `..` 与 git 元数据目录 `.git`
+ * （后者虽然匹配白名单，但它是仓库内部目录，绝不能当成客户线）。
+ */
+function isValidLineName(name: string): boolean {
+  return LINE_NAME_RE.test(name) && name !== "." && name !== ".." && name !== ".git";
+}
+
+/**
+ * 从 cwd 与 env 推断客户线（纯函数，见 spec/polyrepo.md §线判据）。
+ *
+ * 优先级：lines 未配置 → 无线；env 显式指定 → 命中目录就用，指错就报 warning 且不回退；
+ * 否则看 cwd 是否落在 `<lines.dir>/<name>/...` 之下。env 由调用方传入（运行时是
+ * process.env），本函数不直接读 process.env，方便单测喂假环境变量。
+ *
+ * 为什么 env 指错不回退 cwd：显式指定优先于隐式推断，静默改用 cwd 等于掩盖用户拼错的线名，
+ * 可能让人以为自己在 hy 线工作、实际却切到了别的线。
+ */
+export function resolveLine(
+  disciplineRoot: string,
+  cwd: string,
+  lines: LinesConfig | undefined,
+  env: Record<string, string | undefined>,
+): { line: string | null; source: "env" | "cwd" | "none"; warning?: string } {
+  // 没有 lines 段 = 多仓但无线，直接收口。
+  if (lines === undefined) {
+    return { line: null, source: "none" };
+  }
+
+  const rootCanonical = canonicalPath(disciplineRoot);
+  const linesRoot = resolve(rootCanonical, lines.dir);
+
+  // 1) env 显式指定优先：非空值就认，指错也绝不悄悄改用 cwd。
+  const envName = lines.env;
+  if (envName !== undefined) {
+    const value = env[envName];
+    if (typeof value === "string" && value.trim() !== "") {
+      // env 与 cwd 两个来源必须过同一道线名白名单：env 没有这道检查时，"../x"、"."、"a/b"
+      // 都能靠目录存在混入 line，随后被拼进 tasks/lines/<line>/ 与指针，形成路径穿越。
+      // trim 后再校验（尾随空格不该成为线名的一部分），命中时用 trim 后的名字。
+      const name = value.trim();
+      if (isValidLineName(name) && isDirectory(resolve(linesRoot, name))) {
+        return { line: name, source: "env" };
+      }
+      // warning 里的环境变量名用 lines.env 的实际值，不能硬编码 NONLLIS_LINE；
+      // 文案里的值保留原始 value，方便用户对照自己输入的内容排查。
+      return {
+        line: null,
+        source: "none",
+        warning: `${envName}=${value} is not a line directory under ${lines.dir}/`,
+      };
+    }
+  }
+
+  // 2) cwd 推断：用 relative 判层级，不用字符串前缀（避免 lines/hy2 被当成 lines/hy）。
+  const cwdCanonical = canonicalPath(cwd);
+  const rel = relative(rootCanonical, cwdCanonical);
+  // 纪律根之外（rel 以 .. 开头）或就在根上（rel 为空）都走不到线分支。
+  if (rel === "" || rel === ".." || rel.startsWith("../")) {
+    return { line: null, source: "none" };
+  }
+  const parts = rel.split(/[\\/]/);
+  // 形如 <lines.dir>/<name> 或 <lines.dir>/<name>/...（name 后必须还有子目录才算「之下」的深层，
+  // 但恰为 <lines.dir>/<name> 本身也算命中）。
+  const dirParts = lines.dir.split(/[\\/]/).filter((p) => p !== "" && p !== ".");
+  if (parts.length < dirParts.length + 1) {
+    return { line: null, source: "none" };
+  }
+  const matchesDir = dirParts.every((part, i) => parts[i] === part);
+  if (!matchesDir) {
+    return { line: null, source: "none" };
+  }
+  const name = parts[dirParts.length];
+  if (!isValidLineName(name)) {
+    return { line: null, source: "none" };
+  }
+  const lineDir = resolve(linesRoot, name);
+  if (!isDirectory(lineDir)) {
+    return { line: null, source: "none" };
+  }
+  // 到这里 parts 至少是 <lines.dir>/<name>，cwd 恰在线目录或其子目录都算命中。
+  return { line: name, source: "cwd" };
+}
+
+/**
+ * 算出每个成员仓在会话里的视图（纯函数，见 spec/polyrepo.md §成员仓视图）。
+ *
+ * 无线：都指向主检出。有线：在 lines.repos 里按 id 找线内路径，目录存在就用它；
+ * 不存在（线里没这个仓的检出）就回退主检出并标 fallback:true。
+ * 这条线本来就不含某仓时（lines.repos 没声明它），用主检出且不标 fallback。
+ */
+export function repoViewsFor(
+  disciplineRoot: string,
+  config: ReposConfig,
+  line: string | null,
+): RepoView[] {
+  const rootCanonical = canonicalPath(disciplineRoot);
+  return config.repos.map((repo) => {
+    const mainRoot = canonicalPath(resolve(rootCanonical, config.root, repo.path));
+    const rel = relativeCheckout(rootCanonical, mainRoot);
+
+    if (line === null || config.lines === undefined) {
+      return { id: repo.id, label: repo.label, root: mainRoot, rel, fallback: false };
+    }
+
+    const lineRepo = config.lines.repos.find((item) => item.id === repo.id);
+    if (lineRepo === undefined) {
+      // 这条线本来就不含该仓：主检出是正常落点，不算回退。
+      return { id: repo.id, label: repo.label, root: mainRoot, rel, fallback: false };
+    }
+
+    const lineRootRaw = resolve(rootCanonical, config.lines.dir, line, lineRepo.path);
+    if (!isDirectory(lineRootRaw)) {
+      // 线检出目录缺失：回退主检出，让注入能标 (main checkout fallback)。
+      return { id: repo.id, label: repo.label, root: mainRoot, rel, fallback: true };
+    }
+    const lineRoot = canonicalPath(lineRootRaw);
+    return {
+      id: repo.id,
+      label: repo.label,
+      root: lineRoot,
+      rel: relativeCheckout(rootCanonical, lineRoot),
+      fallback: false,
+    };
+  });
+}
+
+/**
+ * polyrepo 入口：先跑既有 resolveWorkspace（根仓双根不变），再叠加 manifest 视图。
+ *
+ * 为什么不直接读 process.env：运行时由调用方（index.ts 的 session_start）传进来即可，
+ * 单测就能喂假 env；放在这里读会让函数与全局状态耦合、难以复现 env 指错线的场景。
+ * 任何异常都降级成 {...base, cwd}，绝不阻塞会话启动（与 resolveWorkspace 的降级原则一致）。
+ */
+export async function resolvePolyWorkspace(
+  exec: ExecFn,
+  disciplineRoot: string,
+  cwd: string,
+  sessionKey: string,
+  env: Record<string, string | undefined>,
+): Promise<Workspace> {
+  const base = await resolveWorkspace(exec, disciplineRoot, sessionKey);
+  const cwdCanonical = canonicalPath(cwd);
+  try {
+    const result = loadReposConfig(disciplineRoot);
+    if (!result.ok) {
+      if (result.missing) {
+        // 总回滚点：没 manifest 就是单仓，只多一个 cwd，其余字段一个不加。
+        return { ...base, cwd: cwdCanonical };
+      }
+      // manifest 非法：可见降级，不抛；错误放 configError，交给注入层整段替换成 warning。
+      // 此时不解析线，因此不设 lineWarning。
+      return { ...base, cwd: cwdCanonical, configError: result.error };
+    }
+
+    const { line, source, warning } = resolveLine(
+      disciplineRoot,
+      cwdCanonical,
+      result.config.lines,
+      env,
+    );
+    const repos = repoViewsFor(disciplineRoot, result.config, line);
+    return {
+      ...base,
+      cwd: cwdCanonical,
+      line,
+      lineSource: source,
+      repos,
+      // env 指错线不是 manifest 坏了：告警单独放 lineWarning，注入层只在 state 段首行出提示。
+      ...(warning !== undefined ? { lineWarning: warning } : {}),
+    };
+  } catch {
+    // 防御性兜底：任何意外（坏路径、fs 权限等）都退回单仓视图，不抛。
+    return { ...base, cwd: cwdCanonical };
   }
 }
 
@@ -212,11 +434,15 @@ export function repoName(ws: Workspace): string {
   return basename(ws.repoRoot);
 }
 
-/** 列出当前仓库的全部 worktree 记录；非 git / 命令失败返回空数组（调用方降级）。 */
-export async function listWorktrees(exec: ExecFn, ws: Workspace): Promise<WorktreeEntry[]> {
+/**
+ * 在任意目录跑 `git worktree list --porcelain`，列出该仓库的全部 worktree 记录；
+ * 非 git / 命令失败返回空数组（调用方降级）。Step 0.8 的 doctor 需要按成员仓根查询，
+ * 不能绑死在 ws.checkoutRoot 上，所以单独抽一个入口。
+ */
+export async function worktreeListOf(exec: ExecFn, dir: string): Promise<WorktreeEntry[]> {
   try {
     const result = await exec("git", ["worktree", "list", "--porcelain"], {
-      cwd: ws.checkoutRoot,
+      cwd: dir,
       timeout: GIT_TIMEOUT_MS,
     });
     if (result.code !== 0) {
@@ -226,6 +452,11 @@ export async function listWorktrees(exec: ExecFn, ws: Workspace): Promise<Worktr
   } catch {
     return [];
   }
+}
+
+/** 列出当前仓库的全部 worktree 记录；非 git / 命令失败返回空数组（调用方降级）。 */
+export async function listWorktrees(exec: ExecFn, ws: Workspace): Promise<WorktreeEntry[]> {
+  return worktreeListOf(exec, ws.checkoutRoot);
 }
 
 /** 任务目录是否已提交到当前分支（`git ls-files --error-unmatch`）；非 git / 失败按「未提交」处理。 */

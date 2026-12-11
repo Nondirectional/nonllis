@@ -1,0 +1,247 @@
+# Polyrepo 契约（纪律根 + 多成员仓 + 客户线）
+
+> 来源：任务 12-11-polyrepo-support（PRD/design 在同名任务目录）。
+
+## What
+
+把 `Workspace` 从「纪律根 + 一个仓」推广为「纪律根 + **cwd** + **N 个成员仓视图** + **线**」。
+单仓项目 = 没有成员仓视图（`repos` 为 `undefined`）、线为 `undefined` 的退化情形——既有代码路径一字不改。
+polyrepo 模式的**唯一开关**是纪律根下的 `.nonllis/repos.json`：文件缺失即单仓模式（总回滚点），文件存在才启用多仓视图、线推断、spec 线覆盖、任务按线分。
+
+## Manifest：`.nonllis/repos.json`
+
+声明样例（字段名即契约）：
+
+```json
+{
+  "root": ".",
+  "repos": [
+    { "id": "backend",  "path": "backend",  "label": "后端" },
+    { "id": "frontend", "path": "frontend", "label": "前端" }
+  ],
+  "lines": {
+    "dir": "lines",
+    "env": "NONLLIS_LINE",
+    "repos": [{ "id": "backend", "path": "backend" }, { "id": "frontend", "path": "frontend" }]
+  }
+}
+```
+
+- `root` 可选：各仓 `path` 的基准（相对纪律根），缺省 `"."`。成员仓根 = `resolve(纪律根, root, path)`，合成后必须仍在纪律根之内（`root` 自己逃出纪律根同样拒绝）。样本里成员仓就在纪律根之下，所以写 `"."`。
+- `repos` 非空数组；`id` 匹配 `^[a-z0-9-]+$` 且唯一；`label` 可选，缺省 = `id`。
+- `path` 必须是相对纪律根的路径，规范化后**落在纪律根之内**（与 `worktree.json` 的 `root` 必须在外正好相反——成员仓路径逃到纪律根外等于声明了另一个平台）。
+- `lines` 可选（没有 = 多仓但无线）；`lines.dir` 非空相对路径；`lines.env` 可选环境变量名；`lines.repos[].id` 必须引用已声明仓。
+- 未知顶层字段、未知 `repos[i]` 字段：**忽略**（向前兼容）。
+
+### 校验错误文案表（逐字契约，测试按子串断言；改文案前先改本表）
+
+| 字段 | 规则 | 违反时错误文案（契约） |
+|---|---|---|
+| 顶层 | 必须是 JSON 对象 | `repos.json must be a JSON object` |
+| `repos` | 非空数组 | `repos.json: "repos" must be a non-empty array` |
+| `repos[i].id` | `^[a-z0-9-]+$`，唯一 | `repos.json: repos[<i>].id must match ^[a-z0-9-]+$` / `repos.json: duplicate repo id "<id>"` |
+| `repos[i].path` | 非空、相对、规范化后**不在纪律根之外** | `repos.json: repos[<i>].path must resolve inside the discipline root` |
+| `repos[i].label` | 可选字符串 | — |
+| `root` | 可选相对路径（各仓 path 的基准），合成后的成员仓根必须仍在纪律根之内 | `repos.json: "root" must resolve inside the discipline root` |
+| `lines.dir` | 非空相对路径 | `repos.json: "lines.dir" must be a non-empty relative path` |
+| `lines.env` | 可选字符串（环境变量名） | — |
+| `lines.repos` | 非空数组，`id` 必须引用已声明仓 | `repos.json: lines.repos[<i>].id "<id>" is not declared in repos` |
+| 文件缺失 | `missing:true`（不是错误） | — |
+| `root` 非字符串 / 空 / 绝对 / 含反斜杠 | 必须是非空相对路径 | `repos.json: "root" must be a non-empty relative path` |
+| `lines` 非对象 | 必须是 JSON 对象 | `repos.json: "lines" must be an object` |
+| `lines.repos` 缺失 / 非数组 / 空数组 | 必须是非空数组 | `repos.json: "lines.repos" must be a non-empty array` |
+| `lines.repos[<i>].path` 缺失 / 非字符串 / 空 / 绝对 / 含反斜杠 | 必须是非空相对路径 | `repos.json: lines.repos[<i>].path must be a non-empty relative path` |
+| `lines.dir` 规范化后落在纪律根之外 | 必须落在纪律根之内 | `repos.json: "lines.dir" must resolve inside the discipline root` |
+| `lines.repos[<i>].path` 落在线目录之外 | 必须落在 `<lines.dir>/<line>` 之内 | `repos.json: lines.repos[<i>].path must resolve inside the line directory` |
+
+所有相对路径字段拒绝反斜杠（归入既有两类错误，不另设文案）；`lines.dir` 在校验期规范化为 posix 相对路径。
+
+读盘入口 `loadReposConfig(disciplineRoot): ReposConfigResult`，与 `loadWorktreeConfig` 同形。缺文件时 `missing:true`，文案 `no .nonllis/repos.json in <disciplineRoot> (single-repo mode)`；JSON 损坏文案 `repos.json is not valid JSON: <msg>`。**解析失败不抛异常**，由调用方降级：注入里出 `[nonllis-warning]`，工具返回 `{ok:false, error}`。
+
+## Workspace 新字段
+
+```ts
+interface RepoView {
+  id: string;          // manifest 里的 id
+  label: string;       // manifest 的 label，缺省 = id
+  root: string;        // 绝对路径（canonicalPath 之后）
+  rel: string;         // 相对纪律根的 posix 路径（注入与错误文案用）
+  fallback: boolean;   // true = 线检出目录不存在，回退到了主检出
+}
+interface Workspace {
+  // …既有 4 字段 checkoutRoot / repoRoot / isWorktree / sessionKey 不变…
+  cwd?: string;                  // canonicalPath(ctx.cwd)
+  line?: string | null;          // 线名；无线 null；单仓 undefined
+  lineSource?: "env" | "cwd" | "none";
+  repos?: RepoView[];            // polyrepo 才有
+  configError?: string;          // manifest 非法时的错误文本
+  lineWarning?: string;          // env 指向不存在的线目录时的可见告警（state 段首行 `Line ignored:`），与 configError 分开
+}
+```
+
+**全部可选**的理由：`fallbackWorkspace` / `resolveWorkspace` 既有 return 与测试里所有 `wsFor()` 字面量都不必改；TypeScript 结构类型保证兼容。
+
+## 线判据（`resolveLine`）
+
+优先级从高到低，**无默认线兜底**：
+
+1. `lines` 为 undefined → `{line:null, source:"none"}`。
+2. `env[lines.env]` 非空：env 值先 `trim` 再过线名白名单 `^[A-Za-z0-9._-]+$`（排除 `.`/`..`/`.git`），不过白名单或目录不存在都走同一条 warning → `{line:null, source:"none", warning:`<lines.env>=<value> is not a line directory under <lines.dir>/`}`；合法且目录 `<纪律根>/<lines.dir>/<value>` 存在 → `{line:value, source:"env"}`。**不回退到 cwd 推断**——用户显式指定了错误的线，静默改用 cwd 等于掩盖错误。warning 里的变量名用 `lines.env` 的实际值，不硬编码 `NONLLIS_LINE`。
+3. cwd 相对纪律根的路径以 `<lines.dir>/<name>/` 开头且 `<lines.dir>/<name>` 是目录 → `{line:name, source:"cwd"}`。
+4. 否则 `{line:null, source:"none"}`。
+
+线名只接受 `^[A-Za-z0-9._-]+$`（防路径穿越）。cwd 不在纪律根之下（相对路径以 `..` 开头）时走不到 cwd 分支 → 无线。
+
+## 成员仓视图（`repoViewsFor`）
+
+- `line === null` → 每个 `repos[i]` 的根 = `resolve(disciplineRoot, config.root, repos[i].path)`，`fallback:false`。
+- `line !== null` → 在 `lines.repos` 里找同 id 的项，根 = `resolve(disciplineRoot, lines.dir, line, linesRepos[i].path)`；目录存在 → `fallback:false`；不存在 → 回退主检出路径并 `fallback:true`。`lines.repos` 里没有该 id → 直接用主检出，`fallback:false`（这条线本来就不含该仓）。
+
+`resolvePolyWorkspace` 先跑既有 `resolveWorkspace`（根仓仍是 RUNTIME / journal 的家），再叠加 manifest：manifest 缺失 → 原样返回（只多 `cwd`）；配置非法 → 返回并把错误塞进 `workspace.configError`（可见降级，不让会话启动失败）；合法 → 计算 `line` / `repos`。
+
+## 注入契约
+
+### startup 段（首轮）
+
+单仓**逐字节不变**：
+
+```
+Checkout: main
+Branch: feat/x | dirty: 3 paths
+Journal: …
+Spec index: .nonllis/spec/index.md
+Workflow: package default
+```
+
+polyrepo：
+
+```
+Checkout: main
+Line: hy (from cwd)                                  ← 新增，Checkout 之后
+Repo backend: DMS/HY/main | dirty: 20 paths          ← 替代 Branch 行，每仓一行，按 manifest 顺序
+Repo frontend: dev/stand-alone-obio | dirty: 5 paths
+Journal: …
+Spec index: .nonllis/spec/index.md
+Spec layers: .nonllis/spec/shared/** → .nonllis/spec/lines/hy/**   ← 仅当 spec/lines/<line> 存在
+Workflow: package default
+```
+
+- `Line:` 三态：`hy (from cwd)` / `hy (from NONLLIS_LINE)` / `(none — start the session under lines/<line>/ or set NONLLIS_LINE)`；`lines.env` 未配置时括号里只写前半句。
+- `Repo <id>:` 行的 branch：detached → `detached`；非 git / 查询失败 → `n/a`；`fallback:true` → 行尾追加 ` (main checkout fallback)`。
+- `Spec layers:` 只列**存在**的层：`shared` 目录不存在则省略它；形态 `a → b`，无线时不出现本行。只做指针层，不做文件级合并。
+- manifest 非法：不出 `Line:` / `Repo:` 行，改在 state 段出 warning（见下）。
+
+### state 段（每轮）
+
+- `Task:` 行的 `(in worktree X)` / `(in the main checkout)` 判定改为：任务目录在 `ws.repos` 任一根之下 → `(in <repoId>)`；否则沿用既有 checkout 判定。单仓（`repos` undefined）逻辑不变。
+- `Others:` 行有线时追加线标签：`12-10-x (in_progress, hy)`；任务在别的仓时 `(in_progress, backend)`。
+- manifest 非法 → state 段整段替换为：
+
+```
+[nonllis-warning]
+repos.json is invalid: <error>
+Fix or remove .nonllis/repos.json — until then nonllis runs in single-repo mode.
+```
+
+- 线环境变量指向不存在的目录 → state 段**首行**加 `Line ignored: NONLLIS_LINE=<v> is not a line directory under lines/`（与 `Stale pointer cleared:` 同级的提示行）。
+
+### 稳定性
+
+同一盘上状态 + 同一 cwd → 两次构造字节一致。`Repo:` 行的 dirty 数来自实时查询，与既有 `Branch:` 行口径一致（同一 fixture 不改动时成立）。
+
+## 任务目录契约
+
+- 任务根候选序（纯函数 `taskRootsFor(ws)`）：有线 → `[tasks/lines/<line>, tasks]`；无线 → `[tasks]`。`create` 只写第一个候选；所有查找（`locateTaskDir`、`readCheckoutTasks`、`journal` 的 `resolveTaskDir`）按序探，取第一个存在。
+- 同名任务同时出现在两处 → `start` / `archive` / `finish` 拒绝并列出两条路径：`task <name> exists in both tasks/lines/<line>/<name> and tasks/<name>; remove or rename one`；`list` 报 anomaly `duplicate task dir: <name> in tasks/lines/<line> and tasks`。`readActiveTask` 遇到双份取第一个候选不报错。
+- `archive/YYYY-MM/` 全局唯一，**不按线分**。
+- `create` 在有线时给 `task.json` 追加 `"line": "<line>"`（`notes` 之后；仅 polyrepo 且有线时写，单仓字节不变）；`TaskJson` 追加可选 `line?: string`。
+- `start` 记录分支：polyrepo 下取**第一个成员仓**的分支写入顶层 `branch`（与 `twt.sh` 口径），返回文本追加每个仓的分支行 `Repo <id>: <branch>`。
+- `lines` 目录名：仅在 `ws.line !== undefined`（manifest 含 `lines` 段）时，`readCheckoutTasks` / `buildDirName` 跳过 `tasks/` 下名为 `lines` 的一级目录（此时它是容器不是任务）；单仓下不跳过，避免误伤。
+
+## 指针契约
+
+`SessionPointer` 追加可选 `line?: string | null`、`cwd?: string | null`（cwd 相对纪律根；绝对路径 → null）。`writeOwnPointer(ws, task, branch, checkoutOverride?, extra?)`——既有调用点不传 `extra` 行为不变。`readActiveTask` 候选目录顺序：
+
+1. `taskDirsFor(ws, own.task)`（当前线的候选根，含平铺）；
+2. 指针带 `line` 且 ≠ `ws.line` → `tasks/lines/<pointer.line>/<task>`；
+3. 既有 worktree 候选（`own.checkout`、`repoRoot`）不变。
+
+旧 4 字段文件读出两字段为 null；新指针字段写盘顺序稳定。
+
+## doctor（`nonllis_task status`）
+
+`ws.repos` 存在时，`checkouts:` 之后追加 `repos:` 段：
+
+```
+repos:
+  backend  DMS/<LINE>/main  6 worktrees  *lines/hy/backend   ← * 标 cwd 所在
+  frontend dev/stand-alone-<x>  6 worktrees
+```
+
+每行：id、主检出分支（detached → `detached`）、linked worktree 数、cwd 命中的检出相对路径。成员仓目录缺失 → 行写 `backend  (missing)`，并记 anomaly `repo dir missing: backend (<rel>)`。成员仓主检出 detached **不算异常**（样本常态）；成员仓非 git 不报异常。`checkouts:` / `tasks:` / `pointers:` / `anomalies:` 段保持根仓视角语义，不混入成员仓 worktree。
+
+## journal 跨仓 oid
+
+`ws.repos` 存在时，oid 解析对 `[ws.checkoutRoot, ...ws.repos.map(r => r.root)]` 逐个尝试 `commitSubject`，**任一命中即通过**，证据表记 `{oid, subject, repo: id | null}`；全部失败才报错（错误文案列出尝试过的仓）。`Git Commits` 表每行追加 ` @<repoId>` 后缀（纪律根命中时不加）。
+
+## 单仓 ↔ polyrepo 行为差异
+
+| 场景 | 行为 |
+|---|---|
+| 无 `repos.json` | 所有新分支以 `ws.repos === undefined` / `ws.line === undefined` 短路；注入、task.json、指针、工具返回文本逐字节同改造前 |
+| `repos.json` 非法 | 单仓模式 + warning；工具调用不受影响（manifest 只影响视图，不影响任务 CRUD） |
+| 新指针字段被旧代码读 | `readSessionPointer` 只挑已知键，忽略未知键 |
+| 旧指针被新代码读 | `line`/`cwd` 缺失 → null |
+| `tasks/lines/<line>/` 被旧代码读 | 旧代码只扫 `tasks/` 一级，`lines` 是目录但无 `task.json` → 标 broken（接受）；回滚删 `repos.json` 即回到单仓模式（新代码把 `lines/` 当普通目录名跳过） |
+| `worktree.json` + `repos.json` 同时存在 | P0 不处理编排；`nonllis_worktree` 行为不变（在根仓上操作），编排属 P1 |
+
+## 错误矩阵增量
+
+| 场景 | 结果 |
+|---|---|
+| `repos.json` 缺失 | 单仓模式，无任何提示 |
+| `repos.json` 非法 | 单仓模式 + state 段 `[nonllis-warning] repos.json is invalid: …` |
+| `NONLLIS_LINE` 指向不存在的线目录 | 视为无线 + state 段首行 `Line ignored: …` |
+| 成员仓目录缺失 | 视图 `fallback:true`；注入行尾 `(main checkout fallback)`；doctor 报 anomaly |
+| 成员仓非 git | `Repo:` 行 `n/a`；不报异常 |
+| 同名任务在两个候选根 | `start`/`archive`/`finish` 拒绝并列两条路径；`list` 报 anomaly |
+| cwd 不在纪律根之下（如在 `~/` 启动却指向别处） | `resolveLine` 走不到 cwd 分支（相对路径以 `..` 开头）→ 无线 |
+
+## Why
+
+样本 `~/Projects/biohub-platform`：根仓纳管 `.trellis/`/`scripts/`，`backend/`/`frontend/` 是独立仓（非 submodule，被根仓忽略），每条客户线在 `lines/<line>/{backend,frontend}` 有成员仓的 linked worktree。6 条线在根仓眼里是同一个仓，线身份只体现在 cwd 路径。
+
+nonllis 现状是「单仓双根」：`ctx.cwd` 只用于 `findRoot` 之后被丢弃 → 在 `lines/hy/backend` 开会话时线身份丢失；首轮注入的 `Branch:`/`dirty:` 只查一个目录 → 看不到业务仓的分支与脏文件；指针 `checkout` 字段不能表达线。根因是「一个 root 装三种作用域」（纪律根 / 成员仓 / 线）。把这三样显式建模后，线身份不再丢失，多仓状态可见，且单仓项目零退化。
+
+## Wrong vs Correct
+
+```ts
+// Wrong：在 lines/hy/backend 开会话，只靠 findRoot 找根仓 → cwd 被丢弃，线身份丢失
+//   → 注入没有 Line: 行，看不到 backend/frontend 的分支与脏文件
+const ws = await resolveWorkspace(exec, disciplineRoot, sessionKey); // cwd 不参与
+
+// Correct：先把 cwd 和 env 传进来，显式推断线与成员仓视图
+const ws = await resolvePolyWorkspace(exec, disciplineRoot, ctx.cwd, sessionKey, process.env);
+// → ws.line === "hy", ws.lineSource === "cwd", ws.repos 含两个成员仓
+```
+
+```ts
+// Wrong：env 指定 NONLLIS_LINE=nonexistent 却静默改用 cwd 推断的线
+//   → 掩盖用户拼错的线名，悄悄换到别的线工作
+// Correct：env 指向不存在的线目录 → 视为未定线 + 可见告警，不回退 cwd
+// → state 段首行 Line ignored: NONLLIS_LINE=nonexistent is not a line directory under lines/
+```
+
+```ts
+// Wrong：把成员仓的 linked worktree 混进 checkouts: 段
+//   → 那些检出没有 .nonllis/，列出来只是噪音
+// Correct：checkouts: 保持根仓视角，成员仓单列 repos: 段并标 cwd 命中
+```
+
+## 相关文件
+
+- 新增实现：`extensions/nonllis/repos-config.ts`（manifest 解析与校验，叶模块，只 import `node:fs` / `node:path`）
+- 新增测试：`test/unit/repos-config.test.ts`（校验矩阵，表格驱动，错误文案子串断言）
+- 夹具：`test/fixtures/polyrepo.ts`（仅临时目录，禁止用于真实项目）
+- 设计：`docs/design.md` §2（RUNTIME 作用域）、§3（注入）、§4（任务目录）、§5（指针）、§6（doctor）、§7（journal）、§9（错误矩阵）
+- 既有对照：`extensions/nonllis/worktree-config.ts`（结构与错误风格范本）、`.nonllis/spec/worktree.md`（文案即契约的规矩）

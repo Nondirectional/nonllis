@@ -10,6 +10,7 @@
 写代码前按需阅读：
 
 - [`worktree.md`](./worktree.md) — git worktree 下的作用域契约：checkout 根 vs 仓库主工作树、会话指针格式、`start` 收养、`archive`/`journal` 收口守卫。**改动 `extensions/nonllis/` 的路径解析 / 指针 / 注入 / 任务 action 前必读。**
+- [`polyrepo.md`](./polyrepo.md) — polyrepo（纪律根 + 多成员仓 + 客户线）契约：`.nonllis/repos.json` 的 schema 与校验文案、`Workspace` 的 `cwd`/`line`/`repos` 字段、线判据、任务根候选序、注入行形态、doctor `repos:` 段、journal 跨仓 oid。**改动 Workspace 解析 / 注入 / 任务根 / 指针且涉及多仓或客户线时必读；文件缺失 = 单仓模式是总回滚点。**
 
 ---
 
@@ -19,3 +20,4 @@
 
 - worktree 相关的改动：`npm test` 里的 `test/unit/workspace.test.ts`（含真 `git worktree` 端到端）+ `tasks.test.ts` 的「worktree：…」用例是否跟着改（拒写守卫要断言零写盘）。
 - 改指针 / 注入时：注入稳定性（同一状态重复注入字节一致）与 `status` doctor 的 anomalies 矩阵不能退化。
+- polyrepo 相关改动：`test/unit/repos-config.test.ts`（校验文案矩阵）与 `workspace` / `context` / `tasks` 的 polyrepo 用例要跟着改；**无 manifest 的回归锚点不能退化**（无 `.nonllis/repos.json` 时输出必须与单仓时代字节一致）。夹具只用 `test/fixtures/polyrepo.ts`，禁止对真实项目跑 init / worktree。
