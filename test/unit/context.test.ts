@@ -557,15 +557,16 @@ describe.skipIf(spawnSync("git", ["--version"]).status !== 0)("polyrepo：注入
     const envWs = polyWs(fx, { line: "yt", lineSource: "env" });
     expect(buildStartupSection(envWs, info, null, workflow, opts)).toContain("Line: yt (from NONLLIS_LINE)");
 
-    // 2) 无线（line 为 null，仍是 polyrepo，不应被判成单仓）
+    // 2) 无线（line 为 null，仍是 polyrepo，不应被判成单仓）；
+    //    未定线是受支持的用法——文案中性，不再把根目录会话表述为错误用法（prd R6）
     const noneWs = polyWs(fx, { line: null, lineSource: "none" });
     expect(buildStartupSection(noneWs, info, null, workflow, opts)).toContain(
-      "Line: (none — start the session under lines/ or set NONLLIS_LINE)",
+      "Line: (none — all lines' tasks are operable; starting one adopts its line; set NONLLIS_LINE to pin one)",
     );
 
-    // 3) 未传 linesEnv：括号里只写前半句
+    // 3) 未传 linesEnv：括号里不提 set 提示
     expect(buildStartupSection(noneWs, info, null, workflow, { linesDir: "lines" })).toContain(
-      "Line: (none — start the session under lines/)",
+      "Line: (none — all lines' tasks are operable; starting one adopts its line)",
     );
   });
 
@@ -685,6 +686,47 @@ describe.skipIf(spawnSync("git", ["--version"]).status !== 0)("polyrepo：注入
     writePolyPointer(fx, "s1", memberName, "lines/hy/backend");
     const text2 = buildStateSection({ ws: polyWs(fx), workflow });
     expect(text2).toContain(`Task: ${memberName} (${memberName}) (in backend)`);
+  });
+
+  it("A10 state 段：未定线会话跟随 active 任务的线（Line: <l> (from active task)）", () => {
+    const tmp = mkdtempSync(join(tmpdir(), "nonllis-test-polyctx-"));
+    cleanedDirs.push(tmp);
+    const fx = makePolyrepo(tmp);
+    const workflow = resolveWorkflow(fx.platform, polyPackageRoot(), STATUSES);
+
+    // 线任务 + 本会话指针（指针不带 line 字段——多根候选序① 直接命中线目录）
+    const name = "12-11-yt-active";
+    writePolyTask(fx, join(fx.platform, ".nonllis", "tasks", "lines", "yt", name), name, "in_progress");
+    writePolyPointer(fx, "s1", name);
+    const text = buildStateSection({ ws: polyWs(fx, { line: null, lineSource: "none" }), workflow });
+    expect(text).toContain("Line: yt (from active task)");
+    expect(text).toContain(`Task: ${name} (${name})`);
+    expect(text).not.toContain("(in backend)");
+    // 行序：Line 在 Status 之后、Task 之前
+    const rows = text.split("\n");
+    const statusIdx = rows.findIndex((l) => l.startsWith("Status:"));
+    const lineIdx = rows.findIndex((l) => l === "Line: yt (from active task)");
+    const taskIdx = rows.findIndex((l) => l.startsWith("Task:"));
+    expect(lineIdx).toBe(statusIdx + 1);
+    expect(taskIdx).toBe(lineIdx + 1);
+
+    // 有线会话不出此行（startup 段已有 Line: 行，state 段字节不变）
+    const boundText = buildStateSection({ ws: polyWs(fx), workflow });
+    expect(boundText).not.toContain("(from active task)");
+
+    // 平铺任务（无 line 归属）→ 不出此行
+    const flatName = "12-11-flat-active";
+    writePolyTask(fx, join(fx.platform, ".nonllis", "tasks", flatName), flatName, "in_progress");
+    writePolyPointer(fx, "s1", flatName);
+    const flatText = buildStateSection({ ws: polyWs(fx, { line: null, lineSource: "none" }), workflow });
+    expect(flatText).not.toContain("(from active task)");
+    expect(flatText).toContain(`Task: ${flatName} (${flatName})`);
+
+    // 指针清空（finish 后）→ 行消失，回到 no_task
+    rmSync(join(fx.platform, ".nonllis", "RUNTIME", "sessions", "s1.json"));
+    const afterText = buildStateSection({ ws: polyWs(fx, { line: null, lineSource: "none" }), workflow });
+    expect(afterText).not.toContain("(from active task)");
+    expect(afterText).toContain("Status: no_task");
   });
 
   it("Others: 线标签来自任务自己的 task.json.line，非本会话的线", () => {

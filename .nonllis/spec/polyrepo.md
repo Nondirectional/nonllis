@@ -130,7 +130,7 @@ Spec layers: .nonllis/spec/shared/** → .nonllis/spec/lines/hy/**   ← 仅当 
 Workflow: package default
 ```
 
-- `Line:` 三态：`hy (from cwd)` / `hy (from NONLLIS_LINE)` / `(none — start the session under lines/<line>/ or set NONLLIS_LINE)`；`lines.env` 未配置时括号里只写前半句。
+- `Line:` 三态：`hy (from cwd)` / `hy (from NONLLIS_LINE)` / `(none — all lines' tasks are operable; starting one adopts its line; set NONLLIS_LINE to pin one)`。未定线是**受支持的形态**（任务根覆盖全部线目录，prd：polyrepo-unbound-line-tasks），不再表述为错误用法；`lines.env` 未配置时括号里不提 `set` 提示。
 - `Repo <id>:` 行的 branch：detached → `detached`；非 git / 查询失败 → `n/a`；`fallback:true` → 行尾追加 ` (main checkout fallback)`。
 - `Spec layers:` 只列**存在**的层：`shared` 目录不存在则省略它；形态 `a → b`，无线时不出现本行。只做指针层，不做文件级合并。
 - manifest 非法：不出 `Line:` / `Repo:` 行，改在 state 段出 warning（见下）。
@@ -139,6 +139,7 @@ Workflow: package default
 
 - `Task:` 行的 `(in worktree X)` / `(in the main checkout)` 判定改为：任务目录在 `ws.repos` 任一根之下 → `(in <repoId>)`；否则沿用既有 checkout 判定。单仓（`repos` undefined）逻辑不变。
 - `Others:` 行形态 `12-10-x (in_progress, main, hy)`：线标签来自该任务 `task.json.line`，不是本会话的线；任务无 `line` 字段时不加标签。任务在别的仓时 `(in_progress, backend)`。
+- 未定线会话（`line === null`）的 active 任务带线（`ActiveTask.line` 是字符串）→ `Status:` 之后、`Task:` 之前加一行 `Line: <line> (from active task)`——**会话身份跟随 active 任务**（prd：polyrepo-unbound-line-tasks R8）。有线会话 / 无 active / 平铺任务不出现本行（state 段字节不变）；finish 清指针后行自然消失，不引入回退语义。
 - manifest 非法 → state 段整段替换为：
 
 ```
@@ -155,19 +156,19 @@ Fix or remove .nonllis/repos.json — until then nonllis runs in single-repo mod
 
 ## 任务目录契约
 
-- 任务根候选序（纯函数 `taskRootsFor(ws)`）：有线 → `[tasks/lines/<line>, tasks]`；无线 → `[tasks]`。`create` 只写第一个候选；所有查找（`locateTaskDir`、`readCheckoutTasks`、`journal` 的 `resolveTaskDir`）按序探，取第一个存在。
-- 同名冲突：两处候选根下**目录都存在**（不论 task.json 是否可读）→ `start`/`archive`/`finish` 拒绝并列两条路径；`list` 报 anomaly。`readActiveTask` 取第一个存在的目录（不报错）。显式 `name` 的 `start`/`finish`/`archive` 只探当前线 + 平铺两个候选根；任务只在指针记录的**另一条线**时，需通过 active 指针路径（`finish` 省略 name）操作。拒绝文案：`task <name> exists in both tasks/lines/<line>/<name> and tasks/<name>; remove or rename one`；anomaly 文案：`duplicate task dir: <name> in tasks/lines/<line> and tasks`。
+- 任务根候选序（纯函数 `taskRootsFor(ws)`）：有线 → `[tasks/lines/<line>, tasks]`；未定线（`line === null`）→ `[tasks, tasks/lines/<l1>, …]`——平铺第一（`create` 落点不变），线目录按名排序、过线名白名单（未定线会话可操作**所有线**的任务）；单仓（`line === undefined`）→ `[tasks]`，字节不变。`create` 只写第一个候选（未定线落平铺，`task.json` 无 `line` 键、指针 `line: null`）；所有查找（`locateTaskDir`、`collectWorkspaceTasks`、`journal` 的 `resolveTaskDir`）按序探，取第一个存在。
+- 同名冲突：任两个候选根下**目录都存在**（不论 task.json 是否可读）→ `start`/`archive`/`finish` 拒绝并列两条路径；`list` / `status` 报 anomaly。`readActiveTask` 取第一个存在的目录（不报错）。拒绝文案：`task <name> exists in both <rel1>/<name> and <rel2>/<name>; remove or rename one`；anomaly 文案：`duplicate task dir: <name> in <rel1> and <rel2>`——rels 按候选序：有线时逐字节等于旧形态 `in tasks/lines/<line> and tasks`，未定线的平铺-线 / 跨线同名是新形态。`create` 的查重范围 = 全部候选根（未定线跨平铺+所有线目录，撞名加 `-2` / 显式 slug 报 conflict）。
 - `archive/YYYY-MM/` 全局唯一，**不按线分**。
 - `create` 在有线时给 `task.json` 追加 `"line": "<line>"`（`notes` 之后；仅 polyrepo 且有线时写，单仓字节不变）；`TaskJson` 追加可选 `line?: string`。
 - `list` 条目在线目录下时 status 后加 ` [line]`；anomaly 行紧跟 `(active: …)` 之后。
 - `start` 记录分支：polyrepo 下取**第一个成员仓**的分支写入顶层 `branch`（与 `twt.sh` 口径），返回文本追加每个仓的分支行 `Repo <id>: <branch>`。
-- `lines` 目录名：仅在 `ws.line !== undefined`（manifest 含 `lines` 段）时，`readCheckoutTasks` / `buildDirName` 跳过 `tasks/` 下名为 `lines` 的一级目录（此时它是容器不是任务）；单仓下不跳过，避免误伤。
+- `lines` 目录名：polyrepo（`ws.line !== undefined`，含未定线）时 `collectWorkspaceTasks`（`readTasksInDir` 的 skipLines 参数）与 `buildDirName` 跳过 `tasks/` 下名为 `lines` 的一级目录（它是容器不是任务）；单仓下不跳过，避免误伤。`readCheckoutTasks` 不跳过——它只读平铺一级（worktree 段展示），线任务展示属既有 P0 边界外。
 
 ## 指针契约
 
-`SessionPointer` 追加可选 `line?: string | null`、`cwd?: string | null`（cwd 相对纪律根；绝对路径 → null）。`writeOwnPointer(ws, task, branch, checkoutOverride?, extra?)`——既有调用点不传 `extra` 行为不变。`readActiveTask` 候选目录顺序：
+`SessionPointer` 追加可选 `line?: string | null`、`cwd?: string | null`（cwd 相对纪律根；绝对路径 → null）。`writeOwnPointer(ws, task, branch, checkoutOverride?, extra?)`——既有调用点不传 `extra` 行为不变。`start`（含收养）写指针的 `line`：有线写**会话线**（既有行为）；未定线写任务的 `task.json.line`（建档时写入的 authoritative 线；平铺任务无该键 → null）——后续轮次 `readActiveTask` 与 doctor 的指针候选序都用这个值。`readActiveTask` 候选目录顺序：
 
-1. `taskDirsFor(ws, own.task)`（当前线的候选根，含平铺）；
+1. `taskDirsFor(ws, own.task)`（当前会话的候选根：有线=当前线+平铺；未定线=平铺+全部线目录）；
 2. 指针带 `line` 且 ≠ `ws.line` → `tasks/lines/<pointer.line>/<task>`；
 3. 既有 worktree 候选（`own.checkout`、`repoRoot`）不变。
 
@@ -195,7 +196,7 @@ repos:
   （`<rel>` 为 RepoView.rel，即主检出根相对纪律根的 posix 路径）；
 - `n/a worktrees`：成员仓非 git 或 `git worktree list` 失败（后者另出 `warning: worktree list failed for <id>`）；`0 worktrees`：只有主检出；
 - anomaly `repo dir missing: <id> (<rel>)`：主检出也不在（行写 `(missing)`，与 fallback 互斥）；
-- anomaly `pointer target missing` 的候选序（任一存在即不报）：① 指针带 `line` → `tasks/lines/<line>/<task>`；② `taskDirsFor` 候选根（当前线目录 + 平铺）；③ 既有单仓拼法 `repoRoot/<checkout>` + `tasks/<task>`。单仓分支沿用 ③，不进候选序。
+- anomaly `pointer target missing` 的候选序（任一存在即不报）：① 指针带 `line` → `tasks/lines/<line>/<task>`；② `taskDirsFor` 候选根（当前会话的候选根：线目录+平铺 / 未定线时平铺+全部线目录）；③ 既有单仓拼法 `repoRoot/<checkout>` + `tasks/<task>`。单仓分支沿用 ③，不进候选序。
 
 ## journal 跨仓 oid
 
@@ -221,7 +222,7 @@ repos:
 | `NONLLIS_LINE` 指向不存在的线目录 | 视为无线 + state 段首行 `Line ignored: …` |
 | 成员仓目录缺失 | 视图 `fallback:true`；注入行尾 `(main checkout fallback)`；doctor 报 anomaly |
 | 成员仓非 git | `Repo:` 行 `n/a`；不报异常 |
-| 同名任务在两个候选根 | `start`/`archive`/`finish` 拒绝并列两条路径；`list` 报 anomaly |
+| 同名任务在任两个候选根（含未定线跨线同名） | `start`/`archive`/`finish` 拒绝并列两条路径；`list` / `status` 报 anomaly |
 | cwd 不在纪律根之下（如在 `~/` 启动却指向别处） | `resolveLine` 走不到 cwd 分支（相对路径以 `..` 开头）→ 无线 |
 | journal 的 oid 在纪律根与所有成员仓都解析不了 | `Cannot resolve commit <oid>: git show failed or commit not found in <tried>. Nothing was written.`（`<tried>` = `.` + 各成员仓主检出 rel） |
 

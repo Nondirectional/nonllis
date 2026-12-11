@@ -193,8 +193,10 @@ const LINE_NAME_RE = /^[A-Za-z0-9._-]+$/;
 /**
  * 合法线名：走白名单防路径穿越，并排除 `.` / `..` 与 git 元数据目录 `.git`
  * （后者虽然匹配白名单，但它是仓库内部目录，绝不能当成客户线）。
+ * 导出供 tasks.ts 复用：未定线会话扫 tasks/lines/<l>/ 候选根时用同一套线名白名单，
+ * 避免两处各自定义产生口径漂移。
  */
-function isValidLineName(name: string): boolean {
+export function isValidLineName(name: string): boolean {
   return LINE_NAME_RE.test(name) && name !== "." && name !== ".." && name !== ".git";
 }
 

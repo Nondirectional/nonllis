@@ -203,6 +203,12 @@ export function buildStateSection(input: StateInput): string {
     );
   }
   lines.push(`Status: ${status}`);
+  // 未定线会话跟随 active 任务的线（prd R8 / spec/polyrepo.md §state 段）：任务在线目录 →
+  // 每轮声明会话当前线，spec 分层与代码落点由既有契约（shared → lines/<line>）驱动。
+  // 有线会话 / 无 active / 平铺任务不出现本行（state 段字节不变）；finish 清指针后自然消失。
+  if (ws.line === null && taskName !== null && active !== null && typeof active.line === "string") {
+    lines.push(`Line: ${active.line} (from active task)`);
+  }
   if (taskName !== null && taskTitle !== null) {
     lines.push(`Task: ${taskName} (${taskTitle})${taskWhere ?? ""}`);
   }
@@ -304,7 +310,8 @@ function formatJournalLine(info: JournalInfo | null): string {
  * `Line:` 行——客户线身份与来源（design.md §3.1）。三态：
  *   hy (from cwd) / hy (from NONLLIS_LINE) / (none — …)
  * 用 ws.line === undefined 判单仓；line 为 null 表示多仓但无线，不能靠真值判断。
- * env 未配置时 `(none — …)` 只写前半句（不提 set <env>）。
+ * (none) 是受支持的形态（未定线会话可操作所有线的任务，start 后由 state 段跟随），
+ * env 配置了才追加 `set <env>` 提示（想固定线就用它），未配置时不提。
  */
 export function formatLine(ws: Workspace, opts?: StartupOpts): string {
   if (ws.line !== undefined && ws.line !== null) {
@@ -313,10 +320,10 @@ export function formatLine(ws: Workspace, opts?: StartupOpts): string {
       : "from cwd";
     return `Line: ${ws.line} (${source})`;
   }
-  const dir = opts?.linesDir ?? "lines";
-  // (none) 形态固定为 `start the session under <dir>/`；env 配了才追加 `or set <env>`。
-  const tail = opts?.linesEnv !== undefined ? ` or set ${opts.linesEnv}` : "";
-  return `Line: (none — start the session under ${dir}/${tail})`;
+  // (none)：未定线是受支持的用法——所有线的任务都可操作，start 某条线的任务后
+  // 会话即跟随该线（state 段 `Line: <l> (from active task)` 行，prd R8）。
+  const tail = opts?.linesEnv !== undefined ? `; set ${opts.linesEnv} to pin one` : "";
+  return `Line: (none — all lines' tasks are operable; starting one adopts its line${tail})`;
 }
 
 /**

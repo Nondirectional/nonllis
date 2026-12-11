@@ -1211,9 +1211,204 @@ describe.skipIf(spawnSync("git", ["--version"]).status !== 0)("polyrepo：任务
       expect(name).toBe(`${localDate().slice(5)}-container`);
       expect(existsSync(join(fx.platform, ".nonllis", "tasks", "lines", "hy", name))).toBe(true);
     }
-    // taskRootsFor 纯函数本身：有线 → 两候选；无线 → 一候选
+    // taskRootsFor 纯函数本身：有线 → 两候选；未定线 → 平铺 + 盘上存在的线目录（排序）。
+    // 此时 tasks/lines/hy 已由上面的有线 create 建出（任务目录在线下），未定线自然看得见它。
     expect(taskRootsFor(ws).map((r) => r.rel)).toEqual(["tasks/lines/hy", "tasks"]);
-    expect(taskRootsFor(polyWs(fx, { line: null })).map((r) => r.rel)).toEqual(["tasks"]);
+    expect(taskRootsFor(polyWs(fx, { line: null })).map((r) => r.rel)).toEqual(
+      ["tasks", "tasks/lines/hy"],
+    );
+    // 再补一条线目录 → 按名排序追加在平铺之后
+    mkdirSync(join(fx.platform, ".nonllis", "tasks", "lines", "yt"), { recursive: true });
+    expect(taskRootsFor(polyWs(fx, { line: null })).map((r) => r.rel)).toEqual(
+      ["tasks", "tasks/lines/hy", "tasks/lines/yt"],
+    );
+  });
+});
+
+// ---------------------------------------------------------------------------
+// polyrepo：未定线会话（line:null，任务 12-11-polyrepo-unbound-line-tasks）
+// 未定线 = 从纪律根开会话：任务根候选序是平铺 + 全部线目录（taskRootsFor），
+// 指针 line 写 task.json.line，state 段注入跟随行（后者在 context.test.ts 断言）。
+// ---------------------------------------------------------------------------
+
+describe.skipIf(spawnSync("git", ["--version"]).status !== 0)("polyrepo：未定线会话", () => {
+  type Fx = ReturnType<typeof makePolyrepo>;
+
+  /** 未定线 ws：line null、成员仓视图指向主检出（repoViewsFor(null) 的口径）。 */
+  function unboundWs(fx: Fx, overrides: Partial<Workspace> = {}): Workspace {
+    const loaded = loadReposConfig(fx.platform);
+    if (!loaded.ok) throw new Error(`fixture manifest invalid: ${loaded.error}`);
+    const repos = repoViewsFor(fx.platform, loaded.config, null);
+    return {
+      checkoutRoot: canonicalPath(fx.platform),
+      repoRoot: canonicalPath(fx.platform),
+      isWorktree: false,
+      sessionKey: "s1",
+      cwd: canonicalPath(fx.platform),
+      line: null,
+      lineSource: "none",
+      repos: [repos[0], repos[1]],
+      ...overrides,
+    };
+  }
+
+  /** 造一个线任务目录（task.json 带 line 字段，与有线 create 的产出同构）。 */
+  function makeLineTask(fx: Fx, line: string, name: string, status: string): string {
+    const dir = join(fx.platform, ".nonllis", "tasks", "lines", line, name);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(
+      join(dir, "task.json"),
+      JSON.stringify({
+        name, title: `${line} 线任务 ${name}`, status,
+        created_at: localDate(), completed_at: null, branch: null, parent: null, notes: "",
+        line,
+      }) + "\n",
+      "utf8",
+    );
+    return dir;
+  }
+
+  /** 填好 prd.md 让 start 门禁通过。 */
+  function fillPrd(dir: string): void {
+    writeFileSync(
+      join(dir, "prd.md"),
+      "# t\n\n## Requirements\n\n- r\n\n## Acceptance Criteria\n\n- [x] a\n",
+      "utf8",
+    );
+  }
+
+  /** 独立临时目录 + 夹具，登记 cleanup。 */
+  function fixture(): { fx: Fx; pkg: string } {
+    const tmp = mkdtempSync(join(tmpdir(), "nonllis-test-unbound-"));
+    cleanedDirs.push(tmp);
+    const fx = makePolyrepo(tmp);
+    return { fx, pkg: packageRootOf(fx.platform) };
+  }
+
+  it("A1 list：平铺无任务时线任务全可见（[line] 标签），两次构造字节一致，lines 容器不产 broken 条目", async () => {
+    const { fx, pkg } = fixture();
+    makeLineTask(fx, "yt", "12-11-unbound-yt", "planning");
+    makeLineTask(fx, "hy", "12-11-unbound-hy", "in_progress");
+    const ws = unboundWs(fx);
+    const list1 = await runTaskActionRaw({ action: "list" }, ws, pkg, fx.exec);
+    const list2 = await runTaskActionRaw({ action: "list" }, ws, pkg, fx.exec);
+    expect(list1.ok).toBe(true);
+    expect(list2.ok).toBe(true);
+    if (!list1.ok || !list2.ok) return;
+    // 稳定性：同盘两次构造字节一致（线目录排序生效）
+    expect(list1.text).toBe(list2.text);
+    expect(list1.text).toContain("12-11-unbound-yt  planning [yt]");
+    expect(list1.text).toContain("12-11-unbound-hy  in_progress [hy]");
+    expect(list1.text).not.toContain("(no tasks in this checkout)");
+    // lines 容器被跳过，不出现 broken 条目
+    expect(list1.text).not.toContain("lines  broken");
+  });
+
+  it("A2 start：定位线任务 → Started，指针 line 写 task.json.line（yt）；平铺任务对照 → 指针 line null", async () => {
+    const { fx, pkg } = fixture();
+    const dir = makeLineTask(fx, "yt", "12-11-unbound-start", "planning");
+    fillPrd(dir);
+    const ws = unboundWs(fx);
+    const started = await runTaskActionRaw({ action: "start", name: "12-11-unbound-start" }, ws, pkg, fx.exec);
+    expect(started.ok).toBe(true);
+    if (!started.ok) return;
+    expect(started.text).toContain("Started 12-11-unbound-start");
+    const task = JSON.parse(readFileSync(join(dir, "task.json"), "utf8"));
+    expect(task.status).toBe("in_progress");
+    // 指针 line 写任务自己的线；cwd 在纪律根 → null（relCwd 对根目录返回 null）
+    const pointer = JSON.parse(readFileSync(join(fx.platform, ".nonllis", "RUNTIME", "sessions", "s1.json"), "utf8"));
+    expect(pointer.line).toBe("yt");
+    expect(pointer.cwd).toBe(null);
+
+    // 平铺任务对照：task.json 无 line 键 → 指针 line 仍为 null
+    const flatName = "12-11-unbound-flat";
+    const flatDir = join(fx.platform, ".nonllis", "tasks", flatName);
+    mkdirSync(flatDir, { recursive: true });
+    writeFileSync(
+      join(flatDir, "task.json"),
+      JSON.stringify({
+        name: flatName, title: "平铺任务", status: "planning",
+        created_at: localDate(), completed_at: null, branch: null, parent: null, notes: "",
+      }) + "\n",
+      "utf8",
+    );
+    fillPrd(flatDir);
+    const ws2 = unboundWs(fx, { sessionKey: "s2" });
+    const started2 = await runTaskActionRaw({ action: "start", name: flatName }, ws2, pkg, fx.exec);
+    expect(started2.ok).toBe(true);
+    if (started2.ok) {
+      const pointer2 = JSON.parse(readFileSync(join(fx.platform, ".nonllis", "RUNTIME", "sessions", "s2.json"), "utf8"));
+      expect(pointer2.line).toBe(null);
+    }
+  });
+
+  it("A3 finish / archive：未定线会话能收口线任务（清指针 / 移全局 archive）", async () => {
+    const { fx, pkg } = fixture();
+    const name = "12-11-unbound-close";
+    const dir = makeLineTask(fx, "yt", name, "in_progress");
+    fillPrd(dir);
+    const ws = unboundWs(fx);
+    // start 走收养路径（任务已 in_progress），指针建立
+    const adopted = await runTaskActionRaw({ action: "start", name }, ws, pkg, fx.exec);
+    expect(adopted.ok).toBe(true);
+    if (!adopted.ok) return;
+    expect(adopted.text).toContain("Adopted");
+    // finish：清本会话指针（墓碑 task:null）
+    const finished = await runTaskActionRaw({ action: "finish", name }, ws, pkg, fx.exec);
+    expect(finished.ok).toBe(true);
+    if (finished.ok) {
+      expect(finished.text).toContain(`Finished ${name}`);
+      const pointer = JSON.parse(readFileSync(join(fx.platform, ".nonllis", "RUNTIME", "sessions", "s1.json"), "utf8"));
+      expect(pointer.task).toBe(null);
+    }
+    // archive：移到全局 tasks/archive/YYYY-MM/，status completed，原目录消失
+    const archived = await runTaskActionRaw({ action: "archive", name }, ws, pkg, fx.exec);
+    expect(archived.ok).toBe(true);
+    if (!archived.ok) return;
+    const month = localDate().slice(0, 7);
+    const destDir = join(fx.platform, ".nonllis", "tasks", "archive", month, name);
+    expect(existsSync(destDir)).toBe(true);
+    expect(existsSync(dir)).toBe(false);
+    const task = JSON.parse(readFileSync(join(destDir, "task.json"), "utf8"));
+    expect(task.status).toBe("completed");
+    expect(task.completed_at).toBe(localDate());
+  });
+
+  it("A4 跨线同名：start 拒绝且零写盘，list/status anomaly 列出两条实际线路径（新形态）", async () => {
+    const { fx, pkg } = fixture();
+    const name = "12-11-unbound-dup";
+    makeLineTask(fx, "yt", name, "planning");
+    makeLineTask(fx, "hy", name, "planning");
+    const ws = unboundWs(fx);
+    const before = treeHash(join(fx.platform, ".nonllis"));
+    const started = await runTaskActionRaw({ action: "start", name }, ws, pkg, fx.exec);
+    expect(started.ok).toBe(false);
+    if (!started.ok) {
+      expect(started.error).toBe(
+        `task ${name} exists in both tasks/lines/hy/${name} and tasks/lines/yt/${name}; remove or rename one`,
+      );
+    }
+    expect(treeHash(join(fx.platform, ".nonllis"))).toBe(before);
+    const expectedAnomaly = `duplicate task dir: ${name} in tasks/lines/hy and tasks/lines/yt`;
+    const list = await runTaskActionRaw({ action: "list" }, ws, pkg, fx.exec);
+    expect(list.ok).toBe(true);
+    if (list.ok) expect(list.text).toContain(expectedAnomaly);
+    const status = await runTaskActionRaw({ action: "status" }, ws, pkg, fx.exec);
+    expect(status.ok).toBe(true);
+    if (status.ok) expect(status.text).toContain(expectedAnomaly);
+  });
+
+  it("create 查重范围扩大：显式 slug 撞上线目录里的同名 → conflict 报错，平铺不落同名目录", async () => {
+    const { fx, pkg } = fixture();
+    const ws = unboundWs(fx);
+    // 线目录里先有一个同名目录（无线 task.json 也算——判据是目录存在）
+    mkdirSync(join(fx.platform, ".nonllis", "tasks", "lines", "hy", `${localDate().slice(5)}-clash`), { recursive: true });
+    const created = await runTaskActionRaw({ action: "create", title: "撞名", slug: "clash" }, ws, pkg, fx.exec);
+    expect(created.ok).toBe(false);
+    if (!created.ok) {
+      expect(created.error).toContain("Task directory already exists");
+    }
+    expect(existsSync(join(fx.platform, ".nonllis", "tasks", `${localDate().slice(5)}-clash`))).toBe(false);
   });
 });
 

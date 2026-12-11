@@ -38,6 +38,7 @@ import { loadReposConfig } from "./repos-config.ts";
 import {
   canonicalPath,
   checkoutRelPath,
+  isValidLineName,
   listWorktrees,
   relativeCheckout,
   repoLevelActionError,
@@ -200,7 +201,7 @@ export function readActiveTask(ws: Workspace): ActiveTask | null {
     return { name: own.task, stale: true, source: own.source, dir: null, checkout: own.checkout, line: null };
   }
   // 候选序（spec/polyrepo.md §指针契约）：
-  // 1) 当前线的候选根（线目录 → 平铺）；
+  // 1) 当前会话的候选根（有线=线目录 → 平铺；未定线=平铺 → 全部线目录）；
   // 2) 指针带 line 且与当前线不同 → 那条线的目录（任务可能在别的线建的）；
   // 3) 既有 worktree 候选：指针记录的 checkout、repoRoot——这两条顺序保持单仓语义不变。
   const candidates: { dir: string; line: string | null }[] = taskRootsFor(ws).map((candidate) => ({
@@ -244,7 +245,10 @@ export function taskDir(root: string, name: string): string {
 /**
  * 任务根候选序（spec/polyrepo.md §任务目录契约）。
  * - 有线（ws.line 是字符串）→ `[<root>/tasks/lines/<line>, <root>/tasks]`：先当前线，再平铺；
- * - 无线（null / undefined）→ `[<root>/tasks]`。
+ * - 未定线（ws.line === null，polyrepo）→ `[<root>/tasks, <root>/tasks/lines/<l1>, …]`：
+ *   平铺第一（create 落点与既有无线行为不变），随后是 tasks/lines/ 下所有线目录
+ *   （按名排序，未定线会话可看见并操作所有线的任务）；
+ * - 单仓（ws.line === undefined）→ `[<root>/tasks]`，行为逐字节不变。
  *
  * `root` 是绝对路径，`rel` 是相对纪律根的展示路径（不带 `.nonllis/` 前缀），
  * 用于冲突文案 / list anomaly / create 返回文本；`line` 标记该候选对应的线（平铺为 null）。
@@ -259,7 +263,33 @@ export function taskRootsFor(ws: Workspace): { root: string; rel: string; line: 
       { root: tasksRoot, rel: tasksRel, line: null },
     ];
   }
+  // 未定线：线目录追加在平铺之后（候选序即排序序；盘上没有线目录时退化为只有平铺）。
+  if (ws.line === null) {
+    return [{ root: tasksRoot, rel: tasksRel, line: null }, ...unboundLineRoots(tasksRoot, tasksRel)];
+  }
   return [{ root: tasksRoot, rel: tasksRel, line: null }];
+}
+
+/**
+ * 未定线会话的线候选根：扫 `tasks/lines/` 下一级目录，过线名白名单（与 resolveLine
+ * 同一套，防路径穿越）后按名排序——readdirSync 顺序不保证稳定，排序保证同盘两次
+ * 构造字节一致。目录不存在 / 读失败 → 空数组（无线任务的项目里 tasks/lines/ 本就不存在）。
+ */
+function unboundLineRoots(
+  tasksRoot: string,
+  tasksRel: string,
+): { root: string; rel: string; line: string }[] {
+  let entries: import("node:fs").Dirent[];
+  try {
+    entries = readdirSync(join(tasksRoot, "lines"), { withFileTypes: true });
+  } catch {
+    return [];
+  }
+  return entries
+    .filter((entry) => entry.isDirectory() && isValidLineName(entry.name))
+    .map((entry) => entry.name)
+    .sort()
+    .map((name) => ({ root: join(tasksRoot, "lines", name), rel: `${tasksRel}/lines/${name}`, line: name }));
 }
 
 /** 按 taskRootsFor 的候选序映射出某个任务名的全部目录（调用方按序取第一个存在的）。 */
@@ -276,7 +306,8 @@ export function taskDirsFor(ws: Workspace, name: string): string[] {
  *
  * polyrepo（`ws.repos !== undefined`）按候选序找，任一存在即算命中：
  * 1. 指针记录的线（`tasks/lines/<line>/<task>`）——指针自己声明了归属线，最可信；
- * 2. `taskDirsFor` 的候选根（当前线目录 + 平铺）——指针没带 line / 带别的线时兜住；
+ * 2. `taskDirsFor` 的候选根（当前会话的候选根：线目录+平铺 / 未定线时平铺+全部线目录）
+ *    ——指针没带 line / 带别的线时兜住；
  * 3. 旧单仓拼法（repoRoot + checkout）——兼容改造前的旧指针文件。
  *
  * 单仓（`ws.repos === undefined`）走原拼法，行为逐字节不变（旧指针 line 为 null，
@@ -646,6 +677,17 @@ async function repoBranchLines(ws: Workspace, exec: ExecFn): Promise<string[]> {
   return lines;
 }
 
+/**
+ * start / 收养写指针时的 line 值（spec/polyrepo.md §指针契约）。
+ * 有线 → 会话线（既有行为与测试不变）；未定线 → 任务自己的 task.json.line
+ * （建档时写入的 authoritative 线；平铺任务无该键 → null）。未定线会话据此能把
+ * 后续 readActiveTask 带到线目录，journal / doctor 的指针候选序也用同一值。
+ * 调用方已保证只在 polyrepo（ws.line !== undefined）分支进入，单仓不写 extra。
+ */
+function pointerLineOf(ws: Workspace, task: TaskJson): string | null {
+  return ws.line ?? (typeof task.line === "string" ? task.line : null);
+}
+
 async function actionStart(
   params: TaskActionParams,
   ws: Workspace,
@@ -698,7 +740,7 @@ async function actionStart(
       ? await branch(exec, ws.repos[0].root)
       : await branch(exec, ws.checkoutRoot);
     if (ws.line !== undefined) {
-      writeOwnPointer(ws, name, branchName, located.checkout, { line: ws.line ?? null, cwd: relCwd(ws) });
+      writeOwnPointer(ws, name, branchName, located.checkout, { line: pointerLineOf(ws, read.task), cwd: relCwd(ws) });
     } else {
       writeOwnPointer(ws, name, branchName, located.checkout);
     }
@@ -757,7 +799,7 @@ async function actionStart(
   read.task.branch = branchName;
   writeTaskJson(join(dir, "task.json"), read.task);
   if (ws.line !== undefined) {
-    writeOwnPointer(ws, name, branchName, located.checkout, { line: ws.line ?? null, cwd: relCwd(ws) });
+    writeOwnPointer(ws, name, branchName, located.checkout, { line: pointerLineOf(ws, read.task), cwd: relCwd(ws) });
   } else {
     writeOwnPointer(ws, name, branchName, located.checkout);
   }
@@ -969,23 +1011,34 @@ function readCheckoutTasks(checkoutRoot: string): TaskEntry[] {
 
 /**
  * 汇总当前 checkout 的任务条目：polyrepo 下对每个候选根各读一次并合并，
- * 同名取第一个候选（线目录优先）；返回 (条目, 同名冲突名列表)。
+ * 同名取第一个候选（有线=线目录优先，未定线=平铺优先）；返回 (条目, 同名冲突列表)。
+ * duplicates 携带同名目录实际所在的候选根 rel（候选序，首候选在前），供 list / status
+ * 的 anomaly 文案 `duplicate task dir: <name> in <rel1> and <rel2>` 使用——有线时
+ * rels 为 `[tasks/lines/<l>, tasks]`，连接后与旧文案逐字节一致。
  * 单仓下只有 tasks/ 一个候选，结果与 readCheckoutTasks 完全一致。
  */
-function collectWorkspaceTasks(ws: Workspace): { entries: TaskEntry[]; duplicates: string[] } {
+function collectWorkspaceTasks(
+  ws: Workspace,
+): { entries: TaskEntry[]; duplicates: { name: string; rels: string[] }[] } {
   const byName = new Map<string, TaskEntry>();
-  const duplicates: string[] = [];
+  const relsByName = new Map<string, string[]>();
   for (const candidate of taskRootsFor(ws)) {
     // 只有 polyrepo 的平铺根需要跳过 `lines` 容器；线目录根里没有这个子目录。
     const isFlatRoot = ws.line !== undefined && candidate.rel === "tasks";
     for (const task of readTasksInDir(candidate.root, candidate.line, isFlatRoot)) {
-      if (byName.has(task.name)) {
-        duplicates.push(task.name);
-      } else {
+      const rels = relsByName.get(task.name) ?? [];
+      rels.push(candidate.rel);
+      relsByName.set(task.name, rels);
+      if (!byName.has(task.name)) {
         byName.set(task.name, task);
       }
     }
   }
+  // rels 长度 ≥ 2 即同名冲突（目录在就算，与 findTaskDir 的存在判据同口径）；
+  // Map 按插入序遍历，冲突顺序与旧实现（首次重复出现序）一致。
+  const duplicates = [...relsByName.entries()]
+    .filter(([, rels]) => rels.length > 1)
+    .map(([name, rels]) => ({ name, rels }));
   return { entries: [...byName.values()], duplicates };
 }
 
@@ -1054,11 +1107,11 @@ async function actionList(ws: Workspace, exec: ExecFn): Promise<ActionResult> {
   if (active !== null) {
     lines.push(`(active: ${active.name})`);
   }
-  // 同名任务同时在线目录与平铺 → 列表末尾报 anomaly（紧跟 (active: …) 之后，先于 Worktrees 段）。
-  // duplicates 非空 ⇒ 候选根有两个 ⇒ ws.line 必是字符串（无线时只有平铺一个候选、不可能重复），
-  // 所以直接非空断言，不做 "?" 投机兑底。
-  for (const name of collected.duplicates) {
-    lines.push(`duplicate task dir: ${name} in tasks/lines/${ws.line!} and tasks`);
+  // 同名任务出现在多个候选根 → 列表末尾报 anomaly（紧跟 (active: …) 之后，先于 Worktrees 段）。
+  // rels 按候选序连接：有线时 [tasks/lines/<l>, tasks] 与旧文案逐字节一致；未定线时
+  // 可能是平铺-线或线-线（跨线同名）的新形态，如实列出实际两条路径。
+  for (const dup of collected.duplicates) {
+    lines.push(`duplicate task dir: ${dup.name} in ${dup.rels.join(" and ")}`);
   }
 
   // worktree 段：其他 checkout 的任务（只读；doctor 负责 tracked / 分叉诊断）
@@ -1280,8 +1333,8 @@ async function actionStatus(ws: Workspace, exec: ExecFn): Promise<ActionResult> 
     lines.push(...(await repoStatusLines(ws, exec, anomalies, warnings)));
   }
 
-  // polyrepo 下任务散在 tasks/lines/<line>/（当前线）与 tasks/（平铺）两个候选根：
-  // 用多根收集替代逐 checkout 扫描（同名取第一个候选，线目录优先；lines 容器被跳过）。
+  // polyrepo 下任务散在多个候选根（有线=当前线+平铺；未定线=平铺+全部线目录）：
+  // 用多根收集替代逐 checkout 扫描（同名取第一个候选；lines 容器被跳过）。
   const collected = isPoly ? collectWorkspaceTasks(ws) : null;
 
   lines.push("tasks:");
@@ -1357,9 +1410,9 @@ async function actionStatus(ws: Workspace, exec: ExecFn): Promise<ActionResult> 
   }
   if (collected !== null) {
     // polyrepo 的同名冲突：collectWorkspaceTasks 已按候选序判重（目录在即算，design.md §4.2）；
-    // 文案与 list 的 anomaly 同口径。duplicates 非空 ⇒ 有两个候选根 ⇒ ws.line 必是字符串。
-    for (const name of collected.duplicates) {
-      anomalies.push(`duplicate task dir: ${name} in tasks/lines/${ws.line!} and tasks`);
+    // 文案与 list 的 anomaly 同口径（rels 连接，有线时与旧文案逐字节一致；未定线跨线同名是新形态）。
+    for (const dup of collected.duplicates) {
+      anomalies.push(`duplicate task dir: ${dup.name} in ${dup.rels.join(" and ")}`);
     }
   }
   const withoutPointer = new Set<string>();

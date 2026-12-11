@@ -798,6 +798,32 @@ describe.skipIf(spawnSync("git", ["--version"]).status !== 0)("polyrepo：journa
     expect(journal).toContain(`**Task**: ${name}`);
     expect(journal).toContain("**Branch**: `DMS/HY/main`");
   });
+
+  it("A9 未定线会话（line:null）显式 task 指向 tasks/lines/yt/<name> → resolveTaskDir 命中，条目 Task 行正确", async () => {
+    const { root, ws } = polyRoot();
+    const unbound: Workspace = { ...ws, line: null, lineSource: "none" };
+    const name = "12-11-yt-unbound";
+    const dir = join(root, ".nonllis", "tasks", "lines", "yt", name);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(
+      join(dir, "task.json"),
+      JSON.stringify({
+        name, title: `尧唐线任务 ${name}`, status: "in_progress",
+        created_at: "2026-12-11", completed_at: null, branch: "main", parent: null, notes: "", line: "yt",
+      }) + "\n",
+      "utf8",
+    );
+
+    const result = await runJournalRaw(
+      { title: "未定线会话补记", summary: "s", task: name },
+      unbound,
+      notGitExec,
+    );
+    expect(result.ok).toBe(true);
+    const journal = readFileSync(join(root, ".nonllis", "workspace", "non", "journal-1.md"), "utf8");
+    expect(journal).toContain(`**Task**: ${name}`);
+    expect(journal).toContain("**Branch**: `main`");
+  });
 });
 
 // ---------------------------------------------------------------------------
