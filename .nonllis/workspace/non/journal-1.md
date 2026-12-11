@@ -133,3 +133,53 @@
 
 - non-erp 侧落地 .nonllis/worktree.json（create=hook + wt_up/wt_merge/wt_down）并把 workflow.md 的 worktree 人工条款压成工具语义
 - 可选：status 预警 locked worktree（parseWorktreeList 目前忽略 locked 行）
+
+
+## Session 4: polyrepo P0：纪律根 + 多成员仓 + 客户线（只读视图）
+<!-- nonllis:session 4 -->
+
+**Date**: 2026-12-11
+**Task**: 12-11-polyrepo-support
+**Branch**: `main`
+
+### Summary
+
+让 nonllis 在「纪律根 + 多个独立 git 成员仓 + 跨仓客户线」的结构上工作（样本 biohub-platform），单仓项目字节级零退化
+
+### Decisions
+
+- 唯一开关 .nonllis/repos.json：缺失即单仓（总回滚点 = 删文件）；否决自动探测（会扫到 lines/** 下 12 个 .git）与扩展 worktree.json（结构声明与编排策略耦合）
+- Workspace 全部新字段可选（cwd / line / lineSource / repos / configError / lineWarning）：既有 return 与 wsFor() 字面量零改动；无 manifest 时 resolvePolyWorkspace ≡ resolveWorkspace + cwd
+- 线身份 NONLLIS_LINE > cwd > 无线，无默认线；env 值先 trim 再过线名白名单，指错不回退 cwd（显式指定优先，静默改用 cwd 等于掩盖拼错的线名）；不复用 scripts/lines.conf
+- 任务根候选序有线 [tasks/lines/<line>, tasks]，archive 不分线；放弃「任务目录随分支流转」（polyrepo 下纪律根不是业务仓，无处可搬）
+- 冲突判据 = 两处目录都在即拒绝（不论 task.json 可读）：评审发现「一处损坏一处正常」时 start 静默取正常那份而 list 报冲突，口径矛盾
+- Others: 线标签取该任务 task.json.line 而非本会话的线；configError 与 lineWarning 拆成两个字段（展示形态不同：整段 warning vs 首行提示）
+- doctor 的 repos: 段独立于 checkouts:：成员仓检出没有 .nonllis/，不是 nonllis 的 checkout；journal 错误文案用主检出 rel（告诉用户去哪个仓补提交）
+- design 勘误：root 示例从 ".." 改为 "."——planner 把 Trellis worktree.yaml 的 worktree_dir（营地）误带进 root（成员仓基准）
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `fa410c7` | feat(polyrepo): P0 Step 0.1–0.3 — manifest、Workspace 多仓视图与线推断 |
+| `f68c50a` | feat(polyrepo): P0 Step 0.5–0.7 — 多仓注入、任务目录按线分、指针记录线 |
+| `b190784` | feat(polyrepo): P0 Step 0.8–0.9 — doctor 多仓化、journal 跨仓 oid、文档同步 |
+
+### Testing
+
+- [OK] [OK] npm test：11 文件 274 用例全绿（基线 176 → 新增 98；既有断言一行未改）
+- [OK] [OK] npm run typecheck 零错误
+- [OK] [OK] 回归锚点（精确字节 / 深相等）：无 manifest 时 resolvePolyWorkspace、taskRootsFor、writeTaskJson、指针文件、buildStartupSection、doctor status、journal 错误文案均与单仓时代一致
+- [OK] [OK] polyrepo 夹具（test/fixtures/polyrepo.ts，仅临时目录）：根仓 + 两子仓 + 线 linked worktree，注入快照含 Line:/Repo:/Spec layers:
+- [OK] [OK] reviewer 三轮：A1–A3（env 白名单、lines.dir 逃逸、./lines 失效）→ A1–A3（冲突判据、Others 线标签、未登记字段）→ F1–F5（pointer target missing 误报、sep 口径、投机兜底、spec 回写）
+- [OK] [OK] 全程未对真实 biohub-platform 做任何写操作
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- P1：polyrepo worktree 编排——hook 驱动的 up/merge/down + task.json.repos 绑定 + 多仓 status 体检（twt.sh 硬依赖 Trellis 布局，项目侧需薄适配脚本，属 biohub-platform 仓库）
+- P2：nonllis_init 支持 repos 参数 + biohub-platform 落地清单（由用户手动执行）
+- biohub-platform 启用前先 git -C backend/frontend worktree list 留底；首次在 lines/<line>/ 下开会话验证注入

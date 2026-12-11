@@ -1,0 +1,10 @@
+{
+  "name": "12-11-polyrepo-support",
+  "title": "polyrepo 支持 P0：纪律根 + 多成员仓 + 客户线（只读视图）",
+  "status": "completed",
+  "created_at": "2026-12-11",
+  "completed_at": "2026-12-11",
+  "branch": "main",
+  "parent": null,
+  "notes": ""
+}
