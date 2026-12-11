@@ -8,6 +8,7 @@ description: 恢复 nonllis 上下文：读当前任务与规范，汇报状态�
 1. 当前会话的 active 任务：先看本轮注入的 `Task:` 行，或用 `nonllis_task` 的 `current`（它读本会话指针 `.nonllis/RUNTIME/sessions/*.json`，读不到再退 `.nonllis/RUNTIME/active-task` 旧格式镜像）。需要看原始文件时列 `.nonllis/RUNTIME/sessions/` 目录——session id 只有运行时知道，不要猜文件名。文件缺失或指向不存在的目录即视为无任务。
    - 不确定自己在哪个工作区时，`git worktree list` 首条是主 checkout；worktree 里的任务目录归分支所有。
    - 多会话并存时，别的会话的任务看 `nonllis_task` 的 `list` / `status`，不要抢着改。
+   - 注入里有 `Line:` 行时，本会话在一条客户线上（polyrepo 项目）：任务落 `.nonllis/tasks/lines/<line>/`，spec 先读 `.nonllis/spec/lines/<line>/` 的覆盖层再看 `shared/`；成员仓的分支与脏文件看 `Repo <id>:` 行，**不要**用纪律根的分支推断业务代码状态。`Line: (none — …)` 时不要猜线，问用户或按提示开会话。
 2. `.nonllis/tasks/<name>/task.json` — status、title、branch、notes。
 3. 任务产物：`prd.md`，以及 `design.md`（若存在）。
 4. `.nonllis/spec/index.md`。
@@ -18,6 +19,7 @@ description: 恢复 nonllis 上下文：读当前任务与规范，汇报状态�
 - **Status**: `no_task` / `planning` / `in_progress`
 - **Task**: `<name> (<title>)`
 - **Artifacts**: 任务目录下实际存在的产物（prd.md、design.md、research/…）
+- **Line**: `<line>` / `(none)`（来自注入的 `Line:` 行；单仓项目 n/a）
 - **Next**: 依据下方状态块给出一行下一步
 
 最后按 `.nonllis/workflow.md`（不存在则用 package 内置默认）中与当前 status 匹配的 `[workflow-state:*]` 块行动：

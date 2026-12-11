@@ -799,3 +799,131 @@ describe.skipIf(spawnSync("git", ["--version"]).status !== 0)("polyrepo：journa
     expect(journal).toContain("**Branch**: `DMS/HY/main`");
   });
 });
+
+// ---------------------------------------------------------------------------
+// polyrepo：journal 跨仓 oid（任务 12-11-polyrepo-support Step 0.8，spec §journal 跨仓 oid）
+// ---------------------------------------------------------------------------
+
+describe.skipIf(spawnSync("git", ["--version"]).status !== 0)("polyrepo：journal 跨仓 oid", () => {
+  /** 真 git 夹具搭 polyrepo，再补上 journal 骨架（polyRoot 同款）。 */
+  function polyRoot(): { root: string; ws: Workspace; fx: ReturnType<typeof makePolyrepo>; cleanup: () => void } {
+    const tmp = mkdtempSync(join(tmpdir(), "nonllis-test-polyoid-"));
+    const fx = makePolyrepo(tmp);
+    const journalDir = join(fx.platform, ".nonllis", "workspace", "non");
+    mkdirSync(journalDir, { recursive: true });
+    writeFileSync(
+      join(journalDir, "journal-1.md"),
+      "# Journal - non (Part 1)\n\n> AI development session journal\n> Started: 2026-12-11\n\n---\n\n",
+      "utf8",
+    );
+    writeFileSync(
+      join(journalDir, "index.md"),
+      [
+        "# Workspace Index - non", "", "> Journal tracking for AI development sessions.", "", "---", "",
+        "## Current Status", "", "<!-- @@@auto:current-status -->",
+        "- **Active File**: `journal-1.md`", "- **Total Sessions**: 0", "- **Last Active**: -",
+        "<!-- @@@/auto:current-status -->", "", "---", "", "## Active Documents", "",
+        "<!-- @@@auto:active-documents -->", "| File | Lines | Status |", "|------|-------|--------|",
+        "| `journal-1.md` | ~7 | Active |", "<!-- @@@/auto:active-documents -->", "", "---", "",
+        "## Session History", "", "<!-- @@@auto:session-history -->",
+        "| # | Date | Title | Commits | Branch |", "|---|------|-------|---------|--------|",
+        "<!-- @@@/auto:session-history -->", "", "---", "", "## Notes", "",
+        "- Sessions are appended to journal files", "",
+      ].join("\n"),
+      "utf8",
+    );
+    const loaded = loadReposConfig(fx.platform);
+    if (!loaded.ok) throw new Error(`fixture manifest invalid: ${loaded.error}`);
+    const repos = repoViewsFor(fx.platform, loaded.config, "hy");
+    const ws: Workspace = {
+      checkoutRoot: canonicalPath(fx.platform),
+      repoRoot: canonicalPath(fx.platform),
+      isWorktree: false,
+      sessionKey: "s1",
+      cwd: canonicalPath(fx.lineRepo("hy", "backend")),
+      line: "hy",
+      lineSource: "cwd",
+      repos: [repos[0], repos[1]],
+    };
+    cleanedDirs.push(tmp);
+    return { root: fx.platform, ws, fx, cleanup: fx.cleanup };
+  }
+
+  it("成员仓（backend）的提交 oid 可解析，Git Commits 表带 @backend 标注", async () => {
+    const { root, ws, fx } = polyRoot();
+    // 在 backend 主检出里提交一个新文件，拿真实 oid
+    writeFileSync(join(fx.backend, "feature.ts"), "// poly\n", "utf8");
+    await fx.git(["add", "-A"], fx.backend);
+    await fx.git(["commit", "-q", "-m", "feat: poly feature"], fx.backend);
+    const oid = spawnSync("git", ["rev-parse", "HEAD"], { cwd: fx.backend, encoding: "utf8" }).stdout.trim();
+    expect(oid).toMatch(/^[0-9a-f]{40}$/);
+
+    const journalFile = join(root, ".nonllis", "workspace", "non", "journal-1.md");
+    const indexFile = join(root, ".nonllis", "workspace", "non", "index.md");
+    const result = await runJournalRaw({ title: "跨仓提交", summary: "s", commits: oid }, ws, fx.exec);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    const journal = readFileSync(journalFile, "utf8");
+    // Git Commits 表：subject 列后追加 @backend（spec §journal 跨仓 oid）
+    expect(journal).toContain(`| \`${oid}\` | feat: poly feature @backend |`);
+    // index 的 session-history Commits 列不变化口径：只记 oid 本身
+    expect(readFileSync(indexFile, "utf8")).toContain(`\`${oid}\``);
+  });
+
+  it("纪律根（platform）的提交 oid 可解析且不带 @ 标注", async () => {
+    const { root, ws, fx } = polyRoot();
+    writeFileSync(join(root, "root-file.md"), "# root\n", "utf8");
+    await fx.git(["add", "-A"], root);
+    await fx.git(["commit", "-q", "-m", "docs: root update"], root);
+    const oid = spawnSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).stdout.trim();
+
+    const result = await runJournalRaw({ title: "根仓提交", summary: "s", commits: oid }, ws, fx.exec);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    const journal = readFileSync(join(root, ".nonllis", "workspace", "non", "journal-1.md"), "utf8");
+    // 纪律根命中 → repo 为 null → 不带 @ 后缀（与单仓形态一致）
+    expect(journal).toContain(`| \`${oid}\` | docs: root update |`);
+    expect(journal).not.toContain("@backend");
+  });
+
+  it("三仓都没有的 oid → ok:false，错误文案列出 ., backend, frontend，journal 零写盘", async () => {
+    const { root, ws, fx } = polyRoot();
+    // 取一个真实 oid 形态但把末位字符改掉（40 位假 sha，三仓都查不到）
+    const real = spawnSync("git", ["rev-parse", "HEAD"], { cwd: fx.backend, encoding: "utf8" }).stdout.trim();
+    const fake = `${real.slice(0, 39)}${real.endsWith("0") ? "1" : "0"}`;
+    expect(fake).not.toBe(real);
+
+    const journalFile = join(root, ".nonllis", "workspace", "non", "journal-1.md");
+    const indexFile = join(root, ".nonllis", "workspace", "non", "index.md");
+    const before = readFileSync(journalFile, "utf8");
+    const indexBefore = readFileSync(indexFile, "utf8");
+
+    const result = await runJournalRaw({ title: "t", summary: "s", commits: fake }, ws, fx.exec);
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      // spec §journal 跨仓 oid：错误文案列出尝试过的仓（纪律根记 .）
+      expect(result.error).toContain(`Cannot resolve commit ${fake}`);
+      expect(result.error).toContain("in ., backend, frontend");
+      expect(result.error).toContain("Nothing was written.");
+    }
+    expect(readFileSync(journalFile, "utf8")).toBe(before);
+    expect(readFileSync(indexFile, "utf8")).toBe(indexBefore);
+  });
+
+  it("单仓 ws 的解析失败文案保持既有形态（不含 in .）", async () => {
+    const { root, ws, fx } = polyRoot();
+    fx.removeReposJson(); // 单仓开关：删 manifest
+    const singleWs: Workspace = {
+      checkoutRoot: canonicalPath(root),
+      repoRoot: canonicalPath(root),
+      isWorktree: false,
+      sessionKey: "s1",
+    };
+    const result = await runJournalRaw({ title: "t", summary: "s", commits: "deadbeef" }, singleWs, fx.exec);
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.error).toBe("Cannot resolve commit deadbeef: git show failed or commit not found. Nothing was written.");
+      expect(result.error).not.toContain("in .");
+    }
+  });
+});

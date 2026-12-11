@@ -6,7 +6,7 @@
 
 import { afterEach, describe, expect, it } from "vitest";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { createHash } from "node:crypto";
 import { join, resolve } from "node:path";
@@ -1214,5 +1214,277 @@ describe.skipIf(spawnSync("git", ["--version"]).status !== 0)("polyrepo：任务
     // taskRootsFor 纯函数本身：有线 → 两候选；无线 → 一候选
     expect(taskRootsFor(ws).map((r) => r.rel)).toEqual(["tasks/lines/hy", "tasks"]);
     expect(taskRootsFor(polyWs(fx, { line: null })).map((r) => r.rel)).toEqual(["tasks"]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// polyrepo：doctor（任务 12-11-polyrepo-support Step 0.8，spec/polyrepo.md §doctor）
+// ---------------------------------------------------------------------------
+
+describe.skipIf(spawnSync("git", ["--version"]).status !== 0)("polyrepo：doctor", () => {
+  type Fx = ReturnType<typeof makePolyrepo>;
+
+  /** 从夹具的 manifest 算 RepoView[]，与上方「polyrepo：任务根」的 views 同款。 */
+  function views(fx: Fx, line: string | null) {
+    const loaded = loadReposConfig(fx.platform);
+    if (!loaded.ok) throw new Error(`fixture manifest invalid: ${loaded.error}`);
+    return repoViewsFor(fx.platform, loaded.config, line);
+  }
+
+  /** 手搓 polyrepo 工作区字面量（line / repos / cwd 都填）。 */
+  function polyWs(fx: Fx, overrides: Partial<Workspace> = {}): Workspace {
+    const repos = views(fx, "hy");
+    return {
+      checkoutRoot: canonicalPath(fx.platform),
+      repoRoot: canonicalPath(fx.platform),
+      isWorktree: false,
+      sessionKey: "s1",
+      cwd: canonicalPath(fx.lineRepo("hy", "backend")),
+      line: "hy",
+      lineSource: "cwd",
+      repos: [repos[0], repos[1]],
+      ...overrides,
+    };
+  }
+
+  /** 在纪律根（根仓）的 .nonllis/tasks/ 下造一个任务目录（doctor 的 tasks: 段输入）。 */
+  function makeRootTask(fx: Fx, name: string, status = "planning"): void {
+    const dir = join(fx.platform, ".nonllis", "tasks", name);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(
+      join(dir, "task.json"),
+      JSON.stringify({
+        name, title: name, status, created_at: "2026-12-11",
+        completed_at: null, branch: null, parent: null, notes: "",
+      }) + "\n",
+      "utf8",
+    );
+  }
+
+  /** 独立临时目录 + 夹具，登记 cleanup。 */
+  function fixture(): { fx: Fx; pkg: string } {
+    const tmp = mkdtempSync(join(tmpdir(), "nonllis-test-polydoctor-"));
+    cleanedDirs.push(tmp);
+    const fx = makePolyrepo(tmp);
+    return { fx, pkg: packageRootOf(fx.platform) };
+  }
+
+  it("repos: 段完整快照：cwd 在 lines/hy/backend → backend 行带 *，worktree 数 = 该仓线数 + 1 - 1", async () => {
+    const { fx, pkg } = fixture();
+    // 默认夹具两条线（hy/yt）→ backend 有 1 个主检出 + 2 个线检出 = 3 条 worktree 记录，
+    // linked 数 = 3 - 1 = 2；数不硬编码，从 manifest 线数推导
+    const loaded = loadReposConfig(fx.platform);
+    if (!loaded.ok) throw new Error("fixture manifest invalid");
+    const expectedLinked = loaded.config.lines?.repos.length ?? 0;
+    makeRootTask(fx, "12-11-doctor");
+
+    const status = await runTaskActionRaw({ action: "status" }, polyWs(fx), pkg, fx.exec);
+    expect(status.ok).toBe(true);
+    if (!status.ok) return;
+    const lines = status.text.split("\n");
+    const reposIdx = lines.indexOf("repos:");
+    const tasksIdx = lines.indexOf("tasks:");
+    // repos: 段在 checkouts: 之后、tasks: 之前
+    expect(reposIdx).toBeGreaterThan(lines.indexOf("checkouts:"));
+    expect(reposIdx).toBeLessThan(tasksIdx);
+    const backendRow = lines[reposIdx + 1];
+    const frontendRow = lines[reposIdx + 2];
+    // doctor 行查 RepoView.root 的分支：有线时 root 指向线检出 lines/hy/backend，
+    // 它在 backend 仓的 DMS/HY/main 分支上（与夹具搭建口径一致）
+    expect(backendRow).toBe(`  backend  DMS/HY/main  ${expectedLinked} worktrees  *lines/hy/backend`);
+    // frontend 的 hy 线分支是历史名 dev/stand-alone-obio；cwd 在 backend 之下 → 不带 *；
+    // id 列按最长 id（backend）对齐：frontend 后一个空格（spec 样本即此形态）
+    expect(frontendRow).toBe(`  frontend dev/stand-alone-obio  ${expectedLinked} worktrees`);
+    // 主 checkout 检出（纪律根）落在 backend 行之后不应出现 * 标记误命中
+    expect(status.text).not.toContain("*main");
+    // status 段整体仍是 ok:true（成员仓查询成功，无 warnings 行）
+    expect(status.text).not.toContain("warning:");
+  });
+
+  it("cwd 在纪律根 → 无 * 标记", async () => {
+    const { fx, pkg } = fixture();
+    const status = await runTaskActionRaw(
+      { action: "status" },
+      polyWs(fx, { cwd: canonicalPath(fx.platform) }),
+      pkg,
+      fx.exec,
+    );
+    expect(status.ok).toBe(true);
+    if (!status.ok) return;
+    // 两行都没有 * 前缀
+    expect(status.text.split("\n").filter((l) => l.trim().startsWith("*"))).toEqual([]);
+  });
+
+  it("线检出目录缺失（fallback）→ 行含 (fallback)，anomaly 含 showing main checkout", async () => {
+    const { fx, pkg } = fixture();
+    // 模拟线检出被删：直接删掉 lines/hy/backend 目录（真实场景：别人还没为这条线建检出）
+    rmSync(fx.lineRepo("hy", "backend"), { recursive: true, force: true });
+    // repoViewsFor 重新解析：目录没了 → fallback:true，root 回到主检出
+    const repos = views(fx, "hy");
+    expect(repos[0].fallback).toBe(true);
+    const status = await runTaskActionRaw(
+      { action: "status" },
+      polyWs(fx, { repos }),
+      pkg,
+      fx.exec,
+    );
+    expect(status.ok).toBe(true);
+    if (!status.ok) return;
+    const line = status.text.split("\n").find((l) => l.trim().startsWith("backend")) ?? "";
+    expect(line).toContain("(fallback)");
+    expect(status.text).toContain(
+      `repo dir missing: backend (lines/hy/backend of line hy; showing main checkout)`,
+    );
+    // fallback 行的分支来自主检出 main
+    expect(line).toContain("main");
+    expect(line).not.toContain("DMS/HY");
+  });
+
+  it("成员仓主检出整个缺失 → 行含 (missing)，anomaly 含 repo dir missing: backend (backend)", async () => {
+    const { fx, pkg } = fixture();
+    const repos = views(fx, "hy");
+    // 在独立 tmp 里做：把 backend 主检出与线检出一起改名藏起来（只藏主检出时
+    // repoViewsFor 仍会指向存在的线检出，命中不了 missing 分支），用完改回来。
+    renameSync(fx.backend, `${fx.backend}-hidden`);
+    renameSync(fx.lineRepo("hy", "backend"), `${fx.lineRepo("hy", "backend")}-hidden`);
+    try {
+      // 重新解析：主检出与线检出都不在 → repoViewsFor 标 fallback，root 指向不存在的主检出；
+      // doctor 对 root 不存在的仓走 (missing) 分支（与 fallback 互斥：目录不在就无从 fallback）
+      const reposAfter = views(fx, "hy");
+      expect(reposAfter[0].fallback).toBe(true);
+      const status = await runTaskActionRaw(
+        { action: "status" },
+        polyWs(fx, { repos: reposAfter }),
+        pkg,
+        fx.exec,
+      );
+      expect(status.ok).toBe(true);
+      if (!status.ok) return;
+      const line = status.text.split("\n").find((l) => l.trim().startsWith("backend")) ?? "";
+      expect(line).toContain("(missing)");
+      // anomaly 的 rel 是主检出相对纪律根的 posix 路径
+      expect(status.text).toContain("repo dir missing: backend (backend)");
+    } finally {
+      // 改回来，保证 cleanup 递归删除不遗漏（也验证用例自清理）
+      renameSync(`${fx.backend}-hidden`, fx.backend);
+      renameSync(`${fx.lineRepo("hy", "backend")}-hidden`, fx.lineRepo("hy", "backend"));
+    }
+  });
+
+  it("线目录里的任务进 tasks: 段（根 label 行）；lines/ 容器不被当成 broken 任务", async () => {
+    const { fx, pkg } = fixture();
+    const name = "12-11-line-doc";
+    const dir = join(fx.platform, ".nonllis", "tasks", "lines", "hy", name);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(
+      join(dir, "task.json"),
+      JSON.stringify({
+        name, title: "线任务", status: "in_progress", created_at: "2026-12-11",
+        completed_at: null, branch: "DMS/HY/main", parent: null, notes: "",
+      }) + "\n",
+      "utf8",
+    );
+    // 平铺也放一个合法任务
+    makeRootTask(fx, "12-11-flat-doc");
+
+    const status = await runTaskActionRaw({ action: "status" }, polyWs(fx), pkg, fx.exec);
+    expect(status.ok).toBe(true);
+    if (!status.ok) return;
+    const lines = status.text.split("\n");
+    // 线任务出现在 tasks: 段，根 label 是线候选根
+    const lineRow = lines.find((l) => l.includes(`  ${name}  in_progress`)) ?? "";
+    expect(lineRow).toBe(`  tasks/lines/hy  ${name}  in_progress  untracked (!)  DMS/HY/main`);
+    // 平铺任务同样可见
+    expect(lines.some((l) => l.includes("  12-11-flat-doc  planning"))).toBe(true);
+    // tasks/lines 容器绝不能被当成 broken 任务（review 指出的 doctor 噪音）
+    expect(status.text).not.toContain("broken");
+    // 未跟踪的任务报 untracked（正常报告）+ 不在历史（正常报告），不出现重复目录异常
+    expect(status.text).toContain(`untracked task dir: .nonllis/tasks/lines/hy/${name}`);
+    expect(status.text).not.toContain("duplicate task dir");
+    // 线任务 in_progress 但没有指针 → 报 in_progress without any pointer（正常诊断）
+    expect(status.text).toContain(`in_progress without any pointer: ${name}`);
+  });
+
+  /** 在纪律根写一个本会话指针（doctor 的 pointers: 段输入）。 */
+  function makeSessionPointer(fx: Fx, sessionKey: string, task: string, line: string | null): void {
+    mkdirSync(join(fx.platform, ".nonllis", "RUNTIME", "sessions"), { recursive: true });
+    writeFileSync(
+      join(fx.platform, ".nonllis", "RUNTIME", "sessions", `${sessionKey}.json`),
+      JSON.stringify({ task, checkout: ".", branch: null, updated_at: "2026-12-11T00:00:00.000Z", line }) + "\n",
+      "utf8",
+    );
+  }
+
+  it("有线指针（line:hy）且任务在线目录 → 不误报 pointer target missing（review F1）", async () => {
+    const { fx, pkg } = fixture();
+    // 任务只在 tasks/lines/hy/ 下（有线 create 的真实产物形态）
+    const name = "12-11-line-ptr";
+    const dir = join(fx.platform, ".nonllis", "tasks", "lines", "hy", name);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(
+      join(dir, "task.json"),
+      JSON.stringify({
+        name, title: "线任务指针", status: "in_progress", created_at: "2026-12-11",
+        completed_at: null, branch: "DMS/HY/main", parent: null, notes: "",
+      }) + "\n",
+      "utf8",
+    );
+    makeSessionPointer(fx, "s1", name, "hy");
+
+    const status = await runTaskActionRaw({ action: "status" }, polyWs(fx), pkg, fx.exec);
+    expect(status.ok).toBe(true);
+    if (!status.ok) return;
+    // pointers: 段列出该指针（tasks/lines/hy 的行形态）
+    expect(status.text).toContain(`  tasks/lines/hy  ${name}  in_progress`);
+    // 修复前：旧拼法只在 tasks/<name> 找 → 误报；修复后候选 ① 命中 → 不报
+    expect(status.text).not.toContain("pointer target missing");
+  });
+
+  it("指针 line:hy 但任务只在 tasks/lines/yt/ → 报 pointer target missing（review F1 反向）", async () => {
+    const { fx, pkg } = fixture();
+    // 任务在 yt 线目录，指针却声明 hy：候选 ①②（hy / 当前线 / 平铺）与 ③ 全部落空
+    const name = "12-11-cross-line";
+    const dir = join(fx.platform, ".nonllis", "tasks", "lines", "yt", name);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(
+      join(dir, "task.json"),
+      JSON.stringify({
+        name, title: "跨线任务", status: "in_progress", created_at: "2026-12-11",
+        completed_at: null, branch: "DMS/YT/main", parent: null, notes: "",
+      }) + "\n",
+      "utf8",
+    );
+    makeSessionPointer(fx, "s1", name, "hy");
+
+    const status = await runTaskActionRaw({ action: "status" }, polyWs(fx), pkg, fx.exec);
+    expect(status.ok).toBe(true);
+    if (!status.ok) return;
+    expect(status.text).toContain(`pointer target missing: session s1 → ${name} @ .`);
+  });
+
+  it("回归锚点：单仓 ws（无 repos）status 输出精确字节与既有形态一致", async () => {
+    // 用夹具但删掉 repos.json？不行——单仓锚点要用无 manifest 的目录。
+    // 直接手工搭最小单仓环境：纪律根 = 普通临时目录（非 git），status 应出 warning 行
+    const s = makeRoot();
+    cleanedDirs.push(s.root, s.packageRoot);
+    const ws = wsFor(s.root); // 只有 4 个字段，没有 line / repos / cwd
+    const status = await runTaskActionRaw({ action: "status" }, ws, s.packageRoot, notGitExec);
+    expect(status.ok).toBe(true);
+    if (!status.ok) return;
+    // 精确形态：无 repos: 段、tasks: (none)、anomalies: none、warning 行
+    expect(status.text).toBe(
+      [
+        "checkouts:",
+        "  main  n/a  n/a",
+        "tasks:",
+        "  (none)",
+        "pointers:",
+        "  (none)",
+        "anomalies:",
+        "  none",
+        "warning: not a git repository (worktree / tracked / history checks skipped)",
+      ].join("\n"),
+    );
+    expect(status.text).not.toContain("repos:");
   });
 });

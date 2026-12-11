@@ -19,7 +19,7 @@ import {
   renameSync,
   writeFileSync,
 } from "node:fs";
-import { isAbsolute, join, relative, resolve } from "node:path";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { writeFileAtomic } from "./atomic.ts";
 import { branch, dirtyCount } from "./git.ts";
 import type { ExecFn } from "./git.ts";
@@ -31,9 +31,19 @@ import {
   readOwnPointer,
   writeLegacyPointer,
   writeOwnPointer,
+  type LiveSessionPointer,
 } from "./pointers.ts";
 import { isValidTaskName } from "./task-name.ts";
-import { checkoutRelPath, listWorktrees, relativeCheckout, repoLevelActionError, type Workspace } from "./workspace.ts";
+import { loadReposConfig } from "./repos-config.ts";
+import {
+  canonicalPath,
+  checkoutRelPath,
+  listWorktrees,
+  relativeCheckout,
+  repoLevelActionError,
+  worktreeListOf,
+  type Workspace,
+} from "./workspace.ts";
 
 /** 项目内相对路径常量（design.md §2）。 */
 export const NONLLIS_DIR = ".nonllis";
@@ -255,6 +265,37 @@ export function taskRootsFor(ws: Workspace): { root: string; rel: string; line: 
 /** 按 taskRootsFor 的候选序映射出某个任务名的全部目录（调用方按序取第一个存在的）。 */
 export function taskDirsFor(ws: Workspace, name: string): string[] {
   return taskRootsFor(ws).map((candidate) => join(candidate.root, name));
+}
+
+/**
+ * doctor 的指针目标存在性检查（替换旧的单仓拼法）。
+ *
+ * 旧实现用 `taskDir(join(ws.repoRoot, pointer.checkout), task)` 单仓拼法找任务目录，
+ * 不看 `pointer.line`：polyrepo 有线会话写的指针（`line:"hy"`、任务在
+ * `tasks/lines/hy/<name>`）会被误报 `pointer target missing`。
+ *
+ * polyrepo（`ws.repos !== undefined`）按候选序找，任一存在即算命中：
+ * 1. 指针记录的线（`tasks/lines/<line>/<task>`）——指针自己声明了归属线，最可信；
+ * 2. `taskDirsFor` 的候选根（当前线目录 + 平铺）——指针没带 line / 带别的线时兜住；
+ * 3. 旧单仓拼法（repoRoot + checkout）——兼容改造前的旧指针文件。
+ *
+ * 单仓（`ws.repos === undefined`）走原拼法，行为逐字节不变（旧指针 line 为 null，
+ * 候选 2 在单仓下就是平铺根，与原拼法等价，但为保守起见单仓根本不进候选序）。
+ */
+function pointerTargetExists(ws: Workspace, pointer: LiveSessionPointer): boolean {
+  // LiveSessionPointer 保证 task 非 null（doctor 只遍历活指针）
+  const task: string = pointer.task;
+  if (ws.repos === undefined) {
+    // 单仓：沿用既有拼法，输出与行为都不变
+    return existsSync(taskDir(join(ws.repoRoot, pointer.checkout), task));
+  }
+  const candidates: string[] = [];
+  if (typeof pointer.line === "string") {
+    candidates.push(join(ws.checkoutRoot, TASKS_DIR, "lines", pointer.line, task));
+  }
+  candidates.push(...taskDirsFor(ws, task));
+  candidates.push(taskDir(join(ws.repoRoot, pointer.checkout), task));
+  return candidates.some((dir) => existsSync(dir));
 }
 
 /**
@@ -948,12 +989,16 @@ function collectWorkspaceTasks(ws: Workspace): { entries: TaskEntry[]; duplicate
   return { entries: [...byName.values()], duplicates };
 }
 
-/** 任务目录是否被 git 跟踪（`git ls-files --error-unmatch`）；非 git 返回 null。 */
-async function isTracked(exec: ExecFn, checkoutRoot: string, name: string): Promise<boolean | null> {
+/**
+ * 任务目录是否被 git 跟踪（`git ls-files --error-unmatch`）；非 git 返回 null。
+ * `relPath` 是任务目录相对 checkoutRoot 的路径：polyrepo 的线任务带 `lines/<line>/`
+ * 前缀；缺省（单仓 / 平铺）沿用既有 `.nonllis/tasks/<name>` 拼法，既有调用行为不变。
+ */
+async function isTracked(exec: ExecFn, checkoutRoot: string, name: string, relPath?: string): Promise<boolean | null> {
   try {
     const result = await exec(
       "git",
-      ["ls-files", "--error-unmatch", "--", `${TASKS_DIR}/${name}`],
+      ["ls-files", "--error-unmatch", "--", relPath ?? `${TASKS_DIR}/${name}`],
       { cwd: checkoutRoot, timeout: 3000 },
     );
     if (result.code === 0) {
@@ -1063,6 +1108,14 @@ function actionCurrent(ws: Workspace): ActionResult {
   return { ok: true, text: `${read.task.name} (${read.task.status}) ${read.task.title}` };
 }
 
+/**
+ * 任务目录相对 checkoutRoot 的 git 路径：线任务带 `lines/<line>/` 前缀（doctor 的
+ * tracked / untracked / 历史检查用）。单仓与平铺任务沿用既有 `.nonllis/tasks/<name>`。
+ */
+function taskRelPath(task: TaskEntry): string {
+  return task.line != null ? `${TASKS_DIR}/lines/${task.line}/${task.name}` : `${TASKS_DIR}/${task.name}`;
+}
+
 /** doctor 的 checkout 行。 */
 interface CheckoutRow {
   label: string;
@@ -1075,8 +1128,93 @@ interface CheckoutRow {
 }
 
 /**
+ * doctor 的 repos: 段（仅 polyrepo 调用，spec/polyrepo.md §doctor）。
+ *
+ * 每个成员仓一行：id（按最长 id 对齐，spec 样本里 backend 后两空格、frontend 后一空格）、
+ * 分支、linked worktree 数、cwd 命中的检出（* 前缀，相对纪律根的 posix 路径）。
+ * 降级口径（spec §错误矩阵增量）：
+ * - 主检出目录整个不在 → 行 `<id>  (missing)` + anomaly `repo dir missing: <id> (<rel>)`；
+ * - 线检出不在但主检出在（fallback）→ 行尾 ` (fallback)` + anomaly
+ *   `repo dir missing: <id> (<线检出 rel> of line <line>; showing main checkout)`——
+ *   manifest 读不到时退化为 `repo dir missing: <id> (<repo.rel>; showing main checkout for line <line>)`，
+ *   两者互斥：fallback 的定义就是「主检出在」，所以目录不存在永远走上一条；
+ * - 非 git（branch 与 worktree 列表都拿不到）→ `n/a worktrees`，不报异常——样本里
+ *   成员仓可能暂时没 clone，报异常会把 doctor 变成常驻噪音；
+ * - 成员仓主检出 detached 也不算异常（rev-parse 返回 "HEAD"，按注入 Repo: 行同口径显示 detached）。
+ */
+async function repoStatusLines(
+  ws: Workspace,
+  exec: ExecFn,
+  anomalies: string[],
+  warnings: string[],
+): Promise<string[]> {
+  const out: string[] = [];
+  const repos = ws.repos ?? [];
+  // id 列按最长 id 对齐（+1 保证相邻列至少一个空格），分支列上下对齐更好读
+  const idWidth = repos.length === 0 ? 1 : Math.max(...repos.map((repo) => repo.id.length)) + 1;
+  // fallback 的 anomaly 要写「线检出的相对路径」，但 RepoView 在回退时只记录主检出根，
+  // 所以从 manifest 反查 lines.dir 与该仓的线内 path；manifest 读不到就退化为只报线名。
+  const manifest = loadReposConfig(ws.checkoutRoot);
+  for (const repo of repos) {
+    const idCell = repo.id.padEnd(idWidth);
+    if (!existsSync(repo.root)) {
+      // 主检出目录不在：无从查询，行降级为 (missing) 并报 anomaly（错误矩阵增量）
+      out.push(`  ${idCell}(missing)`);
+      anomalies.push(`repo dir missing: ${repo.id} (${repo.rel})`);
+      continue;
+    }
+    const branchName = await branch(exec, repo.root);
+    const worktrees = await worktreeListOf(exec, repo.root);
+    // linked worktree 数 = porcelain 条目数 - 1（主检出不算）；空列表 = 查询失败（非 git 或命令失败）
+    const countText = worktrees.length === 0 ? "n/a worktrees" : `${worktrees.length - 1} worktrees`;
+    if (branchName !== null && worktrees.length === 0) {
+      // git 可用但 worktree 列表查询失败：数量已降级 n/a，再补一行 warning 说明查询本身失败
+      warnings.push(`worktree list failed for ${repo.id}`);
+    }
+    // detached 时 rev-parse 返回 "HEAD"（exit 0），显示 detached；查询失败显示 n/a
+    const branchText = branchName === "HEAD" ? "detached" : (branchName ?? "n/a");
+    // cwd 命中：cwd 落在该仓某个 worktree（含主检出）之下或与之相等 → * 标该检出
+    // 相对纪律根的 posix 路径。entry.path 来自 git 输出（macOS 上已是真实路径），
+    // 再过一遍 canonicalPath 兜底软链不一致的情况。
+    let hitText = "";
+    if (ws.cwd !== undefined) {
+      for (const entry of worktrees) {
+        const entryPath = canonicalPath(entry.path);
+        // 与 context.ts 的 Task: 尾注同口径：用 sep 拼分隔符（不硬编码 "/" 与 "\\" 两种写法）
+        if (ws.cwd === entryPath || ws.cwd.startsWith(entryPath + sep)) {
+          hitText = `  *${relativeCheckout(ws.checkoutRoot, entryPath)}`;
+          break;
+        }
+      }
+    }
+    let fallbackText = "";
+    if (repo.fallback) {
+      fallbackText = "  (fallback)";
+      // 与 actionList 同：duplicates/fallback 非空必然有线（repoViewsFor 只在有线时
+      // 标 fallback），所以直接非空断言，不做 "?" 投机兑底（原 else 分支不可达，已删）。
+      const line = ws.line!;
+      const linesCfg = manifest.ok ? manifest.config.lines : undefined;
+      const lineRepo = linesCfg?.repos.find((item) => item.id === repo.id);
+      const lineRel = linesCfg !== undefined && lineRepo !== undefined
+        ? `${linesCfg.dir}/${line}/${lineRepo.path}`
+        : null;
+      // manifest 可读 → 报线检出相对路径（lines/<line>/<path>）；读不到（配置在会话
+      // 启动后被破坏）→ 退化成 RepoView.rel（主检出根的相对路径）+ 线名，
+      // 不再输出语法不完整的「of line <line>」碎片（spec/polyrepo.md §doctor 两种形态）。
+      const where = lineRel !== null
+        ? `${lineRel} of line ${line}; showing main checkout`
+        : `${repo.rel}; showing main checkout for line ${line}`;
+      anomalies.push(`repo dir missing: ${repo.id} (${where})`);
+    }
+    out.push(`  ${idCell}${branchText}  ${countText}${hitText}${fallbackText}`);
+  }
+  return out;
+}
+
+/**
  * `status` —— 多 checkout 体检（prd R7）。
  * 四段：checkouts / tasks / pointers / anomalies；每段采集失败降级为 warning 行，整体仍 ok:true。
+ * polyrepo（ws.repos !== undefined）额外在 checkouts: 与 tasks: 之间插 repos: 段。
  */
 async function actionStatus(ws: Workspace, exec: ExecFn): Promise<ActionResult> {
   const warnings: string[] = [];
@@ -1085,6 +1223,11 @@ async function actionStatus(ws: Workspace, exec: ExecFn): Promise<ActionResult> 
   if (!isGit) {
     warnings.push("not a git repository (worktree / tracked / history checks skipped)");
   }
+  // polyrepo 唯一开关：ws.repos === undefined 即单仓。下面所有多仓分支都以它短路，
+  // 保证单仓的 status 输出逐字节不变（design.md §8 兼容性矩阵）。
+  const isPoly = ws.repos !== undefined;
+  // anomaly 收集提前声明：repos: 段（polyrepo）的成员仓缺失也要往里报。
+  const anomalies: string[] = [];
 
   // --- checkouts + tasks ---
   const paths = isGit
@@ -1098,10 +1241,15 @@ async function actionStatus(ws: Workspace, exec: ExecFn): Promise<ActionResult> 
     const entry = worktrees.find((item) => resolve(item.path) === resolve(path)) ?? null;
     const branchName = entry?.branch ?? (isGit ? await branch(exec, path) : null);
     const dirty = isGit ? await dirtyCount(exec, path) : null;
-    const tasks = readCheckoutTasks(path);
-    for (const task of tasks) {
-      const tracked = await isTracked(exec, path, task.name);
-      task.tracked = tracked === true;
+    // polyrepo 下 tasks: / anomalies: 两段改走 collectWorkspaceTasks（见下方 collected），
+    // 这里不再逐 checkout 扫任务——否则 tasks/ 一级的 lines 容器（无 task.json）会被当成
+    // broken 任务，doctor 全是噪音（review 确认必须修）。
+    const tasks = isPoly ? [] : readCheckoutTasks(path);
+    if (!isPoly) {
+      for (const task of tasks) {
+        const tracked = await isTracked(exec, path, task.name);
+        task.tracked = tracked === true;
+      }
     }
     rows.push({
       label: relativeCheckout(ws.repoRoot, path),
@@ -1124,8 +1272,34 @@ async function actionStatus(ws: Workspace, exec: ExecFn): Promise<ActionResult> 
     lines.push(`  ${display(row.label)}  ${branchText}  ${dirtyText}${nonllisText}`);
   }
 
+  // --- repos（仅 polyrepo）：成员仓视图一览（spec/polyrepo.md §doctor）---
+  // 为什么单列一段而不混进 checkouts:：成员仓与其线检出没有自己的 .nonllis/，不是 nonllis
+  // 的 checkout，混进 checkouts: 只是噪音（design.md §11 的取舍）。
+  if (isPoly) {
+    lines.push("repos:");
+    lines.push(...(await repoStatusLines(ws, exec, anomalies, warnings)));
+  }
+
+  // polyrepo 下任务散在 tasks/lines/<line>/（当前线）与 tasks/（平铺）两个候选根：
+  // 用多根收集替代逐 checkout 扫描（同名取第一个候选，线目录优先；lines 容器被跳过）。
+  const collected = isPoly ? collectWorkspaceTasks(ws) : null;
+
   lines.push("tasks:");
   let taskCount = 0;
+  if (collected !== null) {
+    for (const task of collected.entries) {
+      taskCount += 1;
+      // tracked 判定用任务的实际相对路径（线任务带 lines/<line>/ 前缀），否则 ls-files 永远查不中
+      const tracked = await isTracked(exec, ws.checkoutRoot, task.name, taskRelPath(task));
+      task.tracked = tracked === true;
+      const trackedText = !isGit ? "n/a" : task.tracked ? "tracked" : "untracked (!)";
+      const branchText = task.branch === null ? "-" : task.branch;
+      // 行首标注任务所在的候选根（线目录 / 平铺），与 list 的 [line] 标签同一信息
+      const rootLabel = task.line != null ? `tasks/lines/${task.line}` : "tasks";
+      lines.push(`  ${rootLabel}  ${task.name}  ${task.status}  ${trackedText}  ${branchText}`);
+    }
+  }
+  // 单仓路径原样：逐 checkout 渲染。polyrepo 下 rows[].tasks 恒空，此循环天然跳过。
   for (const row of rows) {
     for (const task of row.tasks) {
       taskCount += 1;
@@ -1154,7 +1328,6 @@ async function actionStatus(ws: Workspace, exec: ExecFn): Promise<ActionResult> 
   }
 
   // --- anomalies ---
-  const anomalies: string[] = [];
   const byName = new Map<string, { row: CheckoutRow; task: TaskEntry }[]>();
   for (const row of rows) {
     for (const task of row.tasks) {
@@ -1182,14 +1355,34 @@ async function actionStatus(ws: Workspace, exec: ExecFn): Promise<ActionResult> 
       `duplicate task dir: ${name} in ${copies.map((copy) => display(copy.row.label)).join(" and ")}; task.json differs: ${[...fields].join(", ") || "unknown"}`,
     );
   }
+  if (collected !== null) {
+    // polyrepo 的同名冲突：collectWorkspaceTasks 已按候选序判重（目录在即算，design.md §4.2）；
+    // 文案与 list 的 anomaly 同口径。duplicates 非空 ⇒ 有两个候选根 ⇒ ws.line 必是字符串。
+    for (const name of collected.duplicates) {
+      anomalies.push(`duplicate task dir: ${name} in tasks/lines/${ws.line!} and tasks`);
+    }
+  }
   const withoutPointer = new Set<string>();
-  for (const row of rows) {
-    for (const task of row.tasks) {
+  if (collected !== null) {
+    // polyrepo：untracked 路径直接写 git 相对路径（.nonllis/tasks/lines/<line>/<name>），
+    // 拿到报告的人可以原样喂给 git 命令
+    for (const task of collected.entries) {
       if (isGit && !task.tracked) {
-        anomalies.push(`untracked task dir: ${display(row.label)}/${TASKS_DIR}/${task.name}`);
+        anomalies.push(`untracked task dir: ${taskRelPath(task)}`);
       }
       if (task.status === "in_progress" && !pointers.some((entry) => entry.pointer.task === task.name)) {
         withoutPointer.add(task.name);
+      }
+    }
+  } else {
+    for (const row of rows) {
+      for (const task of row.tasks) {
+        if (isGit && !task.tracked) {
+          anomalies.push(`untracked task dir: ${display(row.label)}/${TASKS_DIR}/${task.name}`);
+        }
+        if (task.status === "in_progress" && !pointers.some((entry) => entry.pointer.task === task.name)) {
+          withoutPointer.add(task.name);
+        }
       }
     }
   }
@@ -1197,30 +1390,53 @@ async function actionStatus(ws: Workspace, exec: ExecFn): Promise<ActionResult> 
     anomalies.push(`in_progress without any pointer: ${name}`);
   }
   for (const entry of pointers) {
-    const dir = taskDir(join(ws.repoRoot, entry.pointer.checkout), entry.pointer.task);
-    if (!existsSync(dir)) {
+    // polyrepo 有线指针不能只按单仓拼法找（会误报），候选序见 pointerTargetExists
+    if (!pointerTargetExists(ws, entry.pointer)) {
       anomalies.push(`pointer target missing: session ${entry.key.slice(0, 8)} → ${entry.pointer.task} @ ${entry.pointer.checkout}`);
     }
   }
   if (isGit) {
-    for (const row of rows) {
-      for (const task of row.tasks) {
+    if (collected !== null) {
+      // polyrepo：历史检查在纪律根跑，路径含 lines/<line>/ 前缀
+      for (const task of collected.entries) {
         if (task.tracked) {
           continue;
         }
-        const rel = `${TASKS_DIR}/${task.name}`;
+        const rel = taskRelPath(task);
         let inHistory = false;
         try {
           const result = await exec("git", ["log", "--all", "--oneline", "--", rel], {
-            cwd: resolve(ws.repoRoot, row.label),
+            cwd: ws.checkoutRoot,
             timeout: 3000,
           });
           inHistory = result.code === 0 && result.stdout.trim() !== "";
         } catch {
-          warnings.push(`git log failed for ${display(row.label)}/${rel}`);
+          warnings.push(`git log failed for ${rel}`);
         }
         if (!inHistory) {
-          anomalies.push(`task dir not in any branch history: ${display(row.label)}/${rel}`);
+          anomalies.push(`task dir not in any branch history: ${rel}`);
+        }
+      }
+    } else {
+      for (const row of rows) {
+        for (const task of row.tasks) {
+          if (task.tracked) {
+            continue;
+          }
+          const rel = `${TASKS_DIR}/${task.name}`;
+          let inHistory = false;
+          try {
+            const result = await exec("git", ["log", "--all", "--oneline", "--", rel], {
+              cwd: resolve(ws.repoRoot, row.label),
+              timeout: 3000,
+            });
+            inHistory = result.code === 0 && result.stdout.trim() !== "";
+          } catch {
+            warnings.push(`git log failed for ${display(row.label)}/${rel}`);
+          }
+          if (!inHistory) {
+            anomalies.push(`task dir not in any branch history: ${display(row.label)}/${rel}`);
+          }
         }
       }
     }

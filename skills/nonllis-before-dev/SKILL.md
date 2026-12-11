@@ -19,7 +19,8 @@ description: "Only in projects with a .nonllis/ directory. Loads task context an
 2. 若存在 `.nonllis/tasks/<name>/design.md`：方案、模块边界、契约、取舍。这是"怎么做"的既定结论，不要自行另起方案。
 3. 读 `.nonllis/spec/index.md`，找到 **Pre-Development Checklist** 段。
 4. 把该段指向的规范文件逐个读完。**index 是指针不是目标**——只读 index 不读具体文件等于没读。
-5. 任务目录有 `research/*.md` 时一并读，里面常有前置调研的 file:line 结论。
+5. 注入里有 `Line:` 行（polyrepo 项目）：再读 `.nonllis/spec/lines/<line>/index.md`（若存在）——它覆盖 `shared/` 与平铺 spec 的同相对路径。任务目录在线下（`.nonllis/tasks/lines/<line>/<name>/`），别去平铺区找。
+6. 任务目录有 `research/*.md` 时一并读，里面常有前置调研的 file:line 结论。
 
 ## 非平凡任务：先声明变更边界
 
@@ -49,11 +50,13 @@ description: "Only in projects with a .nonllis/ directory. Loads task context an
 
 ## 完成标志
 
-本流程完成 = 阅读顺序五步全部读过 + （非平凡任务）变更边界已声明。此时才算准备好写代码；跳过阅读直接动手是违反工作流，不是节省时间。
+本流程完成 = 阅读顺序六步全部读过 + （非平凡任务）变更边界已声明。此时才算准备好写代码；跳过阅读直接动手是违反工作流，不是节省时间。
 
 多任务并存时只读当前**本会话**的 active 任务（注入的 `Task:` 行 / `nonllis_task current`；原始文件在 `.nonllis/RUNTIME/sessions/*.json`，读不到再退 `.nonllis/RUNTIME/active-task` 镜像）；不要把别的任务的产物当成约束。
 
 在 worktree 里工作时（注入的 `Checkout:` 行不是 `main`）：本 checkout 只做实现与提交，`archive` / `journal` 会被工具拒绝——那是仓库级动作，回到主 checkout 执行。
+
+在 polyrepo 项目里（注入的 `Repo <id>:` 行存在）：注入的 `Repo <id>:` 行告诉你每个成员仓的分支与脏文件；`(main checkout fallback)` 表示这条线的检出目录不存在，此刻看到的是主检出——动手前先向用户确认是不是漏了 `line.sh add`。任务目录恒在纪律根，不随成员仓分支流转；派发 worker 时在 task 首行 `Active task:` 之后再加一行 `Code root: <纪律根>/lines/<line>/<repoId>`（按你要改的仓选）；行带 `(main checkout fallback)` 时线目录不存在，`Code root` 改用主检出路径 `<纪律根>/<manifest 里该仓的 path>`。
 
 项目有 `.nonllis/worktree.json` 时，worktree 的建/合/拆不要手工做：开工前 `nonllis_worktree up`（它会把任务目录搬进新 worktree 并清掉本会话指针），收口时在主 checkout `nonllis_worktree merge`，拆掉时 `nonllis_worktree down`。只读诊断用 `nonllis_worktree status`（配置/装配问题）与 `nonllis_task status`（任务与指针问题），两者回答的问题不同。
 

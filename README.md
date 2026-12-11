@@ -26,12 +26,14 @@ pi install ~/Projects/nonllis        # 或 pi install git:github.com/Nondirectio
 - 状态分作用域：任务目录与 spec 随分支；会话指针、`active-task` 镜像、`archive/`、`journal` 属仓库（主 checkout）。
 - git worktree：`git worktree list --porcelain` 首条 = 主工作树（`repoRoot`）；`archive` / `journal` 在 worktree 里会被拒绝。
 - 旧项目零迁移：`RUNTIME/active-task` 旧格式继续可读；非 git 项目行为与单根时代一致。
+- **polyrepo（纪律根 + 多个独立 git 成员仓 + 客户线）**：纪律根下放 `.nonllis/repos.json` 即启用，文件缺失 = 单仓模式（删文件即回滚）。线身份由 `NONLLIS_LINE` > cwd（`lines/<line>/…`）> 无线 推断；有线时任务落 `tasks/lines/<line>/`。契约见 `.nonllis/spec/polyrepo.md`。
 
 ## 文档
 
 - 设计与模块边界：`docs/design.md`
 - 默认工作流：`workflow.md`（项目可用 `.nonllis/workflow.md` 覆盖，`workflow.local.md` 追加）
 - worktree 契约与错误矩阵：`.nonllis/spec/worktree.md`（本仓库自身的 spec 示例）
+- polyrepo 契约：`.nonllis/spec/polyrepo.md`
 
 ## 开发
 

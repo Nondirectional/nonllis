@@ -183,6 +183,16 @@ repos:
 
 每行：id、主检出分支（detached → `detached`）、linked worktree 数、cwd 命中的检出相对路径。成员仓目录缺失 → 行写 `backend  (missing)`，并记 anomaly `repo dir missing: backend (<rel>)`。成员仓主检出 detached **不算异常**（样本常态）；成员仓非 git 不报异常。`checkouts:` / `tasks:` / `pointers:` / `anomalies:` 段保持根仓视角语义，不混入成员仓 worktree。
 
+行与 anomaly 的完整降级形态（文案逐字与实现一致）：
+
+- 行尾 ` (fallback)`：线检出目录缺失、主检出仍在；对应 anomaly 两种形态——manifest 可读 →
+  `repo dir missing: <id> (<lines.dir>/<line>/<path> of line <line>; showing main checkout)`；
+  manifest 不可读（退化）→ `repo dir missing: <id> (<rel>; showing main checkout for line <line>)`
+  （`<rel>` 为 RepoView.rel，即主检出根相对纪律根的 posix 路径）；
+- `n/a worktrees`：成员仓非 git 或 `git worktree list` 失败（后者另出 `warning: worktree list failed for <id>`）；`0 worktrees`：只有主检出；
+- anomaly `repo dir missing: <id> (<rel>)`：主检出也不在（行写 `(missing)`，与 fallback 互斥）；
+- anomaly `pointer target missing` 的候选序（任一存在即不报）：① 指针带 `line` → `tasks/lines/<line>/<task>`；② `taskDirsFor` 候选根（当前线目录 + 平铺）；③ 既有单仓拼法 `repoRoot/<checkout>` + `tasks/<task>`。单仓分支沿用 ③，不进候选序。
+
 ## journal 跨仓 oid
 
 `ws.repos` 存在时，oid 解析对 `[ws.checkoutRoot, ...ws.repos.map(r => r.root)]` 逐个尝试 `commitSubject`，**任一命中即通过**，证据表记 `{oid, subject, repo: id | null}`；全部失败才报错（错误文案列出尝试过的仓）。`Git Commits` 表每行追加 ` @<repoId>` 后缀（纪律根命中时不加）。
@@ -209,6 +219,7 @@ repos:
 | 成员仓非 git | `Repo:` 行 `n/a`；不报异常 |
 | 同名任务在两个候选根 | `start`/`archive`/`finish` 拒绝并列两条路径；`list` 报 anomaly |
 | cwd 不在纪律根之下（如在 `~/` 启动却指向别处） | `resolveLine` 走不到 cwd 分支（相对路径以 `..` 开头）→ 无线 |
+| journal 的 oid 在纪律根与所有成员仓都解析不了 | `Cannot resolve commit <oid>: git show failed or commit not found in <tried>. Nothing was written.`（`<tried>` = `.` + 各成员仓主检出 rel） |
 
 ## Why
 

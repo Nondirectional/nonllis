@@ -26,7 +26,8 @@ nonllis/                               ← ~/Projects/nonllis，pi install ~/Pro
 │       ├── workflow.ts                 ← workflow.md 定位与 [workflow-state:*] 解析
 │       ├── tasks.ts                    ← 任务 CRUD、指针读取、归档、status doctor
 │       ├── pointers.ts                 ← 仓库级 + 会话级 active 指针（RUNTIME/sessions/*.json + 镜像）
-│       ├── workspace.ts                ← 双根解析（checkoutRoot / repoRoot / isWorktree / sessionKey）
+│       ├── workspace.ts                ← 双根解析（checkoutRoot / repoRoot / isWorktree / sessionKey）+ polyrepo 视图（cwd / line / repos）
+│       ├── repos-config.ts            ← .nonllis/repos.json 解析与校验（polyrepo 开关，叶模块）
 │       ├── worktree.ts                 ← nonllis_worktree：up / merge / down / status
 │       ├── worktree-config.ts          ← .nonllis/worktree.json 解析、校验、模板渲染
 │       ├── journal.ts                  ← journal 追加、轮转、index.md 区块
@@ -53,6 +54,7 @@ nonllis/                               ← ~/Projects/nonllis，pi install ~/Pro
 │   ├── prd.md / design.md / design-notes.md / research/
 └── test/
     ├── unit/                           ← vitest：解析器、task/journal 纯函数
+    ├── fixtures/                       ← polyrepo 夹具（临时目录里搭根仓 + 成员仓 + 线检出）
     └── probe/                          ← design-notes 的探针脚本（回归用）
 ```
 
@@ -95,10 +97,12 @@ nonllis/                               ← ~/Projects/nonllis，pi install ~/Pro
 .nonllis/
 ├── workflow.md                 ← 可选：整体覆盖默认
 ├── workflow.local.md           ← 可选：追加项目特例
+├── repos.json                  ← 可选：polyrepo 声明（纪律根 + 多成员仓 + 客户线），缺失 = 单仓；见 .nonllis/spec/polyrepo.md
 ├── spec/
 │   ├── index.md                ← Pre-Dev Checklist + Quality Check
 │   └── *.md                    ← 项目规范
 ├── tasks/
+│   ├── lines/<line>/MM-DD-slug/  ← 有线时的任务落点（polyrepo，见 spec/polyrepo.md）
 │   ├── MM-DD-slug/
 │   │   ├── task.json
 │   │   ├── prd.md
@@ -130,6 +134,8 @@ nonllis/                               ← ~/Projects/nonllis，pi install ~/Pro
 - 目录名规则：`MM-DD-slug`，`MM-DD` 取本地日期，`slug` 为 `[a-z0-9-]+`，由 title 生成或调用方指定。
 - 根目录定位：从 `ctx.cwd` 向上找第一个含 `.nonllis/` 的目录（以目录存在为准，不看 `.pi`，避免撞全局配置——沿用 Trellis 的教训 `index.ts.txt:973-976`）。
 
+**polyrepo（任务 12-11-polyrepo-support）**：`Workspace` 新增可选字段 `cwd / line / lineSource / repos / configError / lineWarning`。全部可选是为了让 `fallbackWorkspace` / `resolveWorkspace` 的既有 return 与测试里的 `wsFor()` 字面量一个不改——单仓项目零退化。新入口 `resolvePolyWorkspace` 先跑既有 `resolveWorkspace`（根仓仍是 RUNTIME / journal 的家），再叠加 manifest；无 manifest 时与 `resolveWorkspace` 只差一个 `cwd`（总回滚点：删 `repos.json` 即回单仓）。schema、线判据、注入行形态、错误文案的逐字契约见 `.nonllis/spec/polyrepo.md`。
+
 ### task.json（字段顺序固定，写盘时 2 空格缩进 + 尾随换行）
 
 ```json
@@ -144,6 +150,8 @@ nonllis/                               ← ~/Projects/nonllis，pi install ~/Pro
   "notes": ""
 }
 ```
+
+polyrepo 且有线时，`notes` 之后多一个可选键 `"line": "<line>"`（任务所在的线；平铺任务与单仓项目没有这个键，字节不变）。
 
 | 字段 | 类型 | 写入时机 | 说明 |
 |---|---|---|---|
@@ -247,8 +255,24 @@ Workflow: package default | .nonllis/workflow.md
 
 `Checkout:` 是固定第一行的**事实行**：注入告诉模型「我在哪个工作区」，收口纪律则由 `archive`/`journal` 的代码守卫兜底（见 §3.5）。
 
+polyrepo 形态（纪律根下有 `.nonllis/repos.json` 时；逐字契约见 `.nonllis/spec/polyrepo.md` §注入契约）：
+
+```
+Checkout: main
+Line: hy (from cwd)                                  ← 新增，Checkout 之后
+Repo backend: DMS/HY/main | dirty: 20 paths          ← 替代 Branch 行，每仓一行，按 manifest 顺序
+Repo frontend: dev/stand-alone-obio | dirty: 5 paths
+Journal: .nonllis/workspace/non/journal-<N>.md (<lines> lines, <sessions> sessions in this part)
+Spec index: .nonllis/spec/index.md
+Spec layers: .nonllis/spec/shared/** → .nonllis/spec/lines/hy/**   ← 仅当 spec/lines/<line> 存在
+Workflow: package default
+```
+
+单仓形态逐字节不变：无 `repos.json` 时仍走上面 5 行的既有代码路径（删 `repos.json` 即回滚）。
+
 构造规则：
 - 文本**只由盘上状态决定**，同一状态字节一致；不含时间戳、随机值。
+- state 段的 polyrepo 增量：`configError`（manifest 非法）→ 整段替换为 `[nonllis-warning]`（见下）；`lineWarning`（env 指向不存在的线目录）→ 只在段**首行**加 `Line ignored: …`；`Others:` 行的线标签（`12-10-x (in_progress, main, hy)`）来自该任务自己的 `task.json.line`，不是本会话的线，任务无 `line` 字段时不加标签。
 - 读取失败（文件缺失/JSON 损坏）→ section 文本为 `<nonllis-warning>` 段，说明哪个文件、什么问题、建议命令。
 - workflow.md 缺当前 status 的块 → `Next:` 行写 `[missing workflow-state:<status> block in <file>]`，其余照常。
 
@@ -276,7 +300,7 @@ parameters: Type.Object({
 
 | action | 行为 | 返回 `content[0].text` |
 |---|---|---|
-| `create` | 生成 `MM-DD-slug`；目录已存在 → 错误；写 task.json(status=planning) + prd.md 模板；写本会话指针 + 镜像 | `Created .nonllis/tasks/<name>` + 下一步提示（brainstorm） |
+| `create` | 生成 `MM-DD-slug`；目录已存在 → 错误；写 task.json(status=planning) + prd.md 模板；写本会话指针 + 镜像。polyrepo 有线时落 `tasks/lines/<line>/` | `Created .nonllis/tasks/<name>`（有线时 `tasks/lines/<line>/<name>`）+ 下一步提示（brainstorm） |
 | `start` | 校验 prd 非空壳 → status=in_progress、branch；写本会话指针。**收养**：status 已 `in_progress` 但本会话无指针 → 只写指针，返回 `Adopted <name>`（不覆写 task.json.branch；branch 不一致给 `Branch note:`；别人也持有 → `Note: also active in session <key8>`） | `Started <name>` / `Adopted <name>` |
 | `finish` | 清本会话指针（写墓碑，防回退到镜像）；仅当指向 name 或省略 name | `Finished <name>` |
 | `archive` | **只在主 checkout**（`isWorktree` → 拒绝：给当前分支、主 checkout 路径，并用 `git ls-files` 区分「任务目录已提交/未提交」两种条件行）；status=completed、completed_at；移入 `archive/YYYY-MM/`；清所有指向它的会话指针。目录只在某个 worktree → 提示先合流，不搬副本 | `Archived <name> → archive/YYYY-MM/<name>` |
@@ -542,6 +566,14 @@ Implementation allowed. Dispatch worker via acp_delegate with the Active task pr
 | `up` 分支已存在 | `ok:false`，要求换 slug 或先删分支；不自动复用分支 |
 | `down` 时任务目录在 worktree 未提交 | `ok:false`（down 会删掉它）；提交/合流或 `force` 才继续 |
 | `down` 后分支是否还在 | nonllis 不删分支，只报告现状（删分支是项目脚本的保险丝） |
+| `repos.json` 缺失 | 单仓模式，无任何提示 |
+| `repos.json` 非法 | 单仓模式 + state 段 `[nonllis-warning] repos.json is invalid: …` |
+| `NONLLIS_LINE` 指向不存在的线目录 | 视为无线 + state 段首行 `Line ignored: …`（不回退 cwd） |
+| 成员仓目录缺失 | 视图 `fallback:true`；注入行尾 `(main checkout fallback)`；doctor 报 anomaly |
+| 成员仓非 git | `Repo:` 行 `n/a`；不报异常 |
+| 同名任务在两个候选根 | `start`/`archive`/`finish` 拒绝并列两条路径；`list` 报 anomaly |
+| cwd 不在纪律根之下（如在 `~/` 启动却指向别处） | `resolveLine` 走不到 cwd 分支（相对路径以 `..` 开头）→ 无线 |
+| journal 的 oid 在纪律根与所有成员仓都解析不了 | `Cannot resolve commit <oid>: git show failed or commit not found in <tried>. Nothing was written.`（`<tried>` = `.` + 各成员仓主检出 rel） |
 
 ## 10. 测试策略
 

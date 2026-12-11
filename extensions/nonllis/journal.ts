@@ -12,7 +12,7 @@
  */
 
 import { existsSync, readFileSync, readdirSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { branch, commitSubject, type ExecFn } from "./git.ts";
 import {
   isValidTaskName,
@@ -23,7 +23,8 @@ import {
   writeFileAtomic,
   localDate,
 } from "./tasks.ts";
-import { repoLevelActionError, type Workspace } from "./workspace.ts";
+import { repoLevelActionError, relativeCheckout, type Workspace } from "./workspace.ts";
+import { loadReposConfig } from "./repos-config.ts";
 
 /** journal 条目参数：tool schema 与命令行解析后都归一成这个形状。 */
 export interface JournalParams {
@@ -157,9 +158,39 @@ function resolveNextSession(dir: string, files: { file: string; n: number }[]): 
 // ---------------------------------------------------------------------------
 
 /**
+ * journal 的 commit 证据：单仓只有 oid + subject；polyrepo（ws.repos 存在）多记 repo，
+ * 纪律根命中为 null、成员仓命中为仓 id，供 Git Commits 表标注 @<repoId>。
+ */
+type CommitEvidence = { oid: string; subject: string; repo?: string | null };
+
+/**
+ * 解析 oid 并返回（subject, 命中仓 id 或 null）。
+ *
+ * polyrepo：按 [checkoutRoot, ...members] 顺序逐仓 commitSubject，第一个命中即返回。
+ * 提交只存在于一个仓里，顺序无碰撞风险；返回 dir 是为了错误文案能列出尝试过的仓。
+ * 单仓：行为与原实现完全一致 —— dir = [checkoutRoot]，repo 恒为 null（不带 @ 后缀）。
+ */
+async function resolveCommitEvidence(
+  exec: ExecFn,
+  oid: string,
+  dirs: { dir: string; repo: string | null }[],
+): Promise<{ subject: string; repo: string | null } | null> {
+  for (const { dir, repo } of dirs) {
+    const subject = await commitSubject(exec, dir, oid);
+    if (subject !== null) {
+      return { subject, repo };
+    }
+  }
+  return null;
+}
+
+/**
  * 渲染一条 journal 条目（与 Trellis generate_session_content 同构，design.md §4）：
  * Session N / marker / Date / Task / Branch / Summary / Decisions（可选）/
  * Git Commits / Testing（可选）/ Status / Next Steps（可选）。
+ *
+ * evidence 带 repo 时（polyrepo）subject 后追加 ` @<repoId>`；repo 为 null/缺省（单仓，
+ * 或 polyrepo 里命中纪律根）时行尾保持原样 —— 单仓字节不变由这一处保证。
  */
 function renderEntry(params: {
   session: number;
@@ -168,7 +199,7 @@ function renderEntry(params: {
   task: string;
   branch: string | null;
   summary: string;
-  evidence: { oid: string; subject: string }[];
+  evidence: CommitEvidence[];
   decisions?: string[];
   tests?: string[];
   next?: string[];
@@ -179,7 +210,10 @@ function renderEntry(params: {
       : [
           "| Hash | Message |",
           "|------|---------|",
-          ...params.evidence.map((e) => `| \`${e.oid}\` | ${escapeMarkdownCell(e.subject)} |`),
+          ...params.evidence.map((e) => {
+            const suffix = e.repo != null ? ` @${e.repo}` : "";
+            return `| \`${e.oid}\` | ${escapeMarkdownCell(e.subject)}${suffix} |`;
+          }),
         ].join("\n");
 
   const branchLine = params.branch === null ? "" : `\n**Branch**: \`${params.branch}\``;
@@ -529,19 +563,51 @@ export async function runJournal(params: JournalParams, ws: Workspace, exec: Exe
 
   // --- 1) commit 证据：先全部解析成功，才允许动盘（design.md §4）---
   const date = localDate();
-  const evidence: { oid: string; subject: string }[] = [];
+  const evidence: CommitEvidence[] = [];
+  // polyrepo（ws.repos 存在）：oid 按 [纪律根, ...成员仓] 顺序逐仓尝试，任一命中即通过。
+  // 提交只会存在于其中一个仓里，顺序无碰撞风险。单仓 dirs 只有一项，行为与原实现相同。
+  const memberRepos = ws.repos ?? [];
+  const commitDirs = [
+    { dir: root, repo: null as string | null },
+    ...memberRepos.map((repo) => ({ dir: repo.root, repo: repo.id })),
+  ];
   if (params.commits !== undefined && params.commits.trim() !== "") {
     for (const token of params.commits.split(",")) {
       const oid = token.trim();
       if (oid === "") continue;
-      const subject = await commitSubject(exec, root, oid);
-      if (subject === null) {
+      const hit = await resolveCommitEvidence(exec, oid, commitDirs);
+      if (hit === null) {
+        // 单仓（ws.repos === undefined）：文案逐字保持既有形态（无 "in ." 字样，既有
+        // journal 用例按子串断言）。polyrepo 才列出试过的仓：纪律根记 "."（相对纪律根
+        // 就是自己），成员仓记相对纪律根的 posix 路径（spec §journal 跨仓 oid）。
+        // 仓标签取**主检出** rel 而不是 RepoView.rel：有线时后者指向线检出
+        // （lines/hy/backend），而错误文案要让人知道「该去哪个仓补提交」，仓的身份由
+        // 主检出路径表达（spec 样本形态即 `., backend, frontend`）。主检出根从 manifest
+        // 反推（root + path 的合成规则与 repoViewsFor 一致）；manifest 读不到（配置在
+        // 会话启动后被破坏）时退化为 RepoView.rel，不阻塞报错。
+        if (ws.repos !== undefined) {
+          const manifest = loadReposConfig(root);
+          const labels = ws.repos.map((repo, index) => {
+            if (manifest.ok) {
+              const entry = manifest.config.repos[index];
+              if (entry !== undefined) {
+                return relativeCheckout(root, resolve(root, manifest.config.root, entry.path));
+              }
+            }
+            return relativeCheckout(root, repo.root);
+          });
+          const tried = [".", ...labels].join(", ");
+          return {
+            ok: false,
+            error: `Cannot resolve commit ${oid}: git show failed or commit not found in ${tried}. Nothing was written.`,
+          };
+        }
         return {
           ok: false,
           error: `Cannot resolve commit ${oid}: git show failed or commit not found. Nothing was written.`,
         };
       }
-      evidence.push({ oid, subject });
+      evidence.push({ oid, subject: hit.subject, repo: hit.repo });
     }
   }
 

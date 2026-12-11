@@ -20,6 +20,7 @@ description: "Only in projects with a .nonllis/ directory. Captures lessons, con
 1. **学到了什么**：具体说，它防止什么问题发生？
 2. **未来会话需要吗**：理解代码行为 / 维护扩展 / 避免重蹈覆辙 → 要写；纯一次性的实现细节 → 不写。
 3. **写到哪个文件**：读 `.nonllis/spec/index.md` 找对应主题文件；没有合适文件就新建一个，并在 index.md 登记（放进 Pre-Development Checklist 或 Quality Check 中对应的一段）。
+   - polyrepo 项目（注入有 `Line:` 行）：**客户差异**（只有这条线这样）写 `.nonllis/spec/lines/<line>/`；**同步债**（别的线也该有）写 `.nonllis/spec/shared/`；拿不准按同步债处理。平铺的 `spec/*.md` 是 legacy，新内容不要再往那里放。
 4. **写入并登记**。即使最终结论是"无需更新"，也要走完这一遍判断——这是流程的一部分，不是可选项。
 
 ## 写什么：可执行契约优先
