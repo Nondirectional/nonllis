@@ -4,10 +4,14 @@
  */
 
 import { afterEach, describe, expect, it } from "vitest";
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { runInit } from "../../extensions/nonllis/init.ts";
+import { runInit, managedBlockContent, type ReposManifestInput } from "../../extensions/nonllis/init.ts";
+import { loadReposConfig, validateReposConfig } from "../../extensions/nonllis/repos-config.ts";
+import { resolvePolyWorkspace } from "../../extensions/nonllis/workspace.ts";
+import { DEFAULT_REPOS_JSON, makePolyrepo } from "../fixtures/polyrepo.ts";
 
 /** 每个用例独立的临时项目根 + 假 package 根（带三份模板）。 */
 function makeRoots(): { root: string; packageRoot: string } {
@@ -279,5 +283,234 @@ describe("runInit", () => {
     expect(again.ok).toBe(true);
     const stable = readFileSync(join(root, "AGENTS.md"), "utf8");
     expect(stable).toBe(updated);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// polyrepo：repos 参数（任务 12-11-polyrepo-p2-init，design.md §6）
+// ---------------------------------------------------------------------------
+
+// 夹具要跑真 git（init / worktree add），无 git 环境整体跳过，与 workspace.test.ts 同款守卫。
+const GIT_AVAILABLE = spawnSync("git", ["--version"]).status === 0;
+
+/** 单仓模式下的标准块（runInit(undefined) 创建 AGENTS.md 后读回的内容，零退化护栏的期望值）。 */
+function readAgentsBlock(root: string): string {
+  return readFileSync(join(root, "AGENTS.md"), "utf8");
+}
+
+describe("polyrepo：repos 参数", () => {
+  /** 独立临时目录（夹具要求已 realpath），登记到全局 afterEach 清理队列。 */
+  function makeTmp(): string {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), "nonllis-test-init-poly-")));
+    cleanedDirs.push(dir);
+    return dir;
+  }
+
+  // 与 test/fixtures/polyrepo.ts 的 DEFAULT_REPOS_JSON 同形的 init 参数（manifest 的生成源头）。
+  // 显式标 ReposManifestInput：不用 as const，避免 readonly 数组赋给可变数组参数的类型摩擦。
+  const REPOS_INPUT: ReposManifestInput = {
+    repos: [
+      { id: "backend", path: "backend", label: "后端" },
+      { id: "frontend", path: "frontend", label: "前端" },
+    ],
+    lines: { dir: "lines", env: "NONLLIS_LINE" },
+  };
+
+  it("完整 repos + lines → 生成规范化 manifest（root '.'、label 保留、lines 三键齐全、lines.repos 两条）", async () => {
+    const { root, packageRoot } = makeRoots();
+    cleanedDirs.push(root, packageRoot);
+
+    const result = await runInit(root, packageRoot, { repos: { ...REPOS_INPUT, lines: { ...REPOS_INPUT.lines } } });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.created).toContain(".nonllis/repos.json");
+
+    // init 参数里没有 root（manifest 的 root 缺省 "."，规范化后补齐）；盘上内容 =
+    // validateReposConfig 的规范化 config（键序即其实现），不是用户原始参数
+    const expected = {
+      root: ".",
+      repos: [
+        { id: "backend", path: "backend", label: "后端" },
+        { id: "frontend", path: "frontend", label: "前端" },
+      ],
+      lines: {
+        dir: "lines",
+        env: "NONLLIS_LINE",
+        repos: [
+          { id: "backend", path: "backend" },
+          { id: "frontend", path: "frontend" },
+        ],
+      },
+    };
+    expect(readFileSync(join(root, ".nonllis", "repos.json"), "utf8")).toBe(`${JSON.stringify(expected, null, 2)}\n`);
+  });
+
+  it("lines 省略 → manifest 无 lines 键（多仓但无线）", async () => {
+    const { root, packageRoot } = makeRoots();
+    cleanedDirs.push(root, packageRoot);
+
+    const result = await runInit(root, packageRoot, { repos: { repos: [{ id: "backend", path: "backend" }] } });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    const manifest = JSON.parse(readFileSync(join(root, ".nonllis", "repos.json"), "utf8")) as Record<string, unknown>;
+    expect(manifest).toEqual({
+      root: ".",
+      repos: [{ id: "backend", path: "backend", label: "backend" }],
+    });
+    expect(manifest.lines).toBeUndefined();
+  });
+
+  it("lines 只传 {} → dir 补 'lines'、repos 补全部成员仓且 path 回填", async () => {
+    const { root, packageRoot } = makeRoots();
+    cleanedDirs.push(root, packageRoot);
+
+    const result = await runInit(root, packageRoot, {
+      repos: { repos: REPOS_INPUT.repos.map((r) => ({ ...r })), lines: {} },
+    });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    // lines.repos 缺省 = 全部成员仓（init 是生成器，缺省全在线内是样本结构的常态）；
+    // path 省略回填为同 id 成员仓的 path；lines.dir 缺省 "lines"；env 省略 → 不生成键。
+    const manifest = JSON.parse(readFileSync(join(root, ".nonllis", "repos.json"), "utf8")) as Record<string, unknown>;
+    expect(manifest).toEqual({
+      root: ".",
+      repos: [
+        { id: "backend", path: "backend", label: "后端" },
+        { id: "frontend", path: "frontend", label: "前端" },
+      ],
+      lines: {
+        dir: "lines",
+        repos: [
+          { id: "backend", path: "backend" },
+          { id: "frontend", path: "frontend" },
+        ],
+      },
+    });
+  });
+
+  it("非法参数（id 大写 / lines.repos 引用未声明 id）→ ok:false 透传文案且零写盘", async () => {
+    const { root, packageRoot } = makeRoots();
+    cleanedDirs.push(root, packageRoot);
+
+    // id 大写：文案与 repos-config.test.ts 的错误矩阵逐字一致（校验复用，不另写一套）
+    const badId = await runInit(root, packageRoot, { repos: { repos: [{ id: "Backend", path: "backend" }] } });
+    expect(badId).toEqual({ ok: false, error: "repos.json: repos[0].id must match ^[a-z0-9-]+$" });
+
+    // lines.repos 引用未声明 id：同理透传
+    const badRef = await runInit(root, packageRoot, {
+      repos: { repos: [{ id: "backend", path: "backend" }], lines: { repos: [{ id: "frontend" }] } },
+    });
+    expect(badRef).toEqual({
+      ok: false,
+      error: 'repos.json: lines.repos[0].id "frontend" is not declared in repos',
+    });
+
+    // 零写盘（M6 同门）：.nonllis/ 目录和 AGENTS.md 都不存在，一个字节都没动
+    expect(existsSync(join(root, ".nonllis"))).toBe(false);
+    expect(existsSync(join(root, "AGENTS.md"))).toBe(false);
+  });
+
+  it("幂等：repos.json 已存在 → 列入 skipped 不覆盖，文件字节不变", async () => {
+    const { root, packageRoot } = makeRoots();
+    cleanedDirs.push(root, packageRoot);
+
+    const first = await runInit(root, packageRoot, { repos: { ...REPOS_INPUT, lines: { ...REPOS_INPUT.lines } } });
+    expect(first.ok).toBe(true);
+    const before = readFileSync(join(root, ".nonllis", "repos.json"), "utf8");
+
+    // 第二次跑：repos.json 已存在 → skipped（与 init 既有「不覆盖」原则一致，
+    // 用户手改过的 manifest 不被工具静默重置）
+    const second = await runInit(root, packageRoot, { repos: { ...REPOS_INPUT, lines: { ...REPOS_INPUT.lines } } });
+    expect(second.ok).toBe(true);
+    if (!second.ok) return;
+    expect(second.created).toEqual([]);
+    expect(second.skipped).toContain(".nonllis/repos.json");
+    expect(readFileSync(join(root, ".nonllis", "repos.json"), "utf8")).toBe(before);
+  });
+
+  it("不传 repos → 不创建 repos.json，AGENTS.md 块与既有单仓用例字节一致", async () => {
+    const { root, packageRoot } = makeRoots();
+    cleanedDirs.push(root, packageRoot);
+
+    const result = await runInit(root, packageRoot);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.created).not.toContain(".nonllis/repos.json");
+    expect(existsSync(join(root, ".nonllis", "repos.json"))).toBe(false);
+
+    // 零退化护栏：与既有单仓用例（空目录全量创建）的 AGENTS.md 期望字符串逐字节一致。
+    // 这里读回是「块 + 尾换行」，与既有用例断言的 trim 后形态等价，这里用整文件字节断言。
+    expect(readAgentsBlock(root)).toBe(`${managedBlockContent()}\n`);
+  });
+
+  it(
+    "夹具端到端：init 生成 manifest 后 loadReposConfig 读回 ok:true，线检出解析 line hy / 两仓",
+    { skip: !GIT_AVAILABLE },
+    async () => {
+      // 假包根（含三份模板）：夹具只搭 git 结构不搭模板，init 的骨架模板仍要由 makeRoots 提供
+      const { packageRoot } = makeRoots();
+      const fx = makePolyrepo(makeTmp(), { withReposJson: false });
+
+      const result = await runInit(fx.platform, packageRoot, { repos: { ...REPOS_INPUT, lines: { ...REPOS_INPUT.lines } } });
+      expect(result.ok).toBe(true);
+      if (!result.ok) return;
+      expect(result.created).toContain(".nonllis/repos.json");
+
+      // init 生成物与手写 manifest（经 validateReposConfig）完全等价——两条入口同一张盘上契约
+      const fromInit = loadReposConfig(fx.platform);
+      expect(fromInit.ok).toBe(true);
+      const handwritten = validateReposConfig(DEFAULT_REPOS_JSON, fx.platform);
+      expect(handwritten.ok).toBe(true);
+      if (fromInit.ok && handwritten.ok) expect(fromInit.config).toEqual(handwritten.config);
+
+      // 线检出下解析：cwd 推断出线 hy，成员仓视图两仓都指向线内检出
+      const ws = await resolvePolyWorkspace(fx.exec, fx.platform, fx.lineRepo("hy", "backend"), "s1", {});
+      expect(ws.line).toBe("hy");
+      expect(ws.repos).toHaveLength(2);
+    },
+  );
+
+  // F1 回归（12-11-polyrepo-p2-init 缺陷修正）：块与盘上 manifest 同源——无参重跑读盘上
+  // repos.json 的形态，不能把已有 polyrepo 块降级回单仓块。
+  it("无参重跑：已有 polyrepo 块按盘上 manifest 重写，- Repos: 行保留且 repos.json 不动", async () => {
+    const { root, packageRoot } = makeRoots();
+    cleanedDirs.push(root, packageRoot);
+
+    // 第一次：显式传 2 仓 + lines，写入 manifest 与 polyrepo 块
+    const first = await runInit(root, packageRoot, { repos: { ...REPOS_INPUT, lines: { ...REPOS_INPUT.lines } } });
+    expect(first.ok).toBe(true);
+    const manifestBefore = readFileSync(join(root, ".nonllis", "repos.json"), "utf8");
+
+    // 第二次：模型照 prompt 无参调用（幂等重跑）。修复前的行为是把块换成单仓形态，
+    // `- Repos:` 行消失；修复后块按盘上 manifest 重写，行仍在。
+    const second = await runInit(root, packageRoot);
+    expect(second.ok).toBe(true);
+    if (!second.ok) return;
+    expect(readAgentsBlock(root)).toContain(
+      "- Repos: .nonllis/repos.json — 2 repo(s); line from cwd under lines/ or NONLLIS_LINE.",
+    );
+    // manifest 没传 repos 参数 → 不进 pending，既不在 created 也不在 skipped，字节不变
+    expect(second.created).toEqual([]);
+    expect(second.skipped).not.toContain(".nonllis/repos.json");
+    expect(readFileSync(join(root, ".nonllis", "repos.json"), "utf8")).toBe(manifestBefore);
+  });
+
+  it("无参重跑：盘上 manifest 非法 → 块回单仓形态，坏掉的 repos.json 不被覆盖也不被删", async () => {
+    const { root, packageRoot } = makeRoots();
+    cleanedDirs.push(root, packageRoot);
+
+    // 先 2 仓 init，再手动把 manifest 改坏（模拟用户手改出非法 JSON）
+    const first = await runInit(root, packageRoot, { repos: { ...REPOS_INPUT, lines: { ...REPOS_INPUT.lines } } });
+    expect(first.ok).toBe(true);
+    const broken = "{ this is not json";
+    writeFileSync(join(root, ".nonllis", "repos.json"), broken, "utf8");
+
+    // 无参重跑：loadReposConfig 读盘失败（非法）→ 与注入侧同口径降级为单仓块；
+    // 同时零写盘原则不因降级而破例：坏文件原样保留，等用户修或删，不静默重置。
+    const second = await runInit(root, packageRoot);
+    expect(second.ok).toBe(true);
+    expect(readAgentsBlock(root)).toContain("## nonllis");
+    expect(readAgentsBlock(root)).not.toContain("- Repos:");
+    expect(readFileSync(join(root, ".nonllis", "repos.json"), "utf8")).toBe(broken);
   });
 });

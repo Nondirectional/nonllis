@@ -13,7 +13,7 @@ pi install ~/Projects/nonllis        # 或 pi install git:github.com/Nondirectio
 
 | Tool | 用途 |
 |---|---|
-| `nonllis_init` | 生成 `.nonllis/` 骨架；在 `AGENTS.md` 写入受管区块 |
+| `nonllis_init` | 生成 `.nonllis/` 骨架；在 `AGENTS.md` 写入受管区块；polyrepo：传 `repos`（可选 `lines`）生成 `.nonllis/repos.json`，落地步骤见 `docs/polyrepo-rollout.md` |
 | `nonllis_task` | 任务生命周期：`create` / `start` / `finish` / `archive` / `list` / `current` / `status`（多 checkout doctor） |
 | `nonllis_journal` | 追加 journal 条目并更新 `index.md`（`/nonllis-journal` 同源） |
 | `nonllis_worktree` | worktree 编排：`up` / `merge` / `down` / `status`（需 `.nonllis/worktree.json`） |
@@ -34,6 +34,7 @@ pi install ~/Projects/nonllis        # 或 pi install git:github.com/Nondirectio
 - 默认工作流：`workflow.md`（项目可用 `.nonllis/workflow.md` 覆盖，`workflow.local.md` 追加）
 - worktree 契约与错误矩阵：`.nonllis/spec/worktree.md`（本仓库自身的 spec 示例）
 - polyrepo 契约：`.nonllis/spec/polyrepo.md`
+- polyrepo 落地清单：`docs/polyrepo-rollout.md`
 
 ## 开发
 

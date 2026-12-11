@@ -58,6 +58,10 @@ polyrepo 模式的**唯一开关**是纪律根下的 `.nonllis/repos.json`：文
 
 读盘入口 `loadReposConfig(disciplineRoot): ReposConfigResult`，与 `loadWorktreeConfig` 同形。缺文件时 `missing:true`，文案 `no .nonllis/repos.json in <disciplineRoot> (single-repo mode)`；JSON 损坏文案 `repos.json is not valid JSON: <msg>`。**解析失败不抛异常**，由调用方降级：注入里出 `[nonllis-warning]`，工具返回 `{ok:false, error}`。
 
+### 启用方式
+
+两种等价：① 手写 `.nonllis/repos.json`（schema 见上）；② `nonllis_init` 传 `repos`（可选 `lines`）参数，init 补缺（`label`→id、`lines.dir`→`"lines"`、`lines.repos`→全部成员仓、`lines.repos[i].path`→同 id 成员仓 path）后经 `validateReposConfig` 校验，写盘的是**规范化后的 manifest**。校验失败零写盘并透传文案；文件已存在则 skipped（不覆盖手改过的 manifest）。`nonllis_init` 不传 `repos` 时 AGENTS.md 托管块按盘上 `.nonllis/repos.json` 的形态重写（缺失/非法 → 单仓块），幂等重跑不降级。返回文本与托管块的 `Repos:` 行形态固定为 `<n> repo(s)`（不做单复数）。落地步骤见 `docs/polyrepo-rollout.md`。
+
 ## Workspace 新字段
 
 ```ts

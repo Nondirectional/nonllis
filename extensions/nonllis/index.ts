@@ -21,7 +21,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildStateSection, buildStartupSection, readJournalInfo, type RepoGitInfo, type StartupOpts } from "./context.ts";
 import { branch, dirtyCount, type ExecFn } from "./git.ts";
-import { runInit } from "./init.ts";
+import { runInit, type InitOptions, type ReposManifestInput } from "./init.ts";
 import { parseJournalArgs, runJournal } from "./journal.ts";
 import { loadReposConfig } from "./repos-config.ts";
 import { runTaskAction, type TaskActionParams } from "./tasks.ts";
@@ -147,8 +147,10 @@ export default function nonllisExtension(pi: ExtensionAPI): void {
 
   /**
    * `nonllis_init` 工具（design.md §3.6）：创建 .nonllis/ 骨架 + AGENTS.md 标记块。
-   * 无参数；执行时以 ctx.cwd 为项目根，不依赖 root（未 init 项目也要能调）。
+   * 执行时以 ctx.cwd 为项目根，不依赖 root（未 init 项目也要能调）。
    * 重复执行是幂等的：已有文件不覆盖，返回 created/skipped 清单。
+   * polyrepo（12-11-polyrepo-p2-init）：可选 repos / lines 参数生成 .nonllis/repos.json；
+   * 都省略 = 单仓项目，走既有路径（返回文本逐字节不变）。
    */
   const nonllisInitTool = defineTool({
     name: "nonllis_init",
@@ -156,12 +158,52 @@ export default function nonllisExtension(pi: ExtensionAPI): void {
     description: [
       "Initialize the nonllis workflow skeleton in this project (.nonllis/ with spec/tasks/workspace/RUNTIME",
       "plus a managed NONLLIS block in AGENTS.md). Idempotent: existing files are never overwritten.",
-      "Takes no arguments. The extension picks up the new .nonllis/ directory automatically from the next turn — no /reload needed.",
+      "Pass repos (and optionally lines) to generate .nonllis/repos.json for polyrepo projects",
+      "(discipline root + member git repos + customer lines); omit for single-repo.",
+      "The extension picks up the new .nonllis/ directory automatically from the next turn — no /reload needed.",
     ].join(" "),
     promptSnippet: "Create the .nonllis/ skeleton and AGENTS.md block for this project",
-    parameters: Type.Object({}),
-    async execute(_toolCallId, _params, _signal, _onUpdate, ctx) {
-      const result = await runInit(ctx.cwd, PACKAGE_ROOT);
+    // repos / lines 都可省（省略 = 单仓，既有行为）；嵌套对象字段也全部可选，
+    // 补缺（dir 缺省 lines、lines.repos 缺省全部成员仓、path 回填）由 init.ts 的
+    // buildManifestInput + validateReposConfig 统一做，schema 只声明输入形态。
+    parameters: Type.Object({
+      repos: Type.Optional(Type.Array(Type.Object({
+        id: Type.String({ description: "repo id, ^[a-z0-9-]+$ (e.g. backend)" }),
+        path: Type.String({ description: "repo dir relative to the discipline root (e.g. backend)" }),
+        label: Type.Optional(Type.String({ description: "display name; defaults to id" })),
+      }), { description: "polyrepo: member repos under the discipline root; omit for a single-repo project" })),
+      lines: Type.Optional(Type.Object({
+        dir: Type.Optional(Type.String({ description: "line container dir relative to the discipline root (e.g. lines); default lines" })),
+        env: Type.Optional(Type.String({ description: "env var name that names the line explicitly (e.g. NONLLIS_LINE)" })),
+        repos: Type.Optional(Type.Array(Type.Object({
+          id: Type.String({ description: "member repo id (must be declared in repos)" }),
+          path: Type.Optional(Type.String({ description: "subdir under <lines.dir>/<line>/; defaults to the member repo path" })),
+        }))),
+      }, { description: "customer-line config; omit = multiple repos without lines" })),
+    }),
+    async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
+      // 参数层错误：lines 依赖 repos（线是成员仓的分组），没有成员仓声明就没有意义。
+      // 这类错误在进 runInit 之前就拦截——runInit 不用为此再写一条校验（复用不另写一套）。
+      if (params.lines !== undefined && params.repos === undefined) {
+        return {
+          isError: true,
+          content: [{ type: "text", text: "`lines` requires `repos` — declare the member repos first." }],
+          details: undefined,
+        };
+      }
+      // repos 缺省 → 第三参整个不传（undefined）：runInit 用 options?.repos 判断，
+      // 单仓路径与历史逐字节一致（prd R4 零退化）。有 repos 时 lines 直接透传，
+      // 补缺与校验都在 init.ts / repos-config.ts 里做，这里不做任何加工。
+      let options: InitOptions | undefined;
+      if (params.repos !== undefined) {
+        // 先把 manifest 造完再装进 options：避免对 options.repos 二次赋值时
+        // 让 TS 把 options 当 possibly undefined（非空断言是更坏的先例）。
+        const manifest: ReposManifestInput = params.lines !== undefined
+          ? { repos: params.repos, lines: params.lines }
+          : { repos: params.repos };
+        options = { repos: manifest };
+      }
+      const result = await runInit(ctx.cwd, PACKAGE_ROOT, options);
       if (!result.ok) {
         return { isError: true, content: [{ type: "text", text: result.error }], details: undefined };
       }
@@ -174,6 +216,13 @@ export default function nonllisExtension(pi: ExtensionAPI): void {
           : undefined,
         `AGENTS.md: ${result.agentsMd}`, // created | updated
         "The extension activates automatically from the next turn (before_agent_start re-reads the disk) — no /reload needed.",
+        // polyrepo 专属行（design.md §4）：非 polyrepo 时为 undefined，被 filter 剔除，
+        // 保证单仓返回文本与历史逐字节一致。n 用参数里的成员仓数；lines 存在才追加线目录段。
+        params.repos !== undefined
+          ? `Repos: .nonllis/repos.json — ${params.repos.length} repo(s)${
+            params.lines !== undefined ? `, lines under ${params.lines.dir ?? "lines"}` : ""
+          }`
+          : undefined,
       ].filter((line) => line !== undefined);
       return { content: [{ type: "text", text: lines.join("\n") }], details: undefined };
     },

@@ -51,7 +51,7 @@ nonllis/                               ← ~/Projects/nonllis，pi install ~/Pro
 │   ├── workspace-journal.md
 │   └── prd.md
 ├── docs/
-│   ├── prd.md / design.md / design-notes.md / research/
+│   ├── prd.md / design.md / design-notes.md / polyrepo-rollout.md / research/
 └── test/
     ├── unit/                           ← vitest：解析器、task/journal 纯函数
     ├── fixtures/                       ← polyrepo 夹具（临时目录里搭根仓 + 成员仓 + 线检出）
@@ -317,7 +317,9 @@ parameters: Type.Object({
 
 ### 3.6 初始化（`init.ts`，tool `nonllis_init`）
 
-做成 **tool** 而非命令：pi 的扩展命令只能由用户输入触发（`docs/extensions.md:315`，模型在 run 中无调用入口），而 init 需要被 `/nonllis-init` prompt 指引模型调用、也可能在会话中被模型自主触发（如用户说"把这个项目接上 nonllis"）。无参数。
+做成 **tool** 而非命令：pi 的扩展命令只能由用户输入触发（`docs/extensions.md:315`，模型在 run 中无调用入口），而 init 需要被 `/nonllis-init` prompt 指引模型调用、也可能在会话中被模型自主触发（如用户说"把这个项目接上 nonllis"）。除可选的 `repos`（可选 `lines`）参数（见下）外无参数。
+
+- **polyrepo 参数**：可选 `repos`（成员仓声明数组，可选 `lines` 配置）。init 把参数补缺后经 `repos-config.ts` 的 `validateReposConfig` 校验，写盘的是规范化后的 `.nonllis/repos.json`；不传 `repos` 则行为与单仓时代逐字节不变。补缺规则与两种启用方式的等价性见 `.nonllis/spec/polyrepo.md` §启用方式。
 
 1. 在 `ctx.cwd` 创建 §2 骨架（已存在的文件不覆盖）。
 2. 写 `.nonllis/.gitignore`（`RUNTIME/`）。
@@ -331,9 +333,9 @@ parameters: Type.Object({
    - Journal: `.nonllis/workspace/non/journal-*.md`.
    <!-- NONLLIS:END -->
    ```
-   文件不存在则创建；块存在则替换块内；块外内容不动。
-4. 返回创建的文件清单，提示 `/reload` 不需要（extension 在下一轮 `before_agent_start` 自动识别）。
-5. 工具在 `session_start` 时**无条件注册**（即使 cwd 下尚无 `.nonllis/`），否则未 init 的项目里模型调不了它；`nonllis_task` 则仍只在 root 找到后才注册。执行时先 `findRoot(ctx.cwd)`：已有 root → 在该 root 上幂等补缺并提示"已存在于 <root>"；没有 → 以 `ctx.cwd` 为项目根创建。工具描述写明"在项目根目录调用"。
+   文件不存在则创建；块存在则替换块内；块外内容不动。polyrepo（传 `repos`）时在 `- Journal:` 前插一行 `- Repos: .nonllis/repos.json — <n> repo(s)…`；upsert 是「找到完整块就整块替换」，已有块也会被换成新形态。不传 `repos` 时块字节不变。块内容与盘上 manifest 同源：传 `repos` 用本次规范化 config，不传则读 `.nonllis/repos.json`（缺失或非法 → 单仓块）——幂等重跑不会把 polyrepo 行降级掉。
+4. 返回创建的文件清单（polyrepo 时 `.nonllis/repos.json` 出现在 created/skipped，返回文本追加一行 `Repos: .nonllis/repos.json — <n> repo(s)<, lines under <dir>>`），提示 `/reload` 不需要（extension 在下一轮 `before_agent_start` 自动识别）。
+5. 工具在 `session_start` 时**无条件注册**（即使 cwd 下尚无 `.nonllis/`），否则未 init 的项目里模型调不了它；`nonllis_task` 则仍只在 root 找到后才注册。执行时以 `ctx.cwd` 为项目根（不 `findRoot`——未 init 的项目也要能调）。工具描述写明“在项目根目录调用”。
 
 ### 3.7 `nonllis_worktree` 工具（`worktree.ts` + `worktree-config.ts`）
 

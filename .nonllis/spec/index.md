@@ -21,3 +21,4 @@
 - worktree 相关的改动：`npm test` 里的 `test/unit/workspace.test.ts`（含真 `git worktree` 端到端）+ `tasks.test.ts` 的「worktree：…」用例是否跟着改（拒写守卫要断言零写盘）。
 - 改指针 / 注入时：注入稳定性（同一状态重复注入字节一致）与 `status` doctor 的 anomalies 矩阵不能退化。
 - polyrepo 相关改动：`test/unit/repos-config.test.ts`（校验文案矩阵）与 `workspace` / `context` / `tasks` 的 polyrepo 用例要跟着改；**无 manifest 的回归锚点不能退化**（无 `.nonllis/repos.json` 时输出必须与单仓时代字节一致）。夹具只用 `test/fixtures/polyrepo.ts`，禁止对真实项目跑 init / worktree。
+- 改 `nonllis_init` 的骨架清单或参数后：`test/unit/init.test.ts` 的既有 9 条 + `polyrepo：repos 参数` 用例都要过；`repos.json` 的校验只走 `repos-config.ts` 的 `validateReposConfig`，init 是生成器不另写校验；不传 `repos` 时 created/skipped/AGENTS.md 块必须逐字节不变。

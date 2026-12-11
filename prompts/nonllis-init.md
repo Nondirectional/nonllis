@@ -3,7 +3,10 @@ description: 初始化当前项目的 .nonllis/ 目录并接入 nonllis 工作�
 ---
 执行 nonllis 初始化。项目里已有 `.nonllis/` 目录时跳到第 2 步，否则按以下步骤：
 
-1. 调用 `nonllis_init` 工具（无参数）。它会在当前目录创建 `.nonllis/` 骨架：
+1. 调用 `nonllis_init` 工具：单仓项目无参数；polyrepo 项目（纪律根下有多个独立 git 成员仓 + 客户线）
+   按 `docs/polyrepo-rollout.md` §2 传 `repos`（可选 `lines`）。已 init 过的项目重跑是幂等的：
+   已有文件不覆盖，AGENTS.md 托管块按盘上 `.nonllis/repos.json` 的形态重写。
+   它会在当前目录创建 `.nonllis/` 骨架：
    - `spec/index.md`（Pre-Development Checklist + Quality Check 模板）
    - `tasks/`、`workspace/non/index.md` + `journal-1.md`、`RUNTIME/`
    - `.nonllis/.gitignore`（内容 `RUNTIME/`）
