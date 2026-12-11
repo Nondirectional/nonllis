@@ -229,3 +229,50 @@
 
 - 用户按 docs/polyrepo-rollout.md 在 biohub-platform 手动启用（留底 → init 传 repos → 在 lines/<line>/ 下验证注入）
 - P1：polyrepo worktree 编排（hook 驱动）+ task.json.repos 绑定 + journal Branch: 多仓形态；前置 Step 1.0 调研 twt.sh 适配（属 biohub-platform 仓库任务，单独决策）
+
+
+## Session 6: polyrepo 未定线会话可操作 tasks/lines/* 任务（state 段跟随 active 任务的线）
+<!-- nonllis:session 6 -->
+
+**Date**: 2026-12-11
+**Task**: 12-11-polyrepo-unbound-line-tasks
+**Branch**: `main`
+
+### Summary
+
+从纪律根开会话（ws.line===null）时 taskRootsFor 候选根扩展为平铺+全部线目录（排序），list/start/finish/archive/journal 自动可见线任务；指针 line 改取 task.json.line；duplicates 文案泛化（有线逐字节复现旧串）；state 段新增 Line: <l> (from active task) 跟随行；Line: (none) 文案中性化。293/293 全绿，新增 8 用例，单仓/有线字节锚原样通过。
+
+### Decisions
+
+- 平铺根排第一（而非线目录优先）：保住 create 落点、conflict dir 取向与既有无线 create 测试；有线会话候选序 [线, 平铺] 的「先近后远」精神在未定线下等价于「平铺优先」
+- 指针 line 取 task.json.line（authoritative）而非命中目录反推：建档即写、可穿越 archive 移动；有线会话仍写 ws.line，字节不变
+- R8 跟随语义走注入层而非改 ws.line 数据：state 段每轮重建，Line 行随 active 生灭，避免 startup/state 双数据源漂移与 finish 后回退语义；resolveLine 无兜底精神不破
+- duplicates 文案泛化而非新增形态：rels 按候选序 join，有线场景逐字节复现旧串，既有断言零改动
+- 不做跨线同名交互式消歧：现状 conflict 拒绝 + anomaly 足够，biohub-platform 无此情形
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `3f80715` | feat(polyrepo): 未定线会话可操作 tasks/lines/* 任务，state 段跟随 active 任务的线 |
+| `dd71502` | chore(task): 12-11-polyrepo-unbound-line-tasks 规划产物（prd/design/research） |
+| `d68beb3` | docs(spec): polyrepo 两种会话形态契约——null 与 undefined 必须分开处理 |
+
+### Testing
+
+- [OK] npm run typecheck 干净
+- [OK] npm test 293/293（新增：tasks.test.ts「polyrepo：未定线会话」5 用例 A1–A4+create 查重；context.test.ts A10 跟随行；journal.test.ts A9）
+- [OK] 1216 候选序断言改写为 [tasks, tasks/lines/hy, tasks/lines/yt]
+- [OK] Line 三态 (none) 文案断言更新，grep 'start the session under' 零命中
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- biohub-platform AGENTS.md:10「根目录开会话属未定线」属另一仓库，需手动改或另开任务
+- StartupOpts.linesDir 成死字段（formatLine 不再读，index.ts:424 仍传）——另开小清理
+- journal.ts:479 注释「先线目录再平铺」在未定线下方向相反——下次触碰 journal 顺手改
+- duplicateTaskError 三重同名只列前两条路径，与 list/status anomaly 不对称——边缘场景待定
+- buildOthersLine 用单仓拼法读他人指针任务，线任务在任何会话的 Others: 行不可见——既有边界，考虑纳入 backlog

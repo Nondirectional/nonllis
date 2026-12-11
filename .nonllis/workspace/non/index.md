@@ -8,7 +8,7 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-1.md`
-- **Total Sessions**: 5
+- **Total Sessions**: 6
 - **Last Active**: 2026-12-11
 <!-- @@@/auto:current-status -->
 
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-1.md` | ~231 | Active |
+| `journal-1.md` | ~278 | Active |
 <!-- @@@/auto:active-documents -->
 
 ---
@@ -29,6 +29,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 6 | 2026-12-11 | polyrepo 未定线会话可操作 tasks/lines/* 任务（state 段跟随 active 任务的线） | `3f80715`, `dd71502`, `d68beb3` | `main` |
 | 5 | 2026-12-11 | polyrepo P2：nonllis_init 生成 repos.json、落地清单、spec 沉淀 | `a4caab4` | `main` |
 | 4 | 2026-12-11 | polyrepo P0：纪律根 + 多成员仓 + 客户线（只读视图） | `fa410c7`, `f68c50a`, `b190784` | `main` |
 | 3 | 2026-12-10 | worktree P2：nonllis_worktree up\|merge\|down 与 worktree.json | `77e7650`, `5f8c3ad`, `e7247c6` | `feat/worktree-p2` |
