@@ -232,6 +232,19 @@ repos:
 
 nonllis 现状是「单仓双根」：`ctx.cwd` 只用于 `findRoot` 之后被丢弃 → 在 `lines/hy/backend` 开会话时线身份丢失；首轮注入的 `Branch:`/`dirty:` 只查一个目录 → 看不到业务仓的分支与脏文件；指针 `checkout` 字段不能表达线。根因是「一个 root 装三种作用域」（纪律根 / 成员仓 / 线）。把这三样显式建模后，线身份不再丢失，多仓状态可见，且单仓项目零退化。
 
+### 两种会话形态都是受支持的（任务 12-11-polyrepo-unbound-line-tasks 的教训）
+
+polyrepo 下有两种合法的会话形态，**不存在"错误的那种"**，给 polyrepo 加任何新能力时两种都要顾及：
+
+| 形态 | 启动位置 | `ws.line` | 任务根候选序 | spec 分层 | 用途 |
+|---|---|---|---|---|---|
+| 线会话 | `lines/<line>/…` | 字符串 | `[lines/<line>, tasks]` | `shared → lines/<line>` | 专注一条线的实现 |
+| 未定线会话 | 纪律根 | `null` | `[tasks, lines/<l1>, lines/<l2>…]` | 仅 `shared`；start 线任务后 state 段 `Line: <l> (from active task)` 跟随 | 统管所有线的事务（派发、归档、journal） |
+
+P0 设计时只考虑了线会话，把"从根目录开会话"当成需要纠正的用法（注入文案 `start the session under lines/<line>/`），导致未定线会话对 `tasks/lines/*` 全盲、用户被告知"换目录重开"。这是**隐式假设**类缺陷：代码没有写下来的前提，被注入文案"实现"成了对用户的指令。
+
+**预防**：任何按 `ws.line` 分支的逻辑，`null`（polyrepo 未定线）与 `undefined`（单仓）必须分开处理，且 `null` 分支的语义是"所有线"而非"无线"；注入文案只能描述能力，不能把某一种形态表述为错误。
+
 ## Wrong vs Correct
 
 ```ts
@@ -255,6 +268,17 @@ const ws = await resolvePolyWorkspace(exec, disciplineRoot, ctx.cwd, sessionKey,
 // Wrong：把成员仓的 linked worktree 混进 checkouts: 段
 //   → 那些检出没有 .nonllis/，列出来只是噪音
 // Correct：checkouts: 保持根仓视角，成员仓单列 repos: 段并标 cwd 命中
+```
+
+```ts
+// Wrong：按 ws.line 真值分支，把 null 当成"没有线"直接收口
+if (!ws.line) return [{ root: tasksRoot, rel: "tasks", line: null }];
+// → polyrepo 未定线会话（line === null）与单仓（undefined）走同一条路，线任务全盲
+
+// Correct：三态分开，null 的语义是"所有线"
+if (typeof ws.line === "string") return [lineRoot, flatRoot];     // 线会话
+if (ws.line === null) return [flatRoot, ...allLineRootsSorted()]; // 未定线：平铺 + 全部线目录
+return [flatRoot];                                                  // 单仓：字节不变
 ```
 
 ## 相关文件
