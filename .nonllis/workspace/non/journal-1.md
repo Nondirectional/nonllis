@@ -276,3 +276,43 @@
 - journal.ts:479 注释「先线目录再平铺」在未定线下方向相反——下次触碰 journal 顺手改
 - duplicateTaskError 三重同名只列前两条路径，与 list/status anomaly 不对称——边缘场景待定
 - buildOthersLine 用单仓拼法读他人指针任务，线任务在任何会话的 Others: 行不可见——既有边界，考虑纳入 backlog
+
+
+## Session 7: 修复 makeExecFn 覆盖调用方 cwd：polyrepo 跨仓 git 查询失效
+<!-- nonllis:session 7 -->
+
+**Date**: 2026-12-11
+**Task**: 12-11-fix-exec-cwd-override
+**Branch**: `main`
+
+### Summary
+
+makeExecFn 写成 { ...opts, cwd } 把每次调用的 cwd 覆盖成会话目录，polyrepo 成员仓 oid 报 not found in ., backend, frontend；改为 opts?.cwd ?? cwd，合并 worktree 分叉适配器，补适配器单测与整链路 journal 回归（反向验证 4 条变红、旧 journal.test 31 条全绿），spec 沉淀 ExecFn 契约
+
+### Decisions
+
+- 适配器用 opts?.cwd ?? cwd 而非删掉覆盖：pi 自带回落是扩展加载时的 cwd，比工具调用现场的 ctx.cwd 旧
+- 测试落在适配器层 + index.test 整链路：业务单测把 fx.exec 直接喂给 runJournal，结构上发现不了适配器缺陷
+- 删掉 prd AC5：reviewer 复核证实单仓子目录 doctor 假 anomaly 症状不存在（tasks.ts:1482 的 cwd 本就不经会话 cwd）
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `dd3c9d2` | fix(exec): makeExecFn 不再覆盖调用方 cwd，polyrepo 跨仓 git 查询落回正确的仓 |
+| `cc43d37` | docs(spec): ExecFn 适配器契约——调用方 cwd 优先，改适配器必走 index.test 整链路 |
+| `176d8bd` | chore(task): 12-11-fix-exec-cwd-override 规划产物（prd） |
+
+### Testing
+
+- [OK] npm run typecheck exit 0
+- [OK] npm test 11 files / 300 tests passed
+- [OK] 反向验证：临时写回旧语义 → index.test 4 failed / 10 passed，journal.test 31 passed
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- biohub-platform 无需操作：扩展从 /home/non/Projects/nonllis 全局加载，新会话即生效；已手工补的 journal 不动
