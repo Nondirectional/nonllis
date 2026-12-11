@@ -1,0 +1,10 @@
+{
+  "name": "12-11-fix-exec-cwd-override",
+  "title": "修复 makeExecFn 覆盖调用方 cwd：polyrepo 跨仓 git 查询全部失效",
+  "status": "in_progress",
+  "created_at": "2026-12-11",
+  "completed_at": null,
+  "branch": "main",
+  "parent": null,
+  "notes": ""
+}
