@@ -10,6 +10,7 @@
 写代码前按需阅读：
 
 - [`worktree.md`](./worktree.md) — git worktree 下的作用域契约：checkout 根 vs 仓库主工作树、会话指针格式、`start` 收养、`archive`/`journal` 收口守卫。**改动 `extensions/nonllis/` 的路径解析 / 指针 / 注入 / 任务 action 前必读。**
+- [`task-dir.md`](./task-dir.md) — 任务目录名 `MM-DD-slug` 的三段归属、`create` 对显式 slug 的剥前缀矩阵（循环剥 + 收口 + 空串回退）、`MM-DD` 前缀归工具不归模型，以及「工具会自动补全的参数必须在 schema description 里写明」的通用教训。**改动 `buildDirName` / `slugify` / `nonllis_task` 参数 schema 前必读。**
 - [`polyrepo.md`](./polyrepo.md) — polyrepo（纪律根 + 多成员仓 + 客户线）契约：`.nonllis/repos.json` 的 schema 与校验文案、`Workspace` 的 `cwd`/`line`/`repos` 字段、线判据、任务根候选序、注入行形态、doctor `repos:` 段、journal 跨仓 oid、**ExecFn 适配器契约**。**改动 Workspace 解析 / 注入 / 任务根 / 指针且涉及多仓或客户线时必读；文件缺失 = 单仓模式是总回滚点。**
 - **改动任何 git 查询、新增 exec 调用点或适配器**（`git.ts` / `workspace.ts` / `tasks.ts` / `worktree.ts` / `index.ts` 的 `makeExecFn`）：必读 `polyrepo.md` §ExecFn 适配器契约（调用方 `cwd` 优先、所有 `exec(` 显式传 `cwd`、改适配器后必走 `test/unit/index.test.ts` 整链路）。
 

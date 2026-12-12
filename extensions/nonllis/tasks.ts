@@ -465,8 +465,30 @@ function slugify(title: string): string {
 }
 
 /**
+ * 显式 slug 去掉开头的日期前缀，返回「真正要当 slug 的部分」。
+ * - 未传 / 空白 → null（调用方走 title 派生）。
+ * - 剥掉**所有**连续的 `MM-DD-`：模型把旧目录名（甚至是双前缀的事故产物 `12-12-12-12-foo`）
+ *   原样当 slug 传进来时，都不能再拼出前缀。只剥一层的话 `12-12-12-12-foo` 还会变成 `12-12-12-12-foo`。
+ * - 前缀组以 `-` 或结尾收口（`(?:-|$)`），所以 `12-12` 也算前缀（剥完为空），而 `12-12foo` / `12-123-foo`
+ *   这种不是 `MM-DD` 形态的整体保留，不会被咬掉半截。
+ * - 剥完为空（`"12-12-"`、`"12-12"`）→ 同样视为未传：slug 是「目录名减去前缀」，剥完什么都不剩
+ *   就等于没给 slug，回退 title 派生，而不是拿 `task` 当目录名。
+ */
+function stripDatePrefix(slug: string | undefined): string | null {
+  const trimmed = slug?.trim();
+  if (trimmed === undefined || trimmed === "") {
+    return null;
+  }
+  const stripped = trimmed.replace(/^(?:\d{2}-\d{2}(?:-|$))+/, "");
+  return stripped === "" ? null : stripped;
+}
+
+/**
  * 生成 `MM-DD-slug` 目录名（design.md §2）。
  * - slug 参数优先；否则由 title 生成。
+ * - 显式 slug 已带 `MM-DD-` 前缀时先剥掉再拼当天日期（`stripDatePrefix`）：slug 是「目录名减去前缀」的语义，
+ *   前缀属于工具（取创建日）。否则模型按目录名惯例传 `12-12-foo` 会得到 `12-12-12-12-foo`。
+ *   title 路径不剥——title 是自然语言，`12-12 修一下` 里的日期是信息不是误传。
  * - 目录已存在：显式 slug → 报错（用户明确指定了名字，撞名应让他知道）；
  *   title 派生 slug → 追加 -2、-3 自动去重。
  * - polyrepo（ws.line !== undefined）：在所有候选根里查重，且跳过 tasks/ 下名为 `lines`
@@ -478,7 +500,8 @@ function buildDirName(
   title: string,
   slug: string | undefined,
 ): { name: string } | { conflict: string } {
-  const base = slug !== undefined && slug.trim() !== "" ? slugify(slug) : slugify(title);
+  const explicit = stripDatePrefix(slug);
+  const base = explicit !== null ? slugify(explicit) : slugify(title);
   const prefix = localDate().slice(5); // "MM-DD"
   // 查重看的是各候选根下的目录名（create 只写第一个候选，但查重要覆盖线目录 + 平铺）。
   const roots = taskRootsFor(ws).map((candidate) => candidate.root);
@@ -490,7 +513,7 @@ function buildDirName(
     return roots.some((root) => existsSync(join(root, name)));
   };
 
-  if (slug !== undefined && slug.trim() !== "" && exists(`${prefix}-${base}`)) {
+  if (explicit !== null && exists(`${prefix}-${base}`)) {
     return { conflict: `${prefix}-${base}` };
   }
   let candidate = `${prefix}-${base}`;

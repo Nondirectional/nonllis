@@ -121,7 +121,12 @@ export default function nonllisExtension(pi: ExtensionAPI): void {
       name: Type.Optional(
         Type.String({ description: "start/finish/archive 的目标任务目录名；finish/current 可省略（取 active）" }),
       ),
-      slug: Type.Optional(Type.String({ description: "create 可选：目录名 slug，默认由 title 生成" })),
+      slug: Type.Optional(
+        Type.String({
+          description:
+            "create 可选：目录名 slug（不含日期，MM-DD- 前缀由工具自动加），默认由 title 生成",
+        }),
+      ),
       parent: Type.Optional(Type.String({ description: "create 可选：父任务目录名（仅记录）" })),
     }),
 

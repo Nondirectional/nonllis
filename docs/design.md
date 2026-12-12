@@ -131,7 +131,7 @@ nonllis/                               ← ~/Projects/nonllis，pi install ~/Pro
 - 非 git 项目：`repoRoot === checkoutRoot`，行为与改造前等价（多一层 `sessions/`）。
 
 - `RUNTIME/` 加入 `.gitignore`（`/nonllis-init` 写入 `.nonllis/.gitignore`，内容 `RUNTIME/`）。
-- 目录名规则：`MM-DD-slug`，`MM-DD` 取本地日期，`slug` 为 `[a-z0-9-]+`，由 title 生成或调用方指定。
+- 目录名规则：`MM-DD-slug`，`MM-DD` 取本地日期，`slug` 为 `[a-z0-9-]+`，由 title 生成或调用方指定。显式 slug 若已带 `MM-DD-` 前缀（模型按目录名惯例传 `12-12-foo`，甚至把双前缀事故产物 `12-12-12-12-foo` 原样传入）会先剥掉**所有**连续前缀再拼当天日期；剥完为空（`"12-12-"`）视为未传，回退 title 派生。title 路径不剥（title 是自然语言）。
 - 根目录定位：从 `ctx.cwd` 向上找第一个含 `.nonllis/` 的目录（以目录存在为准，不看 `.pi`，避免撞全局配置——沿用 Trellis 的教训 `index.ts.txt:973-976`）。
 
 **polyrepo（任务 12-11-polyrepo-support）**：`Workspace` 新增可选字段 `cwd / line / lineSource / repos / configError / lineWarning`。全部可选是为了让 `fallbackWorkspace` / `resolveWorkspace` 的既有 return 与测试里的 `wsFor()` 字面量一个不改——单仓项目零退化。新入口 `resolvePolyWorkspace` 先跑既有 `resolveWorkspace`（根仓仍是 RUNTIME / journal 的家），再叠加 manifest；无 manifest 时与 `resolveWorkspace` 只差一个 `cwd`（总回滚点：删 `repos.json` 即回单仓）。schema、线判据、注入行形态、错误文案的逐字契约见 `.nonllis/spec/polyrepo.md`。
@@ -293,7 +293,7 @@ parameters: Type.Object({
   action: StringEnum(["create", "start", "finish", "archive", "list", "current", "status"]),
   title: Type.Optional(Type.String({ description: "create 时必填" })),
   name: Type.Optional(Type.String({ description: "start/finish/archive 目标任务目录名；finish/current 可省略（取 active）" })),
-  slug: Type.Optional(Type.String({ description: "create 可选，默认由 title 生成" })),
+  slug: Type.Optional(Type.String({ description: "create 可选：目录名 slug（不含日期，MM-DD- 前缀由工具自动加），默认由 title 生成" })),
   parent: Type.Optional(Type.String()),
 })
 ```

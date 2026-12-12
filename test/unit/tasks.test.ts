@@ -221,6 +221,137 @@ describe("nonllis_task create specifics", () => {
     const active = readActiveTask(s.root)!.name;
     expect(active).toMatch(/-demo-2$/);
   });
+
+  it("显式 slug 已带 MM-DD- 前缀 → 剥掉再拼当天日期，不产生双前缀", async () => {
+    const s = makeRoot();
+    cleanedDirs.push(s.root, s.packageRoot);
+    const today = localDate().slice(5);
+
+    const created = await runTaskAction(
+      { action: "create", title: "修双前缀", slug: `${today}-yt-premade-form-freeze-on-apply` },
+      s.root,
+      s.packageRoot,
+      notGitExec,
+    );
+    expect(created.ok).toBe(true);
+    const name = readActiveTask(s.root)!.name;
+    expect(name).toBe(`${today}-yt-premade-form-freeze-on-apply`);
+    expect(name.startsWith(`${today}-${today}-`)).toBe(false);
+    expect(existsSync(join(s.root, ".nonllis", "tasks", name))).toBe(true);
+  });
+
+  it("slug 带不带 MM-DD- 前缀等价：同一目录名，第二次 create 按显式 slug 撞名报错", async () => {
+    const s = makeRoot();
+    cleanedDirs.push(s.root, s.packageRoot);
+    const today = localDate().slice(5);
+
+    const bare = await runTaskAction({ action: "create", title: "x", slug: "foo" }, s.root, s.packageRoot, notGitExec);
+    expect(bare.ok).toBe(true);
+    expect(readActiveTask(s.root)!.name).toBe(`${today}-foo`);
+
+    const prefixed = await runTaskAction(
+      { action: "create", title: "x", slug: `${today}-foo` },
+      s.root,
+      s.packageRoot,
+      notGitExec,
+    );
+    expect(prefixed.ok).toBe(false);
+    if (!prefixed.ok) {
+      expect(prefixed.error).toContain(`Task directory already exists: .nonllis/tasks/${today}-foo`);
+    }
+    // 盘上只有一个目录：没有生成过双前缀副本
+    const dirs = readdirSync(join(s.root, ".nonllis", "tasks"), { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => entry.name);
+    expect(dirs).toEqual([`${today}-foo`]);
+  });
+
+  it("title 里带日期不剥（title 是自然语言，只有显式 slug 才剥）", async () => {
+    const s = makeRoot();
+    cleanedDirs.push(s.root, s.packageRoot);
+    const today = localDate().slice(5);
+
+    // 旧行为：title 整体 slugify → "12-12-fix-prefix"，日期作为标题内容保留；这条路径本任务不改
+    const created = await runTaskAction(
+      { action: "create", title: `${today} fix prefix` },
+      s.root,
+      s.packageRoot,
+      notGitExec,
+    );
+    expect(created.ok).toBe(true);
+    expect(readActiveTask(s.root)!.name).toBe(`${today}-${today}-fix-prefix`);
+  });
+
+  it("多重前缀全剥：事故产物形状 12-12-12-12-foo 也落回 12-12-foo", async () => {
+    const s = makeRoot();
+    cleanedDirs.push(s.root, s.packageRoot);
+    const today = localDate().slice(5);
+
+    const created = await runTaskAction(
+      { action: "create", title: "x", slug: `${today}-${today}-foo` },
+      s.root,
+      s.packageRoot,
+      notGitExec,
+    );
+    expect(created.ok).toBe(true);
+    expect(readActiveTask(s.root)!.name).toBe(`${today}-foo`);
+  });
+
+  it("剥完为空（12-12- / 12-12）→ 视为未传 slug，回退 title 派生且撞名走 -2", async () => {
+    const s = makeRoot();
+    cleanedDirs.push(s.root, s.packageRoot);
+    const today = localDate().slice(5);
+
+    // 先用 title "demo" 建一个：<today>-demo
+    const first = await runTaskAction({ action: "create", title: "demo" }, s.root, s.packageRoot, notGitExec);
+    expect(first.ok).toBe(true);
+    expect(readActiveTask(s.root)!.name).toBe(`${today}-demo`);
+
+    // slug 只剩前缀：不能变成 <today>-task，也不能报 conflict，而要按 title 派生自动 -2
+    for (const slug of [`${today}-`, `${today}`]) {
+      const created = await runTaskAction({ action: "create", title: "demo", slug }, s.root, s.packageRoot, notGitExec);
+      expect(created.ok).toBe(true);
+      expect(readActiveTask(s.root)!.name).toMatch(new RegExp(`^${today}-demo-\\d+$`));
+    }
+    // 没有 <today>-task 这种无意义目录
+    expect(existsSync(join(s.root, ".nonllis", "tasks", `${today}-task`))).toBe(false);
+  });
+
+  it("空白与锚定：前后空白被忽略；2026-12-12-foo 不会被咬掉开头", async () => {
+    const s = makeRoot();
+    cleanedDirs.push(s.root, s.packageRoot);
+    const today = localDate().slice(5);
+
+    const padded = await runTaskAction(
+      { action: "create", title: "x", slug: `  ${today}-foo  ` },
+      s.root,
+      s.packageRoot,
+      notGitExec,
+    );
+    expect(padded.ok).toBe(true);
+    expect(readActiveTask(s.root)!.name).toBe(`${today}-foo`);
+
+    // 年-月-日 形状：前缀组必须是 `MM-DD` 后接 `-` 或结尾，`2026-` 不匹配，整体作为 slug 保留
+    const ymd = await runTaskAction(
+      { action: "create", title: "x", slug: "2026-12-12-foo" },
+      s.root,
+      s.packageRoot,
+      notGitExec,
+    );
+    expect(ymd.ok).toBe(true);
+    expect(readActiveTask(s.root)!.name).toBe(`${today}-2026-12-12-foo`);
+
+    // 不是 MM-DD 形态的不被咬半截
+    for (const [slug, expected] of [
+      ["12-12foo", `${today}-12-12foo`],
+      ["12-123-foo", `${today}-12-123-foo`],
+      ["12-1-foo", `${today}-12-1-foo`],
+    ] as const) {
+      const created = await runTaskAction({ action: "create", title: "x", slug }, s.root, s.packageRoot, notGitExec);
+      expect(created.ok).toBe(true);
+      expect(readActiveTask(s.root)!.name).toBe(expected);
+    }
+  });
 });
 
 describe("nonllis_task pointer handling", () => {
