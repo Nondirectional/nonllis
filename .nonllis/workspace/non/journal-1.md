@@ -356,3 +356,46 @@ makeExecFn 写成 { ...opts, cwd } 把每次调用的 cwd 覆盖成会话目录�
 
 - 基线失败：test/unit/init.test.ts 与 test/unit/index.test.ts 的 - Repos: 行与 repos.json 幂等 3 例，需另开任务定位（疑似 12-11-polyrepo-p2-init 回归）
 - 并行窗口任务 12-12-borrowed-pointer 与 12-12-task-dir-double-date-prefix 仍未提交，保持未跟踪
+
+
+## Session 9: 修复任务目录名双前缀（create 显式 slug 剥 MM-DD 前缀）
+<!-- nonllis:session 9 -->
+
+**Date**: 2026-12-12
+**Task**: 12-12-task-dir-double-date-prefix
+**Branch**: `main`
+
+### Summary
+
+create 对显式 slug 循环剥 MM-DD 前缀（收口 + 空串回退），slug 参数描述写明前缀归工具；6 条用例；spec 新增 task-dir.md
+
+### Decisions
+
+- 剥前缀而非报错：模型按目录名惯例传值这条路径不应被切断，且日期本就取当天，前缀信息无损
+- 循环剥所有连续前缀（评审后调整）：事故产物 12-12-12-12-foo 形状只剥一层等于没修
+- 前缀组以 (?:-|$) 收口：测试抓到 "12-12" 无尾 - 仍产双前缀；无收口的 -? 又会咬掉 12-123-foo 半截
+- 剥完为空回退 title 派生（评审后调整）："剥完什么都不剩"在语义上就是「没给 slug」，不生成 <today>-task
+- 不与 worktree-config 的 DATE_PREFIX_RE 共用：那边单层、任务名恒一个前缀，语义不同，合并会把两种需求耦在一个常量上
+- title 路径不剥：title 是自然语言，12-12 fix prefix 里的日期是信息不是误传
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `ec7833afd21ae6041fdbd8238763a2806831d164` | fix(task): create 对显式 slug 剥掉日期前缀，杜绝 12-12-12-12- 双前缀目录 |
+
+### Testing
+
+- [OK] npx tsc --noEmit → 通过
+- [OK] npx vitest run test/unit/tasks.test.ts → 126 passed（新增 6 条 create specifics 用例）
+- [OK] npx vitest run 全量 → 303 passed / 3 failed（3 条为 nonllis_init polyrepo 既有失败，git stash 基线验证）
+- [OK] reviewer 变异验证：回退 replace 后 2 条新用例变红，确认用例锁住行为
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- nonllis_init polyrepo 幂等缺陷：repos.json 写出 root:'.'，二次 init 读回报 'root must resolve inside the discipline root'，index.test.ts 1 条 + init.test.ts 2 条基线即红
+- nonllis_worktree up 的 slug 对显式值不剥前缀，与 create 不对称；模型现在更可能把 12-12-foo 传给它，需定是否保留「显式即字面量」

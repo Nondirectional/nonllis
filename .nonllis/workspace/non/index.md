@@ -8,7 +8,7 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-1.md`
-- **Total Sessions**: 8
+- **Total Sessions**: 9
 - **Last Active**: 2026-12-12
 <!-- @@@/auto:current-status -->
 
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-1.md` | ~358 | Active |
+| `journal-1.md` | ~401 | Active |
 <!-- @@@/auto:active-documents -->
 
 ---
@@ -29,6 +29,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 9 | 2026-12-12 | 修复任务目录名双前缀（create 显式 slug 剥 MM-DD 前缀） | `ec7833afd21ae6041fdbd8238763a2806831d164` | `main` |
 | 8 | 2026-12-12 | 收尾提交压缩：spec 并入工作提交，归档与 journal 合并为一次 | `8a220d2` | `main` |
 | 7 | 2026-12-11 | 修复 makeExecFn 覆盖调用方 cwd：polyrepo 跨仓 git 查询失效 | `dd3c9d2`, `cc43d37`, `176d8bd` | `main` |
 | 6 | 2026-12-11 | polyrepo 未定线会话可操作 tasks/lines/* 任务（state 段跟随 active 任务的线） | `3f80715`, `dd71502`, `d68beb3` | `main` |

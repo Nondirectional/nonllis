@@ -1,9 +1,9 @@
 {
   "name": "12-12-task-dir-double-date-prefix",
   "title": "修复任务目录名双前缀",
-  "status": "in_progress",
+  "status": "completed",
   "created_at": "2026-12-12",
-  "completed_at": null,
+  "completed_at": "2026-12-12",
   "branch": "main",
   "parent": null,
   "notes": "既有缺陷（本任务范围外）：nonllis_init 写出的 repos.json 为 root:'.'，第二次 init 读回报 'root must resolve inside the discipline root'，幂等失效；index.test.ts 1 条 + init.test.ts 2 条在基线即红。"
