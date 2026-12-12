@@ -316,3 +316,43 @@ makeExecFn 写成 { ...opts, cwd } 把每次调用的 cwd 覆盖成会话目录�
 ### Next Steps
 
 - biohub-platform 无需操作：扩展从 /home/non/Projects/nonllis 全局加载，新会话即生效；已手工补的 journal 不动
+
+
+## Session 8: 收尾提交压缩：spec 并入工作提交，归档与 journal 合并为一次
+<!-- nonllis:session 8 -->
+
+**Date**: 2026-12-12
+**Task**: 12-12-simplify-finish-commits
+**Branch**: `main`
+
+### Summary
+
+把 nonllis 任务的提交序列从 3–4 次压到固定 2 次，并落成 spec 契约 commit-workflow.md。
+
+### Decisions
+
+- 选两次提交而非一次：journal 的 commits 要引用真实可解析 oid，承载 journal 的 commit 无法自引用，--amend 又被门禁禁止
+- 规划产物不再单独提交：nonllis_worktree up 之前本就不允许提交任务目录
+- 收尾提交由 finish 执行且不二次询问：用户已在门禁一次性批准两个 commit 的完整计划，只有计划外脏文件才回门禁
+- 收尾提交禁裸 git add -A：同 checkout 并行窗口的未跟踪任务目录会被误带，必须带 pathspec
+- 提交形态提升为 spec 契约（.nonllis/spec/commit-workflow.md），含 polyrepo 与 worktree 限定
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `8a220d2` | docs(workflow): 一个任务两次提交——spec 并入工作提交，归档与 journal 合并为一次收尾提交 |
+
+### Testing
+
+- [OK] npm run typecheck 通过
+- [OK] npm test 297/300：3 个 init/polyrepo 用例在 HEAD 基线同样失败，非本任务引入（已单列为后续候选任务）
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- 基线失败：test/unit/init.test.ts 与 test/unit/index.test.ts 的 - Repos: 行与 repos.json 幂等 3 例，需另开任务定位（疑似 12-11-polyrepo-p2-init 回归）
+- 并行窗口任务 12-12-borrowed-pointer 与 12-12-task-dir-double-date-prefix 仍未提交，保持未跟踪
