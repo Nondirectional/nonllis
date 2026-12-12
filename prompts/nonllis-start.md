@@ -26,4 +26,4 @@ description: 恢复 nonllis 上下文：读当前任务与规范，汇报状态�
 
 - `no_task`：本回合要改仓库文件就先 `nonllis_task create`；纯问答不建任务。
 - `planning`：需求不清就加载 nonllis-brainstorm 继续澄清；prd 已完整则请用户批准后 `nonllis_task start`。
-- `in_progress`：按 nonllis-before-dev → 实现 → nonllis-check → nonllis-update-spec → commit 门禁的顺序继续。在 worktree 里（`Checkout:` 不是 `main`）收口要走：本 checkout 提交 → 回主 checkout `nonllis_worktree merge`（没有 worktree.json 时 `git merge --no-ff`）→ 在主 checkout archive/journal；拆 worktree 用 `nonllis_worktree down`。
+- `in_progress`：按 nonllis-before-dev → 实现 → nonllis-check → nonllis-update-spec → commit 门禁（一次批准两次提交：工作提交 = 实现 + 任务产物 + spec 沉淀；收尾提交 = 归档 + journal）→ /nonllis-finish（执行收尾提交）的顺序继续。在 worktree 里（`Checkout:` 不是 `main`）收口要走：本 checkout 做工作提交 → 回主 checkout `nonllis_worktree merge`（没有 worktree.json 时 `git merge --no-ff`）→ 在主 checkout archive/journal 并做收尾提交；拆 worktree 用 `nonllis_worktree down`。

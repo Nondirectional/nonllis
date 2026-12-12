@@ -47,7 +47,7 @@ git diff --name-only HEAD
 ### 3. spec 同步
 
 - [ ] 代码契约（接口签名、数据格式、字段含义）变了，`.nonllis/spec/` 里对应的文档更新了吗？
-- [ ] 这次学到的非显而易见的东西，值得让未来的会话不再踩一遍吗？（值得 → 记下来，finish 前跑 nonllis-update-spec）
+- [ ] 这次学到的非显而易见的东西，值得让未来的会话不再踩一遍吗？（值得 → 记下来，commit 门禁之前跑 nonllis-update-spec，让它随工作提交）
 
 ### 4. scope 纪律
 

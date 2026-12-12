@@ -34,6 +34,7 @@ pi install ~/Projects/nonllis        # 或 pi install git:github.com/Nondirectio
 - 默认工作流：`workflow.md`（项目可用 `.nonllis/workflow.md` 覆盖，`workflow.local.md` 追加）
 - worktree 契约与错误矩阵：`.nonllis/spec/worktree.md`（本仓库自身的 spec 示例）
 - polyrepo 契约：`.nonllis/spec/polyrepo.md`
+- 提交形态契约（一个任务两次提交）：`.nonllis/spec/commit-workflow.md`
 - polyrepo 落地清单：`docs/polyrepo-rollout.md`
 
 ## 开发

@@ -19,6 +19,7 @@
 
 提交前检查：
 
+- **提交形态**：一个任务默认两次显式提交（工作提交 + 收尾提交，polyrepo 另算各成员仓），门禁一次性批准——见 [`commit-workflow.md`](./commit-workflow.md)。收尾提交只用带 pathspec 的显式路径 add（禁裸 `git add -A` / `git add .`，并行窗口的未提交文件会被误带）；journal 的 `commits` 只填工作提交 oid。
 - worktree 相关的改动：`npm test` 里的 `test/unit/workspace.test.ts`（含真 `git worktree` 端到端）+ `tasks.test.ts` 的「worktree：…」用例是否跟着改（拒写守卫要断言零写盘）。
 - 改指针 / 注入时：注入稳定性（同一状态重复注入字节一致）与 `status` doctor 的 anomalies 矩阵不能退化。
 - polyrepo 相关改动：`test/unit/repos-config.test.ts`（校验文案矩阵）与 `workspace` / `context` / `tasks` 的 polyrepo 用例要跟着改；**无 manifest 的回归锚点不能退化**（无 `.nonllis/repos.json` 时输出必须与单仓时代字节一致）。夹具只用 `test/fixtures/polyrepo.ts`，禁止对真实项目跑 init / worktree。

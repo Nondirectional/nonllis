@@ -1,11 +1,11 @@
 ---
 name: nonllis-update-spec
-description: "Only in projects with a .nonllis/ directory. Captures lessons, contracts and conventions into .nonllis/spec/ files and registers them in spec/index.md, including a five-dimension analysis when the same bug keeps coming back. Use before archiving a task, after fixing a bug, or whenever something non-obvious was learned; walking through the judgement is required even when the conclusion is 'no update needed'."
+description: "Only in projects with a .nonllis/ directory. Captures lessons, contracts and conventions into .nonllis/spec/ files and registers them in spec/index.md, including a five-dimension analysis when the same bug keeps coming back. Use before the work commit (before the commit gate), after fixing a bug, or whenever something non-obvious was learned; walking through the judgement is required even when the conclusion is 'no update needed'."
 ---
 
 # nonllis-update-spec：把学到的东西沉淀进 spec
 
-任务收尾前（commit 门禁之后、archive 之前）执行。目的：让未来会话不必重新踩坑——会话会被压缩，spec 文件不会。这次学到的，未来每个会话都受益。
+任务收尾前（实现完成、reviewer 干净之后，commit 门禁之前）执行。目的：让未来会话不必重新踩坑——会话会被压缩，spec 文件不会。这次学到的，未来每个会话都受益。本 skill 只写文件、不 commit：门禁前写的沉淀随工作提交；只有门禁后才保底补写的才随收尾提交（见 `.nonllis/spec/commit-workflow.md` 与 `/nonllis-finish`）。
 
 ## 触发时机（任一命中就进入判断流程）
 

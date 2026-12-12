@@ -1,0 +1,10 @@
+{
+  "name": "12-12-simplify-finish-commits",
+  "title": "收尾提交压缩：spec 并入工作提交，归档与 journal 合并为一次",
+  "status": "in_progress",
+  "created_at": "2026-12-12",
+  "completed_at": null,
+  "branch": "main",
+  "parent": null,
+  "notes": ""
+}
