@@ -122,6 +122,7 @@ Fix or remove .nonllis/repos.json — until then nonllis runs in single-repo mod
 - 任务根候选序（纯函数 `taskRootsFor(ws)`）：有线 → `[tasks/lines/<line>, tasks]`；未定线（`line === null`）→ `[tasks, tasks/lines/<l1>, …]`——平铺第一（`create` 落点不变），线目录按名排序、过线名白名单（未定线会话可操作**所有线**的任务）；单仓（`line === undefined`）→ `[tasks]`，字节不变。`create` 只写第一个候选（未定线落平铺，`task.json` 无 `line` 键、指针 `line: null`）；所有查找（`locateTaskDir`、`collectWorkspaceTasks`、`journal` 的 `resolveTaskDir`）按序探，取第一个存在。
 - 同名冲突：任两个候选根下**目录都存在**（不论 task.json 是否可读）→ `start`/`archive`/`finish` 拒绝并列两条路径；`list` / `status` 报 anomaly。`readActiveTask` 取第一个存在的目录（不报错）。拒绝文案：`task <name> exists in both <rel1>/<name> and <rel2>/<name>; remove or rename one`；anomaly 文案：`duplicate task dir: <name> in <rel1> and <rel2>`——rels 按候选序：有线时逐字节等于旧形态 `in tasks/lines/<line> and tasks`，未定线的平铺-线 / 跨线同名是新形态。`create` 的查重范围 = 全部候选根（未定线跨平铺+所有线目录，撞名加 `-2` / 显式 slug 报 conflict）。
 - `archive/YYYY-MM/` 全局唯一，**不按线分**。
+- **工具只管会话 cwd 所在的项目**（`nonllis_task` 没有 `cwd` / `root` 参数，`Workspace` 由 `ctx.cwd` 解析）。在 A 项目的会话里 `bash cd B && …` 只是子进程切目录，工具看到的根仍是 A——`create` 会把任务建到 A，而 `write` 到 B 的路径会成功，结果是**两个仓各半份任务**（2026-12-14 实际发生过：prd 落在 biohub，task.json 落在 nonllis，`start` 读到的是 nonllis 的模板）。要操作另一个项目就在那个项目目录开新会话；跨项目的 prd 先写进目标项目的任务目录并在文首写明接手步骤，不要给工具加 `cwd` 参数——那会鼓励在错误的根下写盘。
 - `create` 在有线时给 `task.json` 追加 `"line": "<line>"`（`notes` 之后；仅 polyrepo 且有线时写，单仓字节不变）；`TaskJson` 追加可选 `line?: string`。
 - `list` 条目在线目录下时 status 后加 ` [line]`；anomaly 行紧跟 `(active: …)` 之后。
 - `start` 记录分支：polyrepo 下取**第一个成员仓**的分支写入顶层 `branch`（与 `twt.sh` 口径），返回文本追加每个仓的分支行 `Repo <id>: <branch>`。
