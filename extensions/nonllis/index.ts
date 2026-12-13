@@ -128,6 +128,15 @@ export default function nonllisExtension(pi: ExtensionAPI): void {
         }),
       ),
       parent: Type.Optional(Type.String({ description: "create 可选：父任务目录名（仅记录）" })),
+      tier: Type.Optional(
+        Type.Union(
+          [Type.Literal("trivial"), Type.Literal("normal"), Type.Literal("large")],
+          {
+            description:
+              "create/start 可选：任务档位。trivial 跳 design/独立 reviewer、1 笔提交；large 强制切片；只能升不能降。省略时 start 推断（design.md 存在 → large，否则 normal）",
+          },
+        ),
+      ),
     }),
 
     async execute(_toolCallId, params, _signal, _onUpdate, ctx) {

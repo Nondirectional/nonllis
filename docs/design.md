@@ -151,7 +151,7 @@ nonllis/                               ← ~/Projects/nonllis，pi install ~/Pro
 }
 ```
 
-polyrepo 且有线时，`notes` 之后多一个可选键 `"line": "<line>"`（任务所在的线；平铺任务与单仓项目没有这个键，字节不变）。
+polyrepo 且有线时，`notes` 之后多一个可选键 `"line": "<line>"`（任务所在的线；平铺任务与单仓项目没有这个键，字节不变）。`line` 之后还有两个可选键 `"tier"` / `"tier_base"`（任务档位与基线，见 `.nonllis/spec/tier.md`）；旧 task.json 与从未 start 的任务没有这两个键，读取方一律等价 `normal`，**不迁移**。
 
 | 字段 | 类型 | 写入时机 | 说明 |
 |---|---|---|---|
@@ -163,6 +163,8 @@ polyrepo 且有线时，`notes` 之后多一个可选键 `"line": "<line>"`（�
 | `branch` | string \| null | start | `git rev-parse --abbrev-ref HEAD`；非 git 仓库为 null |
 | `parent` | string \| null | create（可选 `parent` 参数） | 父任务目录名；v0.1 只记录，不做级联 |
 | `notes` | string | 任意 | 自由备注 |
+| `tier` | `trivial` \| `normal` \| `large` | create（显式参数）/ start（推断） | 档位；只能升不能降（见 `spec/tier.md`） |
+| `tier_base` | 同上 | start | start 时定下的基线；`archive` 用它兜底拦降级 |
 
 读盘时缺字段按默认值补齐（`notes`→`""`，其余 null），`status` 不在枚举内视为损坏。
 
@@ -272,6 +274,7 @@ Workflow: package default
 
 构造规则：
 - 文本**只由盘上状态决定**，同一状态字节一致；不含时间戳、随机值。
+- state 段的**档位行**：`Tier: <tier>` 紧跟在 `Task:` 行之后，**只在 `task.json` 带 `tier` 字段时出现**（旧任务不迁移 → 注入字节不变）。它让每回合的面包屑块能按档位分支（`workflow.md` 的 `[workflow-state:*]` 块）。
 - state 段的 polyrepo 增量：`configError`（manifest 非法）→ 整段替换为 `[nonllis-warning]`（见下）；`lineWarning`（env 指向不存在的线目录）→ 只在段**首行**加 `Line ignored: …`；`Others:` 行的线标签（`12-10-x (in_progress, main, hy)`）来自该任务自己的 `task.json.line`，不是本会话的线，任务无 `line` 字段时不加标签。
 - 读取失败（文件缺失/JSON 损坏）→ section 文本为 `<nonllis-warning>` 段，说明哪个文件、什么问题、建议命令。
 - workflow.md 缺当前 status 的块 → `Next:` 行写 `[missing workflow-state:<status> block in <file>]`，其余照常。
@@ -301,9 +304,9 @@ parameters: Type.Object({
 | action | 行为 | 返回 `content[0].text` |
 |---|---|---|
 | `create` | 生成 `MM-DD-slug`；目录已存在 → 错误；写 task.json(status=planning) + prd.md 模板；写本会话指针 + 镜像。polyrepo 有线时落 `tasks/lines/<line>/` | `Created .nonllis/tasks/<name>`（有线时 `tasks/lines/<line>/<name>`）+ 下一步提示（brainstorm） |
-| `start` | 校验 prd 非空壳 → status=in_progress、branch；写本会话指针。**收养**：status 已 `in_progress` 但本会话无指针 → 只写指针，返回 `Adopted <name>`（不覆写 task.json.branch；branch 不一致给 `Branch note:`；别人也持有 → `Note: also active in session <key8>`） | `Started <name>` / `Adopted <name>` |
+| `start` | 校验 prd 非空壳 → status=in_progress、branch；**档位**（首次 start 推断或采纳显式 `tier`，写 `tier` + `tier_base`；已 in_progress 时只在显式传 `tier` 时升档，且不因收养而给旧 task.json 追加字段）；写本会话指针。**收养**：status 已 `in_progress` 但本会话无指针 → 只写指针，返回 `Adopted <name>`（不覆写 task.json.branch；branch 不一致给 `Branch note:`；别人也持有 → `Note: also active in session <key8>`） | `Started <name>` / `Adopted <name>`（档位已知时加 `Tier:` 行） |
 | `finish` | 清本会话指针（写墓碑，防回退到镜像）；仅当指向 name 或省略 name | `Finished <name>` |
-| `archive` | **只在主 checkout**（`isWorktree` → 拒绝：给当前分支、主 checkout 路径，并用 `git ls-files` 区分「任务目录已提交/未提交」两种条件行）；status=completed、completed_at；移入 `archive/YYYY-MM/`；清所有指向它的会话指针。目录只在某个 worktree → 提示先合流，不搬副本 | `Archived <name> → archive/YYYY-MM/<name>` |
+| `archive` | **只在主 checkout**（`isWorktree` → 拒绝：给当前分支、主 checkout 路径，并用 `git ls-files` 区分「任务目录已提交/未提交」两种条件行）；**档位降级 → 拒绝且零写盘**；status=completed、completed_at；移入 `archive/YYYY-MM/`；清所有指向它的会话指针。目录只在某个 worktree → 提示先合流，不搬副本 | `Archived <name> → archive/YYYY-MM/<name>` |
 | `list` | 扫本 checkout `tasks/`，按 created_at 倒序；标 `*`（本会话）/`(session <key8>)`；有 linked worktree 时追加 `Worktrees:` 段 | 每行 `<name>  <status>  <title>` |
 | `current` | 读本会话指针 → 读 task.json | `<name> (<status>) <title>` 或 `No active task` |
 | `status` | doctor：`checkouts:` / `tasks:` / `pointers:` / `anomalies:` 四段（双副本分叉、未跟踪、in_progress 无指针、指针目标缺失、目录不在任何分支历史）；采集失败降级为 `warning:` 行 | 见任务 design.md §4.4 |

@@ -15,6 +15,8 @@ description: "Only in projects with a .nonllis/ directory. Loads task context an
 
 ## 阅读顺序（按序执行，不要跳）
 
+先看注入的 `Tier:` 行（缺失即 `normal`）——`trivial` 走短路径：只读第 1 步与第 3 步命中的文件，不把 index 指向的全部规范读完，也不写变更边界声明。
+
 1. 读当前任务的 `.nonllis/tasks/<name>/prd.md`：需求与验收标准。这是"做什么"的唯一依据。
 2. 若存在 `.nonllis/tasks/<name>/design.md`：方案、模块边界、契约、取舍。这是"怎么做"的既定结论，不要自行另起方案。
 3. 读 `.nonllis/spec/index.md`，找到 **Pre-Development Checklist** 段。
@@ -25,6 +27,8 @@ description: "Only in projects with a .nonllis/ directory. Loads task context an
 ## 非平凡任务：先声明变更边界
 
 非平凡 = 跨多文件、跨层、改公共接口，或修改不是你刚写的代码。动手前先写下：
+
+`trivial` 档不需要这一步（判据见 `workflow.md` 的 Task tiers）；`large` 档必须先把工作切成 ≤45 分钟一片，每片自带验证方式。
 
 - **最小行为差距**：现在实际发生什么 vs 应该发生什么，一句话
 - **行为真正所在的位置**：在行为发生处修，而不是在最好下手处修

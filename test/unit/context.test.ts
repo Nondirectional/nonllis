@@ -770,3 +770,67 @@ describe.skipIf(spawnSync("git", ["--version"]).status !== 0)("polyrepo：注入
     expect(buildStateSection({ ws, workflow })).toBe(buildStateSection({ ws, workflow }));
   });
 });
+
+describe("任务档位注入（Tier: 行，任务 12-14-tier-task-flow）", () => {
+  it("task.json 带 tier → Task 之后出现 Tier 行", () => {
+    const root = makeRoot();
+    cleanedDirs.push(root);
+    const packageRoot = makePackageRoot();
+
+    const name = "12-14-tier";
+    const dir = join(root, ".nonllis", "tasks", name);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(
+      join(dir, "task.json"),
+      JSON.stringify({
+        name, title: "档位演示", status: "in_progress",
+        created_at: "2026-12-14", completed_at: null, branch: "main", parent: null, notes: "",
+        tier: "large", tier_base: "normal",
+      }) + "\n",
+      "utf8",
+    );
+    writeFileSync(join(dir, "prd.md"), "# x\n", "utf8");
+    writePointerFile(root, name);
+
+    const text = buildState(root, packageRoot);
+    const lines = text.split("\n");
+    const tierIndex = lines.indexOf("Tier: large");
+    const taskIndex = lines.findIndex((line) => line.startsWith("Task: "));
+    expect(tierIndex).toBeGreaterThan(taskIndex);
+    expect(lines[tierIndex - 1]).toContain("档位演示");
+  });
+
+  it("旧 task.json 无 tier → 注入不出现 Tier 行（字节不变）", () => {
+    const root = makeRoot();
+    cleanedDirs.push(root);
+    const packageRoot = makePackageRoot();
+    writeTask(root, "12-14-legacy", "旧任务", "in_progress", "main");
+    writePointerFile(root, "12-14-legacy");
+
+    const text = buildState(root, packageRoot);
+    expect(text).not.toContain("Tier:");
+  });
+
+  it("同一状态重复注入字节一致（含 Tier 行）", () => {
+    const root = makeRoot();
+    cleanedDirs.push(root);
+    const packageRoot = makePackageRoot();
+
+    const name = "12-14-stable";
+    const dir = join(root, ".nonllis", "tasks", name);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(
+      join(dir, "task.json"),
+      JSON.stringify({
+        name, title: "稳定", status: "planning",
+        created_at: "2026-12-14", completed_at: null, branch: null, parent: null, notes: "",
+        tier: "trivial", tier_base: "trivial",
+      }) + "\n",
+      "utf8",
+    );
+    writePointerFile(root, name);
+
+    const packageRoot2 = packageRoot;
+    expect(buildState(root, packageRoot2)).toBe(buildState(root, packageRoot2));
+  });
+});

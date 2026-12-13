@@ -1814,3 +1814,191 @@ describe.skipIf(spawnSync("git", ["--version"]).status !== 0)("polyrepo：doctor
     expect(status.text).not.toContain("repos:");
   });
 });
+
+describe("任务档位（tier，任务 12-14-tier-task-flow）", () => {
+  /** 建好一个 planning 任务并填好 prd，返回目录名。 */
+  async function makeTask(s: { root: string; packageRoot: string }, title = "demo"): Promise<string> {
+    const created = await runTaskAction({ action: "create", title }, s.root, s.packageRoot, notGitExec);
+    expect(created.ok).toBe(true);
+    const name = readActiveTask(s.root)!.name;
+    fillPrd(s.root, name);
+    return name;
+  }
+
+  it("create 传非法 tier → 报错且不建目录", async () => {
+    const s = makeRoot();
+    cleanedDirs.push(s.root, s.packageRoot);
+    const bad = await runTaskAction(
+      { action: "create", title: "demo", tier: "huge" as never },
+      s.root,
+      s.packageRoot,
+      notGitExec,
+    );
+    expect(bad.ok).toBe(false);
+    if (!bad.ok) {
+      expect(bad.error).toContain("Unknown tier");
+      expect(bad.error).toContain("trivial, normal, large");
+    }
+    expect(readdirSync(join(s.root, ".nonllis", "tasks"))).toEqual([]);
+  });
+
+  it("create 传 tier → 只写 tier，不写 tier_base（基线留给 start）", async () => {
+    const s = makeRoot();
+    cleanedDirs.push(s.root, s.packageRoot);
+    const created = await runTaskAction(
+      { action: "create", title: "demo", tier: "trivial" },
+      s.root,
+      s.packageRoot,
+      notGitExec,
+    );
+    expect(created.ok).toBe(true);
+    if (created.ok) expect(created.text).toContain("Tier: trivial");
+    const name = readActiveTask(s.root)!.name;
+    const raw = JSON.parse(readFileSync(taskJsonFile(s.root, name), "utf8"));
+    expect(raw.tier).toBe("trivial");
+    expect("tier_base" in raw).toBe(false);
+  });
+
+  it("start 无 design 无声明 → normal（不推 trivial）", async () => {
+    const s = makeRoot();
+    cleanedDirs.push(s.root, s.packageRoot);
+    const name = await makeTask(s);
+    const started = await runTaskAction({ action: "start", name }, s.root, s.packageRoot, notGitExec);
+    expect(started.ok).toBe(true);
+    if (started.ok) expect(started.text).toContain("Tier: normal");
+    const task = readTask(s.root, name);
+    expect(task.tier).toBe("normal");
+    expect(task.tier_base).toBe("normal");
+  });
+
+  it("start 有 design.md → large", async () => {
+    const s = makeRoot();
+    cleanedDirs.push(s.root, s.packageRoot);
+    const name = await makeTask(s);
+    writeFileSync(join(s.root, ".nonllis", "tasks", name, "design.md"), "# design\n", "utf8");
+    const started = await runTaskAction({ action: "start", name }, s.root, s.packageRoot, notGitExec);
+    expect(started.ok).toBe(true);
+    expect(readTask(s.root, name).tier).toBe("large");
+  });
+
+  it("prd 里 `Tier: trivial` 声明优先于 design.md 推断", async () => {
+    const s = makeRoot();
+    cleanedDirs.push(s.root, s.packageRoot);
+    const name = await makeTask(s);
+    writeFileSync(
+      join(s.root, ".nonllis", "tasks", name, "prd.md"),
+      "# demo\n\n## Goal\n\nDo it\n\n## Requirements\n\n- must work\n\n## Acceptance Criteria\n\n- [ ] tests pass\n\n> Tier: trivial\n",
+      "utf8",
+    );
+    writeFileSync(join(s.root, ".nonllis", "tasks", name, "design.md"), "# design\n", "utf8");
+    const started = await runTaskAction({ action: "start", name }, s.root, s.packageRoot, notGitExec);
+    expect(started.ok).toBe(true);
+    expect(readTask(s.root, name).tier).toBe("trivial");
+  });
+
+  it("start 显式 tier 覆盖推断", async () => {
+    const s = makeRoot();
+    cleanedDirs.push(s.root, s.packageRoot);
+    const name = await makeTask(s);
+    const started = await runTaskAction({ action: "start", name, tier: "large" }, s.root, s.packageRoot, notGitExec);
+    expect(started.ok).toBe(true);
+    const task = readTask(s.root, name);
+    expect(task.tier).toBe("large");
+    expect(task.tier_base).toBe("large");
+  });
+
+  it("收养旧 in_progress 任务（无 tier 字段）不迁移、不追加字段", async () => {
+    const s = makeRoot();
+    cleanedDirs.push(s.root, s.packageRoot);
+    const name = await makeTask(s);
+    // 模拟旧版本留下的 task.json：8 字段、无 tier/tier_base，状态已 in_progress
+    writeFileSync(
+      taskJsonFile(s.root, name),
+      `${JSON.stringify({
+        name,
+        title: "demo",
+        status: "in_progress",
+        created_at: localDate(),
+        completed_at: null,
+        branch: null,
+        parent: null,
+        notes: "",
+      }, null, 2)}\n`,
+      "utf8",
+    );
+    const before = readFileSync(taskJsonFile(s.root, name), "utf8");
+
+    const started = await runTaskAction({ action: "start", name }, s.root, s.packageRoot, notGitExec);
+    expect(started.ok).toBe(true);
+    // 字节完全不变：R6「旧任务不迁移」
+    expect(readFileSync(taskJsonFile(s.root, name), "utf8")).toBe(before);
+    if (started.ok) expect(started.text).not.toContain("Tier:");
+  });
+
+  it("start 可升档：normal → large 写盘并标注 (updated)", async () => {
+    const s = makeRoot();
+    cleanedDirs.push(s.root, s.packageRoot);
+    const name = await makeTask(s);
+    await runTaskAction({ action: "start", name }, s.root, s.packageRoot, notGitExec);
+    const up = await runTaskAction({ action: "start", name, tier: "large" }, s.root, s.packageRoot, notGitExec);
+    expect(up.ok).toBe(true);
+    if (up.ok) expect(up.text).toContain("Tier: large (updated)");
+    const task = readTask(s.root, name);
+    expect(task.tier).toBe("large");
+    expect(task.tier_base).toBe("normal"); // 基线不变
+  });
+
+  it("start 降档被拒，且 task.json 一个字节没改", async () => {
+    const s = makeRoot();
+    cleanedDirs.push(s.root, s.packageRoot);
+    const name = await makeTask(s);
+    await runTaskAction({ action: "start", name, tier: "large" }, s.root, s.packageRoot, notGitExec);
+    const before = readFileSync(taskJsonFile(s.root, name), "utf8");
+
+    const down = await runTaskAction({ action: "start", name, tier: "trivial" }, s.root, s.packageRoot, notGitExec);
+    expect(down.ok).toBe(false);
+    if (!down.ok) expect(down.error).toContain("Cannot lower the tier");
+    expect(readFileSync(taskJsonFile(s.root, name), "utf8")).toBe(before);
+  });
+
+  it("archive 拦降级：tier < tier_base 时零写盘", async () => {
+    const s = makeRoot();
+    cleanedDirs.push(s.root, s.packageRoot);
+    const name = await makeTask(s);
+    await runTaskAction({ action: "start", name, tier: "large" }, s.root, s.packageRoot, notGitExec);
+    // 手改 task.json 模拟绕过写入路径（旧版本遗留 / 人为编辑）
+    const task = readTask(s.root, name);
+    const tampered = { ...task, tier: "trivial" as const };
+    writeFileSync(taskJsonFile(s.root, name), `${JSON.stringify(tampered, null, 2)}\n`, "utf8");
+
+    const archived = await runTaskAction({ action: "archive", name }, s.root, s.packageRoot, notGitExec);
+    expect(archived.ok).toBe(false);
+    if (!archived.ok) {
+      expect(archived.error).toContain("tier was lowered");
+      expect(archived.error).toContain("large -> trivial");
+    }
+    expect(existsSync(join(s.root, ".nonllis", "tasks", name))).toBe(true);
+  });
+
+  it("旧任务（无 tier 字段）归档照常放行", async () => {
+    const s = makeRoot();
+    cleanedDirs.push(s.root, s.packageRoot);
+    const name = await makeTask(s);
+    writeFileSync(
+      taskJsonFile(s.root, name),
+      `${JSON.stringify({
+        name,
+        title: "demo",
+        status: "in_progress",
+        created_at: localDate(),
+        completed_at: null,
+        branch: null,
+        parent: null,
+        notes: "",
+      }, null, 2)}\n`,
+      "utf8",
+    );
+    const archived = await runTaskAction({ action: "archive", name }, s.root, s.packageRoot, notGitExec);
+    expect(archived.ok).toBe(true);
+  });
+});

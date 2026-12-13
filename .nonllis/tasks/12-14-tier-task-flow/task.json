@@ -1,0 +1,12 @@
+{
+  "name": "12-14-tier-task-flow",
+  "title": "任务三级分流：trivial / normal / large",
+  "status": "in_progress",
+  "created_at": "2026-12-14",
+  "completed_at": null,
+  "branch": "main",
+  "parent": "12-14-workflow-cycle-time",
+  "notes": "",
+  "tier": "large",
+  "tier_base": "large"
+}

@@ -9,6 +9,8 @@ description: "Only in projects with a .nonllis/ directory. Runs a five-category 
 
 ## 派发 reviewer（主模型侧）
 
+**先看档位**（注入的 `Tier:` 行，缺失即 `normal`）：`trivial` **不派** `reviewer`——由主模型逐行复核 diff + 跑全量校验，并把复核结论（改了什么、风险点、验证结果）写进 journal。`normal` / `large` 按下方契约派发。
+
 - `task` 首行：`Active task: .nonllis/tasks/<name>`
 - 附绝对路径：任务目录的 `prd.md`、`design.md`（若有）、`.nonllis/spec/index.md`，以及改动文件清单
 - 要求 reviewer：检查并**直接修复**，修完复跑校验命令；报告改了什么、验证结果

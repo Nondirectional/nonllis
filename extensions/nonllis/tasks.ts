@@ -34,6 +34,13 @@ import {
   type LiveSessionPointer,
 } from "./pointers.ts";
 import { isValidTaskName } from "./task-name.ts";
+import {
+  isTier,
+  parseTierDeclaration,
+  resolveTier,
+  tierRank,
+  type Tier,
+} from "./tier.ts";
 import { loadReposConfig } from "./repos-config.ts";
 import {
   canonicalPath,
@@ -57,7 +64,7 @@ export { isValidTaskName };
 /** 任务状态枚举；其他值视为 task.json 损坏。 */
 export type TaskStatus = "planning" | "in_progress" | "completed";
 
-/** task.json 的 8 个固定字段（design.md §2，字段顺序即写盘顺序）。 */
+/** task.json 的固定字段（design.md §2，字段顺序即写盘顺序）；`line` / `tier` / `tier_base` 为可选。 */
 export interface TaskJson {
   name: string;
   title: string;
@@ -69,6 +76,13 @@ export interface TaskJson {
   notes: string;
   /** 客户线名（polyrepo 有线时写；单仓不写，避免 task.json 字节变化）。 */
   line?: string;
+  /**
+   * 任务档位（trivial / normal / large）。start 时写入；旧 task.json 无此字段 →
+   * 读取方一律等价 normal（不迁移、不报错）。见 tier.ts。
+   */
+  tier?: Tier;
+  /** start 时定下的档位基线；「只能升不能降」的兜底参照，archive 校验用。 */
+  tier_base?: Tier;
 }
 
 /** 七个 action。 */
@@ -107,6 +121,10 @@ export function writeTaskJson(file: string, task: TaskJson): void {
     parent: task.parent,
     notes: task.notes,
     ...(task.line !== undefined ? { line: task.line } : {}),
+    // 档位可选：未 start 的新任务 / 旧 task.json 一个字节都不多写，
+    // 一旦写入就紧跟 line，写盘顺序稳定。
+    ...(task.tier !== undefined ? { tier: task.tier } : {}),
+    ...(task.tier_base !== undefined ? { tier_base: task.tier_base } : {}),
   };
   writeFileAtomic(file, `${JSON.stringify(ordered, null, 2)}\n`);
 }
@@ -149,6 +167,10 @@ export function readTaskJson(file: string): ReadResult {
       notes: typeof obj.notes === "string" ? obj.notes : "",
       // 只有字符串才算有效线名；旧 task.json 没这个字段 → undefined。
       line: typeof obj.line === "string" ? obj.line : undefined,
+      // 档位字段：非法值（手改错字 / 未来枚举变更）一律视为缺失 → 读取方等价 normal，
+      // 不把看不懂的字符串当档位用。
+      tier: isTier(obj.tier) ? obj.tier : undefined,
+      tier_base: isTier(obj.tier_base) ? obj.tier_base : undefined,
     },
   };
 }
@@ -536,6 +558,8 @@ export interface TaskActionParams {
   name?: string;
   slug?: string;
   parent?: string;
+  /** create / start 可选：档位（trivial / normal / large）。非法值直接报错，不猜。 */
+  tier?: string;
 }
 
 /**
@@ -617,6 +641,29 @@ export async function locateTaskDir(
   return null;
 }
 
+/** `params.tier` 的校验：缺省 / 空串视为未传；非法值报错并列出合法值（不猜）。 */
+function requestedTier(
+  raw: string | undefined,
+): { ok: true; tier: Tier | undefined } | { ok: false; error: string } {
+  if (raw === undefined || raw.trim() === "") {
+    return { ok: true, tier: undefined };
+  }
+  const value = raw.trim();
+  if (!isTier(value)) {
+    return { ok: false, error: `Unknown tier "${raw}". Valid tiers: trivial, normal, large.` };
+  }
+  return { ok: true, tier: value };
+}
+
+/** 读文本文件；不存在 / 不可读 → null（档位推断只需要「有没声明」）。 */
+function readTextOrNull(file: string): string | null {
+  try {
+    return readFileSync(file, "utf8");
+  } catch {
+    return null;
+  }
+}
+
 function actionCreate(
   params: TaskActionParams,
   ws: Workspace,
@@ -629,6 +676,11 @@ function actionCreate(
   const title = params.title?.trim();
   if (title === undefined || title === "") {
     return { ok: false, error: "nonllis_task create requires a non-empty `title`." };
+  }
+  // 档位：create 只在显式传参时预写（tier_base 留给 start——基线是「开工时定下的档」）。
+  const tierResult = requestedTier(params.tier);
+  if (!tierResult.ok) {
+    return { ok: false, error: tierResult.error };
   }
 
   const built = buildDirName(ws, title, params.slug);
@@ -661,6 +713,7 @@ function actionCreate(
     notes: "",
     // 有线 polyrepo 才写 line；单仓 / 无线保持 task.json 字节不变。
     ...(typeof ws.line === "string" ? { line: ws.line } : {}),
+    ...(tierResult.tier !== undefined ? { tier: tierResult.tier } : {}),
   };
   writeTaskJson(join(dir, "task.json"), task);
   // 模板首行 `# <title>` 换成真实标题；其余占位原样保留（brainstorm 阶段来填）
@@ -678,6 +731,7 @@ function actionCreate(
     text: [
       `Created .nonllis/${first.rel}/${name}`,
       `Status: planning`,
+      ...(tierResult.tier !== undefined ? [`Tier: ${tierResult.tier}`] : []),
       `Next: fill in prd.md (Goal / Requirements / Acceptance Criteria). Load the nonllis-brainstorm skill if requirements are unclear, and get user approval before calling nonllis_task with action start.`,
     ].join("\n"),
   };
@@ -741,6 +795,36 @@ async function actionStart(
   if (!read.ok) {
     return { ok: false, error: `Cannot start ${name}: ${read.problem}.` };
   }
+
+  // 档位（prd 12-14-tier-task-flow R4–R7）：start 是权威写入点。
+  // - 首次 start（planning→in_progress）：推断并存 tier + tier_base（基线）。
+  // - 已 in_progress 的收养 / 幂等路径：只在显式传 tier 时动档（升档），不因收养而给旧
+  //   task.json 追加字段——R6 要求旧任务不迁移。
+  const tierRequest = requestedTier(params.tier);
+  if (!tierRequest.ok) {
+    return { ok: false, error: tierRequest.error };
+  }
+  const prdFile = join(dir, "prd.md");
+  // prd 可能不存在（收养路径不要求 prd）——读不到就当作无档位声明。
+  const prdText = readTextOrNull(prdFile);
+  let tierChanged = false;
+  if (read.task.status === "planning" || tierRequest.tier !== undefined) {
+    const resolution = resolveTier({
+      requested: tierRequest.tier,
+      current: read.task.tier,
+      base: read.task.tier_base,
+      evidence: {
+        hasDesign: existsSync(join(dir, "design.md")),
+        declared: prdText === null ? null : parseTierDeclaration(prdText),
+      },
+    });
+    if (!resolution.ok) {
+      return { ok: false, error: `Cannot start ${name}: ${resolution.error}` };
+    }
+    tierChanged = read.task.tier !== resolution.tier || read.task.tier_base !== resolution.base;
+    read.task.tier = resolution.tier;
+    read.task.tier_base = resolution.base;
+  }
   // 幂等：本会话**自己写的**指针已经持有这个已开始的任务 → 不重写指针/镜像，返回 Started
   // （design §4.1 矩阵第一行；镜像来源不算「本会话持有」，要走收养路径建立本会话指针）
   if (
@@ -750,9 +834,14 @@ async function actionStart(
     active.source === "session" &&
     active.name === name
   ) {
+    // 显式升档要在幂等路径上落盘（否则“start 带 tier”对已开始的任务静默不生效）。
+    if (tierChanged) {
+      writeTaskJson(join(dir, "task.json"), read.task);
+    }
+    const tierNote = read.task.tier === undefined ? "" : `\nTier: ${read.task.tier}${tierChanged ? " (updated)" : ""}`;
     return {
       ok: true,
-      text: `Started ${name}\nStatus: in_progress (already active in this session; pointer unchanged)\nBranch: ${read.task.branch ?? "n/a"}`,
+      text: `Started ${name}\nStatus: in_progress (already active in this session; pointer unchanged)\nBranch: ${read.task.branch ?? "n/a"}${tierNote}`,
     };
   }
   // 收养：任务已 in_progress 但本会话没有指针（典型场景：主仓 start 过，worktree 里首次进入）
@@ -768,6 +857,11 @@ async function actionStart(
       writeOwnPointer(ws, name, branchName, located.checkout);
     }
     const notes: string[] = [];
+    // 显式升档要在收养路径上落盘，否则参数被静默忽略。
+    if (tierChanged) {
+      writeTaskJson(join(dir, "task.json"), read.task);
+      notes.push(`Tier: ${read.task.tier} (updated)`);
+    }
     if (read.task.branch !== null && branchName !== null && read.task.branch !== branchName) {
       notes.push(`Branch note: task.json records ${read.task.branch}, this checkout is on ${branchName}.`);
     }
@@ -791,7 +885,6 @@ async function actionStart(
   }
 
   // start 门禁：prd.md 必须存在且非模板空壳（design.md §2）
-  const prdFile = join(dir, "prd.md");
   let prd: string;
   try {
     prd = readFileSync(prdFile, "utf8");
@@ -835,6 +928,7 @@ async function actionStart(
       `Started ${name}`,
       `Status: in_progress`,
       `Branch: ${branchName ?? "n/a (not a git repo)"}`,
+      ...(read.task.tier !== undefined ? [`Tier: ${read.task.tier}`] : []),
       ...extra,
     ].join("\n"),
   };
@@ -917,6 +1011,22 @@ async function actionArchive(
   const read = readTaskJson(join(dir, "task.json"));
   if (!read.ok) {
     return { ok: false, error: `Cannot archive ${name}: ${read.problem}.` };
+  }
+  // 档位不得降级（prd 12-14-tier-task-flow Q3=A）：写入路径已拦降档，这里兜住手改 task.json
+  // 与旧版本遗留。失败时零写盘（在 rename 之前）。
+  if (
+    read.task.tier !== undefined &&
+    read.task.tier_base !== undefined &&
+    tierRank(read.task.tier) < tierRank(read.task.tier_base)
+  ) {
+    return {
+      ok: false,
+      error: [
+        `Cannot archive ${name}: tier was lowered (${read.task.tier_base} -> ${read.task.tier}).`,
+        `Tiers may only be raised. Restore \`tier\` to \`${read.task.tier_base}\` in task.json,`,
+        `then retry archive. Nothing was changed.`,
+      ].join("\n"),
+    };
   }
 
   // 归档目标：tasks/archive/YYYY-MM/<name>（design.md §2）

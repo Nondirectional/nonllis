@@ -17,6 +17,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, sep } from "node:path";
 import { readAllPointers } from "./pointers.ts";
 import { readActiveTask, readTaskJson, TASKS_DIR, taskDir } from "./tasks.ts";
+import type { Tier } from "./tier.ts";
 import { checkoutRelPath, relativeCheckout, repoName, type RepoView, type Workspace } from "./workspace.ts";
 import type { ResolvedWorkflow } from "./workflow.ts";
 
@@ -132,6 +133,7 @@ export function buildStateSection(input: StateInput): string {
   let taskName: string | null = null;
   let taskTitle: string | null = null;
   let taskDirPath: string | null = null;
+  let taskTier: Tier | undefined;
   if (active === null || active.stale || active.dir === null) {
     status = "no_task";
   } else {
@@ -146,6 +148,7 @@ export function buildStateSection(input: StateInput): string {
     taskName = read.task.name;
     taskTitle = read.task.title;
     taskDirPath = active.dir;
+    taskTier = read.task.tier;
   }
 
   // Artifacts：任务目录实际存在的产物文件/目录（任务目录可能在别的 checkout）
@@ -211,6 +214,11 @@ export function buildStateSection(input: StateInput): string {
   }
   if (taskName !== null && taskTitle !== null) {
     lines.push(`Task: ${taskName} (${taskTitle})${taskWhere ?? ""}`);
+  }
+  // 档位行（任务 12-14-tier-task-flow）：只在 task.json 真的带 tier 时出现。
+  // 旧任务不迁移（R6），所以它们的注入字节与改造前逐字节一致。
+  if (taskTier !== undefined) {
+    lines.push(`Tier: ${taskTier}`);
   }
   const others = buildOthersLine(ws, taskName);
   if (others !== null) {
