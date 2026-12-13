@@ -1,10 +1,12 @@
 {
   "name": "12-14-decision-qa-format",
   "title": "决策批量问答与编号规范（Q1/A 全 ASCII）",
-  "status": "planning",
+  "status": "in_progress",
   "created_at": "2026-12-14",
   "completed_at": null,
-  "branch": null,
+  "branch": "main",
   "parent": "12-14-workflow-cycle-time",
-  "notes": ""
+  "notes": "",
+  "tier": "normal",
+  "tier_base": "normal"
 }
