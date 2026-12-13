@@ -620,3 +620,50 @@ reviewer 改为按 5 条阈值条件派发、校验前移给实现者、派发�
 - T6 12-14-spec-layering：spec 分层加载（路由表 + 体积上限），并校准档位判据对纯文档改动的过度反应
 - wip 守卫的 live 验证待下一次 /reload（当前会话跑的是 T5 之前的实例，测试已覆盖但未在真实归档路径上触发过）
 - 父任务 12-14-workflow-cycle-time 收尾：汇总前后对比表（5 个任务的派发/耗时数据已齐）
+
+
+## Session 15: spec 分层加载：路由表 + 体积上限
+<!-- nonllis:session 15 -->
+
+**Date**: 2026-12-14
+**Task**: 12-14-spec-layering
+**Branch**: `main`
+
+### Summary
+
+spec 分层加载：9 份 spec 加 applies-to/read-when/max-lines 路由，polyrepo.md 拆出 ExecFn 与 Manifest 两块，index 改路由表；典型单文件改动读 8–12%，主干 tasks.ts 75%；dispatch: worker=0 reviewer=1
+
+### Decisions
+
+- dispatch: worker=0(~0m) reviewer=1(~9m) —— 跨 spec/ + skills/ + workflow.md + test/，命中阈值
+- 只拆两块（ExecFn / Manifest）而非彻底按主题拆：引用面最广的部分已可单独加载，彻底拆要改几十处引用，改动面远超收益
+- 用测试断言而非 doctor 运行时监督：缺字段 / 超行数 / 未登记 / 路径失效都在 npm test 里失败，不需要 /reload，也不加 extensions/ 代码
+- applies-to 按「这个 spec 约束的行为在哪个文件」写，不按「谁 import 了它」：先写宽（tasks.ts 命中 4 份）再写过窄（改 start 行为路由不到 tier.md），第三次才对——tasks.ts 是主干就该命中 6 份
+- 收窄 large 判据为「跨可执行层」后，check SKILL 的「阈值前四条与 large 重合 → 命中就升档」成了错的（reviewer 阻断级）：纯文档改动命中跨层只派 reviewer 不升档
+- 技能 YAML description 比正文更有执行力（模型选技能时看的就是它）：T4 的「注入正文 > 手册段落」同一类错误，第二次犯
+- tasks.ts 路由 75% 是事实不是失败，断言钉在 <80% 让数字可见：涨了说明有 applies-to 写宽了
+- 总体积未减（66837→72129，front matter 有成本）；减的是每个任务被要求读的量，典型单文件改动 8–12%
+- 同一正则三次吃掉结尾换行（max-lines: 140---）：测试第一次没抓到是因为断言在解析失败时只报缺 front matter，修法是解析器对坏形态返回 null + 单独锁用例
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `5e77996` | feat(spec): spec 分层加载——front matter 路由 + 拆出 polyrepo 两块 + 按改动路径读 |
+
+### Testing
+
+- [OK] npm test：15 文件 / 432 项全绿（docs.test.ts +27：三字段 / 行数上限 / 跳转指针 / index 登记 / 坏 front matter / 6 个路由场景 / applies-to 真实路径）
+- [OK] npm run typecheck：干净
+- [OK] 拆分无损：两段正文与改前 diff 空输出；全仓 38 处 polyrepo.md 引用无一失效（reviewer 独立核对）
+- [OK] 路由度量：改 index.ts 12% / init.ts 8% / pointers.ts 12% / 纯文档 23% / tier+context 49% / tasks.ts 75%
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- 父任务 12-14-workflow-cycle-time 收尾：汇总 6 个子任务的前后对比表（派发/耗时/往返数据已齐）
+- wip 守卫与 spec 路由的 live 验证待下次 /reload
+- 范围外遗留：源码注释里 4 处 polyrepo.md §ExecFn/§Manifest 的指针可直接指拆出的新文件省一跳（git.ts / git.test.ts / repos-config.ts ×2）；建议加 .gitattributes 的 *.md text eol=lf 防 CRLF 让 9 份 front matter 一起红
