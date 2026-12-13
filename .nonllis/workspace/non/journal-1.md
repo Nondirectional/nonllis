@@ -575,3 +575,48 @@ reviewer 改为按 5 条阈值条件派发、校验前移给实现者、派发�
 - T5 12-14-wip-checkpoints：WIP 检查点与收尾 squash
 - T6 12-14-spec-layering：spec 分层加载（路由表 + 体积上限）——同时校准档位判据对纯文档改动的过度反应
 - 父任务 12-14-workflow-cycle-time 收尾时汇总前后对比表（已有 3 个任务的派发/耗时数据）
+
+
+## Session 14: 中间落盘：WIP 检查点与收尾 squash
+<!-- nonllis:session 14 -->
+
+**Date**: 2026-12-14
+**Task**: 12-14-wip-checkpoints
+**Branch**: `main`
+
+### Summary
+
+引入 wip: 中间检查点：归属靠正文精确匹配 Task 行、不计入 commit_plan、archive 拦未 squash 并列出 oid；dispatch: worker=0 reviewer=1
+
+### Decisions
+
+- dispatch: worker=0(~0m) reviewer=1(~8m) —— 跨 extensions/ + 文档，命中阈值
+- 归属判定改为按正文逐行精确匹配，--grep 只当预筛：任务名允许前缀同名（12-11-fix-exec vs 12-11-fix-exec-cwd-override），子串匹配会把「笔数不符」（有 confirmCommits 兜底）升级成硬拦截，而错误文案引导 reset --soft 等于引导人重写别人的历史
+- 分支边界改为「任何分支包括 main 都可以」：实测 14 个任务里 13 个在 main，原规则（只在任务分支）对本仓主流流程不可用，且与 archive 守卫重复拦截
+- wip: 识别要求显式冒号（含全角）：漏识别只多算一笔工作提交（笔数核对兜底），误伤会把正式提交当垃圾丢掉（无兜底）
+- confirmCommits 不能绕过 wip 守卫——前者是接受笔数偏离，后者是历史里有垃圾提交
+- commits>1 时 squash 不能用 --soft（只能落成一笔、重试必然又不符），错误文案按 commit_plan 分支给出不同做法
+- 查询失败时在成功文本里如实报告 Checkpoint check: skipped，而不是让人以为验证过
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `730001b` | feat(task): 中间检查点——wip: 提交受 archive 守卫，squash 前不允许归档 |
+
+### Testing
+
+- [OK] npm test：15 文件 / 395 项全绿（git +8 覆盖 argv/精确匹配/前缀误命中/全角冒号；tasks +7 覆盖守卫/零写盘/confirmCommits 不可绕过）
+- [OK] npm run typecheck：干净
+- [OK] docs.test.ts：workflow.md 与 design.md §6 逐字节一致
+- [OK] 真实仓验证前缀误命中：git log --all --fixed-strings --grep='Task: 12-11-fix-exec' 返回 3 笔（全属更长名字的任务）
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- T6 12-14-spec-layering：spec 分层加载（路由表 + 体积上限），并校准档位判据对纯文档改动的过度反应
+- wip 守卫的 live 验证待下一次 /reload（当前会话跑的是 T5 之前的实例，测试已覆盖但未在真实归档路径上触发过）
+- 父任务 12-14-workflow-cycle-time 收尾：汇总前后对比表（5 个任务的派发/耗时数据已齐）
