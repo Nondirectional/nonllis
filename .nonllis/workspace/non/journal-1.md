@@ -399,3 +399,45 @@ create 对显式 slug 循环剥 MM-DD 前缀（收口 + 空串回退），slug �
 
 - nonllis_init polyrepo 幂等缺陷：repos.json 写出 root:'.'，二次 init 读回报 'root must resolve inside the discipline root'，index.test.ts 1 条 + init.test.ts 2 条基线即红
 - nonllis_worktree up 的 slug 对显式值不剥前缀，与 create 不对称；模型现在更可能把 12-12-foo 传给它，需定是否保留「显式即字面量」
+
+
+## Session 10: 任务三级分流：trivial / normal / large
+<!-- nonllis:session 10 -->
+
+**Date**: 2026-12-14
+**Task**: 12-14-tier-task-flow
+**Branch**: `main`
+
+### Summary
+
+引入任务三级分流：task.json 的 tier/tier_base、start 推断（永不落 trivial）、只能升不能降（archive 兜底拦降级）、注入 Tier 行；337 个用例全绿
+
+### Decisions
+
+- 推断永不落 trivial：缺少证据（没写 design.md）不等于证据表明改动简单；要 trivial 就显式声明
+- 降档参照系取历史最高档（tier_base 与 tier 的高者）——只取 tier_base 会漏掉「先升后降」这条规避路径（测试逮到）
+- 首次 start 显式请求不算降档：尚无已承诺档位
+- 提交形态不随档位变化，归 12-14-batch-gates，避免文档化未实现的行为
+- 开工时工作区落后 origin 4 个提交（session 8-9），先 FF 合并再实现；仅 workflow.md 冲突
+- 旧扩展归档会丢掉它不认识的字段——本次归档后已按批准计划手工补回 tier/tier_base
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `65d41a3` | feat(task): 任务三级分流——tier/tier_base、start 推断、archive 拦降级、注入 Tier 行 |
+
+### Testing
+
+- [OK] npm test：12 个文件 / 337 项全绿（新增 tier 纯函数 17 项、task 链路 11 项、注入 3 项）
+- [OK] npm run typecheck：干净
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- T2 12-14-decision-qa-format：编号规范需含『门禁≠决策』与『推荐项置首』两条（已写入 prd）
+- T3-T6 待推进；Tier: 注入行要生效必须先更新安装副本 ~/.pi/agent/git/...（本次提交未 push）
+- 父任务 12-14-workflow-cycle-time 收尾时汇总前后对比表
