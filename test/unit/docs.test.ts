@@ -13,7 +13,7 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -126,5 +126,180 @@ describe("design.md §6 是 workflow.md 的逐字副本", () => {
     const copy = section6(design);
     expect(copy).not.toBeNull();
     expect((copy ?? "").length).toBeGreaterThan(500);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// spec 分层加载（任务 12-14-spec-layering）
+// ---------------------------------------------------------------------------
+
+/** 解析极简 YAML front matter：只认 `key:`、`  - item`、标量三种行，够用即可。 */
+function parseFrontMatter(
+  text: string,
+): Record<string, string | string[]> | null {
+  if (!text.startsWith("---\n")) {
+    return null;
+  }
+  // 结束分隔符必须独占一行（`\n---\n`）：`max-lines: 140---\n` 这种坏形态
+  // ——一次正则替换事故的产物——找不到该分隔符，整份 front matter 视为缺失
+  const end = text.indexOf("\n---\n", 4);
+  if (end === -1) {
+    return null;
+  }
+  const result: Record<string, string | string[]> = {};
+  let currentList: string[] | null = null;
+  for (const line of text.slice(4, end).split("\n")) {
+    const listItem = /^\s+-\s+(.*)$/.exec(line);
+    if (listItem !== null && currentList !== null) {
+      currentList.push(listItem[1].trim());
+      continue;
+    }
+    const scalar = /^([A-Za-z-]+):\s*(.*)$/.exec(line);
+    if (scalar !== null) {
+      const [, key, value] = scalar;
+      if (value === "") {
+        currentList = [];
+        result[key] = currentList;
+      } else {
+        currentList = null;
+        result[key] = value.trim();
+      }
+    }
+  }
+  return result;
+}
+
+function specFiles(): string[] {
+  return readdirSync(SPEC_DIR)
+    .filter((name) => name.endsWith(".md"))
+    .sort();
+}
+
+describe("spec 分层：每份 spec 的 front matter", () => {
+  it("至少 8 份 spec（防止目录配置错导致空跑通过）", () => {
+    expect(specFiles().length).toBeGreaterThanOrEqual(8);
+  });
+
+  it.each(specFiles())("%s 有 applies-to / read-when / max-lines 三字段", (name) => {
+    const meta = parseFrontMatter(readFileSync(join(SPEC_DIR, name), "utf8"));
+    expect(meta, `${name} 缺 front matter`).not.toBeNull();
+    expect(Array.isArray(meta?.["applies-to"]) && (meta?.["applies-to"] as string[]).length > 0).toBe(true);
+    expect(typeof meta?.["read-when"]).toBe("string");
+    expect(typeof meta?.["max-lines"]).toBe("string");
+  });
+
+  it.each(specFiles())("%s 行数不超过自己的 max-lines（超限的处理是拆，不是调大上限）", (name) => {
+    const text = readFileSync(join(SPEC_DIR, name), "utf8");
+    const meta = parseFrontMatter(text);
+    const limit = Number.parseInt(String(meta?.["max-lines"]), 10);
+    expect(Number.isFinite(limit)).toBe(true);
+    const lines = text.replace(/\n+$/, "").split("\n").length;
+    expect(lines, `${name} ${lines} 行 > max-lines ${limit}`).toBeLessThanOrEqual(limit);
+  });
+
+  it("拆出的两份文件在母文件里有跳转指针（旧引用不悬空）", () => {
+    const parent = readFileSync(join(SPEC_DIR, "polyrepo.md"), "utf8");
+    expect(parent).toContain("## Manifest：`.nonllis/repos.json`");
+    expect(parent).toContain("./polyrepo-manifest.md");
+    expect(parent).toContain("## ExecFn 适配器契约（index.ts `makeExecFn`）");
+    expect(parent).toContain("./polyrepo-execfn.md");
+    // 母文件不再承载正文
+    expect(parent).not.toContain("repos.json must be a JSON object");
+    expect(parent).not.toContain("piExec(command, args, { ...opts, cwd })");
+  });
+});
+
+describe("spec 分层：index.md 是路由表", () => {
+  const index = readFileSync(join(SPEC_DIR, "index.md"), "utf8");
+
+  it.each(specFiles().filter((n) => n !== "index.md"))("index.md 登记了 %s", (name) => {
+    expect(index).toContain(`./${name}`);
+  });
+
+  it("路由表按「你要改什么」组织，而不是按文件清单", () => {
+    expect(index).toContain("## 按改动路由");
+    expect(index).toContain("| 你要改什么 | 必读 |");
+  });
+
+  it("零命中时有兜底指引，且明说不要全量读", () => {
+    expect(index).toContain("零命中");
+    expect(index).toContain("不要全量读");
+  });
+});
+
+/** 读一份 spec 的 applies-to（与 before-dev 的「按改动路径路由」同一口径）。 */
+function appliesTo(name: string): string[] {
+  const meta = parseFrontMatter(readFileSync(join(SPEC_DIR, name), "utf8"));
+  const list = meta?.["applies-to"];
+  return Array.isArray(list) ? list : [];
+}
+
+/** 一个改动文件集合命中哪些 spec（`applies-to` 条目可带目录前缀，如 `prompts`）。 */
+function routeSpecs(changed: string[]): string[] {
+  return specFiles()
+    .filter((name) => name !== "index.md")
+    .filter((name) => {
+      const paths = appliesTo(name);
+      return changed.some((file) => paths.some((p) => file === p || file.startsWith(`${p}/`)));
+    });
+}
+
+describe("spec 分层：按改动路径路由的实际效果", () => {
+  it("front matter 的结束分隔符必须独占一行（坏形态返回 null）", () => {
+    expect(parseFrontMatter("---\napplies-to:\n  - a\nmax-lines: 3---\n# x\n")).toBeNull();
+    expect(parseFrontMatter("---\napplies-to:\n  - a\nmax-lines: 3\n---\n# x\n")).toEqual({
+      "applies-to": ["a"],
+      "max-lines": "3",
+    });
+  });
+
+  it("只改 index.ts → 命中 execfn 与 task-dir（它同时承载 makeExecFn 与工具 schema）", () => {
+    // index.ts 有两个身份：exec 适配器 + nonllis_task 的参数 schema（slug 的描述在 task-dir.md 约束）。
+    // 路由到两份是对的；若将来只想改 makeExecFn，读 execfn 那份就够——task-dir 由你按 read-when 自行判断。
+    expect(routeSpecs(["extensions/nonllis/index.ts"])).toEqual(["polyrepo-execfn.md", "task-dir.md"]);
+  });
+
+  it("只改 init.ts 的 repos 参数 → 只命中 polyrepo-manifest", () => {
+    expect(routeSpecs(["extensions/nonllis/init.ts"])).toEqual(["polyrepo-manifest.md"]);
+  });
+
+  it("只改 pointers.ts → 只命中 worktree", () => {
+    expect(routeSpecs(["extensions/nonllis/pointers.ts"])).toEqual(["worktree.md"]);
+  });
+
+  it("纯文档改动（skills + prompts）命中 interaction + commit-workflow，且不超过总量 35%", () => {
+    const hit = routeSpecs(["skills/nonllis-brainstorm/SKILL.md", "prompts/nonllis-finish.md"]);
+    expect(hit).toContain("interaction.md");
+    expect(hit).toContain("commit-workflow.md");
+    const total = specFiles().reduce((sum, n) => sum + readFileSync(join(SPEC_DIR, n), "utf8").length, 0);
+    const bytes = hit.reduce((sum, n) => sum + readFileSync(join(SPEC_DIR, n), "utf8").length, 0);
+    expect(bytes / total).toBeLessThan(0.35);
+  });
+
+  it("tasks.ts 是主干：改它命中全部任务系统 spec（这是事实，不是路由失败）", () => {
+    const hit = routeSpecs(["extensions/nonllis/tasks.ts"]);
+    for (const n of ["tier.md", "commit-workflow.md", "task-dir.md", "worktree.md", "polyrepo.md", "polyrepo-execfn.md"]) {
+      expect(hit, `tasks.ts 应路由到 ${n}`).toContain(n);
+    }
+    // 实测约 76%——tasks.ts 是 start/archive 行为的所在处，这些 spec 都约束它的行为，命中是对的。
+    // 把这条断言钉在这里是为了让数字**可见**：它涨了说明有 spec 的 applies-to 写宽了。
+    const total = specFiles().reduce((sum, n) => sum + readFileSync(join(SPEC_DIR, n), "utf8").length, 0);
+    const bytes = hit.reduce((sum, n) => sum + readFileSync(join(SPEC_DIR, n), "utf8").length, 0);
+    expect(bytes / total).toBeLessThan(0.8);
+  });
+
+  it("每个 applies-to 条目都指向真实存在的路径（防止写错路径让路由静默失效）", () => {
+    for (const name of specFiles()) {
+      if (name === "index.md") continue;
+      for (const p of appliesTo(name)) {
+        // 允许两类"类型路径"：polyrepo 才有的可选文件（.nonllis/repos.json / worktree.json）
+        // 与目录前缀（prompts）。写错真实源码路径才是错——那会让路由静默失效。
+        const isOptionalConfig = p.startsWith(".nonllis/") && p.endsWith(".json");
+        const isDirPrefix = !p.includes(".");
+        if (!isOptionalConfig && !isDirPrefix) {
+          expect(existsSync(join(REPO_ROOT, p)), `${name} applies-to 指向不存在的 ${p}`).toBe(true);
+        }
+      }
+    }
   });
 });

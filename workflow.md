@@ -33,9 +33,9 @@ Finish   → commit plan pre-authorized at prd approval (work, then close-out) �
 |---|---|---|---|---|
 | `trivial` | 单层、≤2 文件、无契约变更、无注入/指针改动 | 不写 | 不派：主模型逐行复核 diff + 跑全量校验，结论进 journal | — |
 | `normal` | 默认；推断不确定也落这里 | 按既有触发条件 | 命中阈值才派（见 `### Sub-agent dispatch`） | 建议 |
-| `large` | 跨层 / 碰不变量 / 新增接口 / 预估 diff > 300 行 | 按既有触发条件 | 派（判据即阈值，恒命中） | 强制，每片 ≤45 分钟且自带验证命令 |
+| `large` | 跨**可执行**层（≥2 个顶层目录且含 `extensions/`）/ 碰不变量 / 新增接口 / 预估 diff > 300 行 | 按既有触发条件 | 派（判据即阈值，恒命中） | 强制，每片 ≤45 分钟且自带验证命令 |
 
-- **推断（`start`）**：prd 里的 `Tier: <档>` 声明 > `design.md` 存在（→ `large`）> `normal`（判不出来就落 normal：宁可多点仪式）。**永不自动推断 `trivial`**——缺少证据（没写 design.md）不等于证据表明改动简单。
+- **推断（`start`）**：prd 里的 `Tier: <档>` 声明 > `design.md` 存在（→ `large`）> `normal`（判不出来就落 normal：宁可多点仪式）。纯文档改动（只碰 `skills/` / `prompts/` / `docs/` / `.nonllis/spec/`）没有可执行面，按意图落 `normal`，但**仍命中 reviewer 阈值**——文档接缝真会漏。**永不自动推断 `trivial`**——缺少证据（没写 design.md）不等于证据表明改动简单。
 - **注入**：state 段的 `Tier:` 行只在 `task.json` 真的带该字段时出现；旧任务不迁移，注入字节不变。
 - **「碰不变量」白名单**：`pointers.ts` 指针读写、`context.ts` 注入段构造、`git.ts` 的 `makeExecFn` 适配器、`worktree.ts` 路径解析。
 

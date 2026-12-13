@@ -24,7 +24,7 @@ description: "Only in projects with a .nonllis/ directory. Runs a five-category 
 
 一条都不命中 → 不派，走与 `trivial` 相同的自检路径（逐行复核 + 全量校验 + 结论进 journal）。
 
-前四条与 `large` 的判据（`workflow.md` 的 `### Task tiers`）逐条重合。所以 `normal` 任务命中它们时，正确动作是先用 `nonllis_task start tier=large` 升档（只升不降），再按 `large` 的切片要求走——而不是停在 `normal` 只派一次 `reviewer`。对 `normal` 真正新增的触发条件只有第五条（无新增测试覆盖）。
+后三条（碰不变量 / 新增接口 / diff > 300 行）与 `large` 的判据（`workflow.md` 的 `### Task tiers`）逐条重合——`normal` 任务命中它们时，正确动作是先用 `nonllis_task start tier=large` 升档（只升不降），再按 `large` 的切片要求走，而不是停在 `normal` 只派一次 `reviewer`。**第一条「跨层」比 `large` 判据宽**：`large` 要求跨**可执行**层（含 `extensions/`），而纯文档改动（只碰 `skills/` / `prompts/` / `docs/` / `.nonllis/spec/`）命中它时**只派 reviewer、不升档**——文档接缝真会漏（T1 漏过 `design.md` §6），但没有可执行面就没有切片与 design.md 的负担。对 `normal` 真正新增的触发条件只有第五条（无新增测试覆盖）。
 
 > 阈值（300 行）是**初值**，靠 journal 的 `dispatch:` 记录校准；没有数据之前不要反复调（45 分钟是 `large` 的切片预算，不是派发门槛）。`12-14-decision-model-advice` 若将来用 classifier 替这套规则，是替换而不是并存。
 

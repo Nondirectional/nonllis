@@ -501,9 +501,9 @@ Finish   → commit plan pre-authorized at prd approval (work, then close-out) �
 |---|---|---|---|---|
 | `trivial` | 单层、≤2 文件、无契约变更、无注入/指针改动 | 不写 | 不派：主模型逐行复核 diff + 跑全量校验，结论进 journal | — |
 | `normal` | 默认；推断不确定也落这里 | 按既有触发条件 | 命中阈值才派（见 `### Sub-agent dispatch`） | 建议 |
-| `large` | 跨层 / 碰不变量 / 新增接口 / 预估 diff > 300 行 | 按既有触发条件 | 派（判据即阈值，恒命中） | 强制，每片 ≤45 分钟且自带验证命令 |
+| `large` | 跨**可执行**层（≥2 个顶层目录且含 `extensions/`）/ 碰不变量 / 新增接口 / 预估 diff > 300 行 | 按既有触发条件 | 派（判据即阈值，恒命中） | 强制，每片 ≤45 分钟且自带验证命令 |
 
-- **推断（`start`）**：prd 里的 `Tier: <档>` 声明 > `design.md` 存在（→ `large`）> `normal`（判不出来就落 normal：宁可多点仪式）。**永不自动推断 `trivial`**——缺少证据（没写 design.md）不等于证据表明改动简单。
+- **推断（`start`）**：prd 里的 `Tier: <档>` 声明 > `design.md` 存在（→ `large`）> `normal`（判不出来就落 normal：宁可多点仪式）。纯文档改动（只碰 `skills/` / `prompts/` / `docs/` / `.nonllis/spec/`）没有可执行面，按意图落 `normal`，但**仍命中 reviewer 阈值**——文档接缝真会漏。**永不自动推断 `trivial`**——缺少证据（没写 design.md）不等于证据表明改动简单。
 - **注入**：state 段的 `Tier:` 行只在 `task.json` 真的带该字段时出现；旧任务不迁移，注入字节不变。
 - **「碰不变量」白名单**：`pointers.ts` 指针读写、`context.ts` 注入段构造、`git.ts` 的 `makeExecFn` 适配器、`worktree.ts` 路径解析。
 
@@ -552,7 +552,7 @@ Tiers may only be raised, never lowered. When done: load nonllis-update-spec, th
 一次只问一个最高价值问题；能从代码/配置/文档查到的不要问用户；每次回答后立即更新 `prd.md`；满足 design.md 触发条件时写 design.md；用户批准 prd 后调用 `nonllis_task start`。禁止在 planning 阶段改产品代码。
 
 ### nonllis-before-dev
-读 `prd.md` → `design.md`（若有）→ `.nonllis/spec/index.md` 的 Pre-Development Checklist → 它指向的规范文件。非平凡任务（跨多文件/跨层/改公共接口）先写下变更边界：行为差距、改动文件及理由、明确不做什么。
+读 `prd.md` → `design.md`（若有）→ 按将要改动的文件路由 `.nonllis/spec/*`（各 spec front matter 的 `applies-to`；`index.md` 是路由表，**不全量读**）。非平凡任务（跨多文件/跨层/改公共接口）先写下变更边界：行为差距、改动文件及理由、明确不做什么。
 
 ### nonllis-check
 对 diff 做五类检查：正确性、测试、spec 同步（代码契约变了要写回 spec）、scope 纪律（只动任务范围内文件）、跨层影响。跑项目的 lint / typecheck / test。发现问题直接修；修完复跑。`trivial` 与「一条阈值都不命中」的 `normal` / `large` 由主模型按同一清单自检，其余派 `reviewer`。

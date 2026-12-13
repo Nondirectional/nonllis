@@ -1,3 +1,12 @@
+---
+applies-to:
+  - extensions/nonllis/task-name.ts
+  - test/unit/tasks.test.ts
+  - extensions/nonllis/tasks.ts
+  - extensions/nonllis/index.ts
+read-when: 改动 buildDirName / slugify / stripDatePrefix，或 nonllis_task 的 slug 参数 schema
+max-lines: 120
+---
 # 任务目录名契约（`MM-DD-slug`）
 
 > 来源：任务 `12-12-task-dir-double-date-prefix`。现场：`nonllis_task create` 反复产出 `12-12-12-12-yt-premade-form-freeze-on-apply` 这种双前缀目录。

@@ -1,3 +1,13 @@
+---
+applies-to:
+  - extensions/nonllis/tier.ts
+  - test/unit/tier.test.ts
+  - extensions/nonllis/tasks.ts
+  - extensions/nonllis/context.ts
+  - workflow.md
+read-when: 改动档位推断、start 的 tier 写入、archive 的降级校验、注入的 Tier 行，或 workflow.md 的 Task tiers 段
+max-lines: 140
+---
 # 任务档位契约（`tier` / `tier_base`）
 
 > 来源：任务 `12-14-tier-task-flow`（父任务 `12-14-workflow-cycle-time`）。起因：本仓库实测 7 个任务，`12-11-fix-exec-cwd-override` 只改了 **27 行源码**（`git.ts` 8 + `index.ts` 19）却耗 **3h36m**——固定仪式成本与改动规模完全脱钩。
@@ -19,7 +29,7 @@
 |---|---|
 | `trivial` | 单层、≤2 文件、无契约变更、无注入/指针改动 |
 | `normal` | 默认；**推断不确定也落这里** |
-| `large` | 跨层（≥2 个顶层目录）/ 碰不变量 / 新增对外接口 / 预估 diff > 300 行 |
+| `large` | 跨**可执行**层（≥2 个顶层目录且含 `extensions/`）/ 碰不变量 / 新增对外接口 / 预估 diff > 300 行 |
 
 「碰不变量」白名单（硬编码在 `tier.ts` 的用途说明里，不放 spec 路由表——避免注入依赖 spec 文本）：
 
@@ -47,6 +57,7 @@
 - `Tier:` 声明行形态：`Tier: trivial` / `> Tier: large` / `- Tier: normal`，大小写不敏感；只认三个合法档位名，`Tier: 见上` 视为无声明。
 - **永不自动推断 `trivial`**：`start` 时刻盘上没有任何信号能证明"这次改动不会跨层"，而"没写 design.md"是**缺少证据**，不是**证据表明简单**。要 `trivial` 就显式声明（参数或 prd 行）。
 - 判不出来 → `normal`：宁可多点仪式，不可少一次该有的检查。
+- **纯文档改动按意图落档**：只碰 `skills/` / `prompts/` / `docs/` / `.nonllis/spec/` 的改动没有可执行面、没有注入风险，按字面的「≥2 个顶层目录」会被过度判成 `large`。按判据的**意图**落 `normal`——但跨层文档改动**仍然命中 reviewer 阈值**（T1 就漏过 `design.md` §6，文档的接缝是真会漏的）。文档改动豁免的是切片与 design.md，不是 reviewer。
 
 ## 只能升不能降
 

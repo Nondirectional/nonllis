@@ -1,3 +1,16 @@
+---
+applies-to:
+  - extensions/nonllis/pointers.ts
+  - extensions/nonllis/worktree.ts
+  - extensions/nonllis/worktree-config.ts
+  - .nonllis/worktree.json
+  - test/unit/worktree.test.ts
+  - extensions/nonllis/tasks.ts
+  - extensions/nonllis/workspace.ts
+  - extensions/nonllis/context.ts
+read-when: 改动 checkout 根解析、会话指针、start 收养、archive/journal 收口守卫，或 nonllis_worktree 的任何 action
+max-lines: 160
+---
 # Worktree 契约（checkout 根 vs 仓库主工作树）
 
 > 来源：任务 `12-10-worktree-p0p1`（PRD/design 在同名任务目录）。起因是 non-erp 在专属 worktree 里开发时踩到的死锁与双副本分叉。

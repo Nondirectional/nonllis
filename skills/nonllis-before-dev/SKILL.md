@@ -1,6 +1,6 @@
 ---
 name: nonllis-before-dev
-description: "Only in projects with a .nonllis/ directory. Loads task context and project specs before writing code: reads prd.md, design.md if present, then .nonllis/spec/index.md's Pre-Development Checklist and the files it points to, and states a change boundary for non-trivial tasks. Use when about to edit code yourself (Status in_progress), or to brief a dispatched worker."
+description: "Only in projects with a .nonllis/ directory. Loads task context and routes project specs before writing code: reads prd.md, design.md if present, then only the .nonllis/spec/* files whose front matter applies-to matches the files you are about to change (index.md is the routing table; never read all specs), and states a change boundary for non-trivial tasks. Use when about to edit code yourself (Status in_progress), or to brief a dispatched worker."
 ---
 
 # nonllis-before-dev：动手写代码之前
@@ -15,14 +15,16 @@ description: "Only in projects with a .nonllis/ directory. Loads task context an
 
 ## 阅读顺序（按序执行，不要跳）
 
-先看注入的 `Tier:` 行（缺失即 `normal`）——`trivial` 走短路径：只读第 1 步与第 3 步命中的文件，不把 index 指向的全部规范读完，也不写变更边界声明。
+先看注入的 `Tier:` 行（缺失即 `normal`）。`trivial` 走短路径：只做第 1 步与第 3 步命中的文件，不写变更边界声明。
 
 1. 读当前任务的 `.nonllis/tasks/<name>/prd.md`：需求与验收标准。这是"做什么"的唯一依据。
 2. 若存在 `.nonllis/tasks/<name>/design.md`：方案、模块边界、契约、取舍。这是"怎么做"的既定结论，不要自行另起方案。
-3. 读 `.nonllis/spec/index.md`，找到 **Pre-Development Checklist** 段。
-4. 把该段指向的规范文件逐个读完。**index 是指针不是目标**——只读 index 不读具体文件等于没读。
+3. **按改动路径路由 spec，不要全量读。** 列出你要改的文件（已动手的用 `git diff --name-only HEAD`），对照 `.nonllis/spec/index.md` 的「按改动路由」表，**只读命中的那几份**；每份 spec 的 front matter `applies-to` 是精确 glob，表是人读版。零命中时按 index 的「零命中」段兜底。**不要为了保险把全部 spec 读一遍**——那正是路由表要消灭的固定税（本仓 spec 已 1000 行、67KB，全读等于每个任务先付 30 分钟）。
+4. 命中的 spec 要**读到正文**——index 是指针不是目标，只读 index 等于没读。
 5. 注入里有 `Line:` 行（polyrepo 项目）：再读 `.nonllis/spec/lines/<line>/index.md`（若存在）——它覆盖 `shared/` 与平铺 spec 的同相对路径。任务目录在线下（`.nonllis/tasks/lines/<line>/<name>/`），别去平铺区找。
 6. 任务目录有 `research/*.md` 时一并读，里面常有前置调研的 file:line 结论。
+
+**纯文档改动的落档**：只碰 `skills/` / `prompts/` / `docs/` / `.nonllis/spec/` 的改动没有可执行面，按 `workflow.md` 的 Task tiers 落 `normal`——`large` 要求跨**可执行**层（含 `extensions/`）。但跨层文档改动**仍然命中 reviewer 阈值**（文档接缝真会漏：T1 漏过 `design.md` §6）。
 
 ## 非平凡任务：先声明变更边界
 
@@ -57,7 +59,7 @@ description: "Only in projects with a .nonllis/ directory. Loads task context an
 
 ## 完成标志
 
-本流程完成 = 阅读顺序六步全部读过（`trivial` 档为短路径：prd + 按改动路径命中的 spec 文件）+ （非平凡任务）变更边界已声明。此时才算准备好写代码；跳过阅读直接动手是违反工作流，不是节省时间。
+本流程完成 = 阅读顺序六步全部读过（`trivial` 档为短路径：prd + 按改动路径命中的 spec 文件；**任何档位都不要求全量读 spec**）+ （非平凡任务）变更边界已声明。此时才算准备好写代码；跳过阅读直接动手是违反工作流，不是节省时间。
 
 多任务并存时只读当前**本会话**的 active 任务（注入的 `Task:` 行 / `nonllis_task current`；原始文件在 `.nonllis/RUNTIME/sessions/*.json`，读不到再退 `.nonllis/RUNTIME/active-task` 镜像）；不要把别的任务的产物当成约束。
 

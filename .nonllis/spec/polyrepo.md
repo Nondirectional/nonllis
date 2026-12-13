@@ -1,3 +1,15 @@
+---
+applies-to:
+  - extensions/nonllis/context.ts
+  - extensions/nonllis/journal.ts
+  - test/unit/context.test.ts
+  - test/unit/journal.test.ts
+  - .nonllis/repos.json
+  - extensions/nonllis/workspace.ts
+  - extensions/nonllis/tasks.ts
+read-when: 改动 Workspace 解析、注入行形态、任务根候选序、指针、doctor 的 repos 段、journal 跨仓 oid；manifest 与 ExecFn 分别见拆出的两份文件
+max-lines: 260
+---
 # Polyrepo 契约（纪律根 + 多成员仓 + 客户线）
 
 > 来源：任务 12-11-polyrepo-support（PRD/design 在同名任务目录）。
@@ -10,57 +22,8 @@ polyrepo 模式的**唯一开关**是纪律根下的 `.nonllis/repos.json`：文
 
 ## Manifest：`.nonllis/repos.json`
 
-声明样例（字段名即契约）：
-
-```json
-{
-  "root": ".",
-  "repos": [
-    { "id": "backend",  "path": "backend",  "label": "后端" },
-    { "id": "frontend", "path": "frontend", "label": "前端" }
-  ],
-  "lines": {
-    "dir": "lines",
-    "env": "NONLLIS_LINE",
-    "repos": [{ "id": "backend", "path": "backend" }, { "id": "frontend", "path": "frontend" }]
-  }
-}
-```
-
-- `root` 可选：各仓 `path` 的基准（相对纪律根），缺省 `"."`。成员仓根 = `resolve(纪律根, root, path)`，合成后必须仍在纪律根之内（`root` 自己逃出纪律根同样拒绝）。样本里成员仓就在纪律根之下，所以写 `"."`。
-- `repos` 非空数组；`id` 匹配 `^[a-z0-9-]+$` 且唯一；`label` 可选，缺省 = `id`。
-- `path` 必须是相对纪律根的路径，规范化后**落在纪律根之内**（与 `worktree.json` 的 `root` 必须在外正好相反——成员仓路径逃到纪律根外等于声明了另一个平台）。
-- `lines` 可选（没有 = 多仓但无线）；`lines.dir` 非空相对路径；`lines.env` 可选环境变量名；`lines.repos[].id` 必须引用已声明仓。
-- 未知顶层字段、未知 `repos[i]` 字段：**忽略**（向前兼容）。
-
-### 校验错误文案表（逐字契约，测试按子串断言；改文案前先改本表）
-
-| 字段 | 规则 | 违反时错误文案（契约） |
-|---|---|---|
-| 顶层 | 必须是 JSON 对象 | `repos.json must be a JSON object` |
-| `repos` | 非空数组 | `repos.json: "repos" must be a non-empty array` |
-| `repos[i].id` | `^[a-z0-9-]+$`，唯一 | `repos.json: repos[<i>].id must match ^[a-z0-9-]+$` / `repos.json: duplicate repo id "<id>"` |
-| `repos[i].path` | 非空、相对、规范化后**不在纪律根之外** | `repos.json: repos[<i>].path must resolve inside the discipline root` |
-| `repos[i].label` | 可选字符串 | — |
-| `root` | 可选相对路径（各仓 path 的基准），合成后的成员仓根必须仍在纪律根之内 | `repos.json: "root" must resolve inside the discipline root` |
-| `lines.dir` | 非空相对路径 | `repos.json: "lines.dir" must be a non-empty relative path` |
-| `lines.env` | 可选字符串（环境变量名） | — |
-| `lines.repos` | 非空数组，`id` 必须引用已声明仓 | `repos.json: lines.repos[<i>].id "<id>" is not declared in repos` |
-| 文件缺失 | `missing:true`（不是错误） | — |
-| `root` 非字符串 / 空 / 绝对 / 含反斜杠 | 必须是非空相对路径 | `repos.json: "root" must be a non-empty relative path` |
-| `lines` 非对象 | 必须是 JSON 对象 | `repos.json: "lines" must be an object` |
-| `lines.repos` 缺失 / 非数组 / 空数组 | 必须是非空数组 | `repos.json: "lines.repos" must be a non-empty array` |
-| `lines.repos[<i>].path` 缺失 / 非字符串 / 空 / 绝对 / 含反斜杠 | 必须是非空相对路径 | `repos.json: lines.repos[<i>].path must be a non-empty relative path` |
-| `lines.dir` 规范化后落在纪律根之外 | 必须落在纪律根之内 | `repos.json: "lines.dir" must resolve inside the discipline root` |
-| `lines.repos[<i>].path` 落在线目录之外 | 必须落在 `<lines.dir>/<line>` 之内 | `repos.json: lines.repos[<i>].path must resolve inside the line directory` |
-
-所有相对路径字段拒绝反斜杠（归入既有两类错误，不另设文案）；`lines.dir` 在校验期规范化为 posix 相对路径。
-
-读盘入口 `loadReposConfig(disciplineRoot): ReposConfigResult`，与 `loadWorktreeConfig` 同形。缺文件时 `missing:true`，文案 `no .nonllis/repos.json in <disciplineRoot> (single-repo mode)`；JSON 损坏文案 `repos.json is not valid JSON: <msg>`。**解析失败不抛异常**，由调用方降级：注入里出 `[nonllis-warning]`，工具返回 `{ok:false, error}`。
-
-### 启用方式
-
-两种等价：① 手写 `.nonllis/repos.json`（schema 见上）；② `nonllis_init` 传 `repos`（可选 `lines`）参数，init 补缺（`label`→id、`lines.dir`→`"lines"`、`lines.repos`→全部成员仓、`lines.repos[i].path`→同 id 成员仓 path）后经 `validateReposConfig` 校验，写盘的是**规范化后的 manifest**。校验失败零写盘并透传文案；文件已存在则 skipped（不覆盖手改过的 manifest）。`nonllis_init` 不传 `repos` 时 AGENTS.md 托管块按盘上 `.nonllis/repos.json` 的形态重写（缺失/非法 → 单仓块），幂等重跑不降级。返回文本与托管块的 `Repos:` 行形态固定为 `<n> repo(s)`（不做单复数）。落地步骤见 `docs/polyrepo-rollout.md`。
+> 已拆到 [`polyrepo-manifest.md`](./polyrepo-manifest.md)：schema、校验错误文案表（逐字契约）、读盘入口 `loadReposConfig`、启用方式（手写 / `nonllis_init` 的 `repos` 参数）。
+> 改动 `repos-config.ts` / `init.ts` / `.nonllis/repos.json` 时读那份文件；本文件其余章节引用 manifest 时只提字段名，不重复规则。
 
 ## Workspace 新字段
 
@@ -203,25 +166,9 @@ repos:
 `ws.repos` 存在时，oid 解析对 `[ws.checkoutRoot, ...ws.repos.map(r => r.root)]` 逐个尝试 `commitSubject`，**任一命中即通过**，证据表记 `{oid, subject, repo: id | null}`；全部失败才报错（错误文案列出尝试过的仓）。`Git Commits` 表每行追加 ` @<repoId>` 后缀（纪律根命中时不加）。
 
 ## ExecFn 适配器契约（index.ts `makeExecFn`）
-task 12-11-fix-exec-cwd-override 的教训。上面「逐仓尝试」与注入 `Repo:` 行、doctor `repos:` 段、`start` 记录的 branch 全部依赖同一件事：**`exec` 真的在调用方指定的目录里跑**。整个扩展只有 `index.ts` 的 `makeExecFn` 一处把 `pi.exec` 包成 `ExecFn`，它是所有跨仓查询的单一注入点，语义是：
 
-- **per-call `cwd` 优先**：调用方传了 `opts.cwd` 就用它的，这是指令不是建议；
-- 没传才回落到**会话 cwd**（`ctx.cwd`）。不要交给 pi 自己兜底——pi 的缺省是**扩展加载时**的目录，比工具调用现场的 `ctx.cwd` 旧；
-- `timeout` / `signal` 原样透传。
-
-```ts
-// Wrong：cwd 放在 ...opts 之后 → 调用方每次传的目录都被覆盖成会话 cwd
-//   → polyrepo 里所有 git show 都在纪律根跑，成员仓的 oid 永远 "not found in ., backend, frontend"
-//   → 注入 Repo: 行 / doctor repos: 段 / start 写进 task.json 的 branch 全是会话 cwd 所在仓的值（静默错）
-return (command, args, opts) => piExec(command, args, { ...opts, cwd });
-
-// Correct：展开顺序就是契约
-return (command, args, opts) => piExec(command, args, { ...opts, cwd: opts?.cwd ?? cwd });
-```
-
-**所有 `exec(` 调用点必须显式传 `cwd`**（`git.ts` 的 `query`、`workspace.ts` / `tasks.ts` / `worktree.ts` 的直接调用均如此），不依赖回落；回落只给未来新增的、确实以会话目录为语义的调用留口。
-
-**测试纪律**：业务单测里把 `fx.exec` 直接喂给 `runJournal` / `runTaskAction` 时，适配器被绕过——它能全绿而真实链路是坏的（这正是本 bug 潜伏一个任务周期的方式）。改动 `makeExecFn` 或新增 exec 适配器时，必须在 `test/unit/index.test.ts` 用 mock `ExtensionAPI` 走一遍 `session_start → tool.execute` 的整链路（现有 polyrepo journal 用例即为锚点），并把 pi.exec 收到的 `cwd` 记下来断言落在成员仓。
+> 已拆到 [`polyrepo-execfn.md`](./polyrepo-execfn.md)：per-call `cwd` 优先、所有 `exec(` 显式传 `cwd`、改适配器必走 `test/unit/index.test.ts` 整链路。
+> 改动任何 git 查询或 exec 调用点时读那份文件。
 
 ## 单仓 ↔ polyrepo 行为差异
 

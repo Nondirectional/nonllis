@@ -1,3 +1,10 @@
+---
+applies-to:
+  - skills/nonllis-brainstorm/SKILL.md
+  - prompts
+read-when: 向用户提决策问题之前；或改动 brainstorm / prompts 里的问答措辞
+max-lines: 200
+---
 # 交互契约：决策问答的编号规范
 
 > 来源：任务 `12-14-decision-qa-format`。现场痛点：问题与候选项混用 `1.` / `i.` / `Q1` / `A` / `①` / `A)`，用户既难一眼对应、也难用最短输入作答。

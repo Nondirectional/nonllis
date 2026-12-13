@@ -1,3 +1,16 @@
+---
+applies-to:
+  - extensions/nonllis/commit-plan.ts
+  - extensions/nonllis/git.ts
+  - prompts/nonllis-finish.md
+  - test/unit/commit-plan.test.ts
+  - test/unit/git.test.ts
+  - extensions/nonllis/tasks.ts
+  - workflow.md
+  - extensions/nonllis/journal.ts
+read-when: 改动提交笔数语义、Task 归属行、wip 检查点、commit_plan 核对，或改 workflow.md / finish prompt 的提交相关段落
+max-lines: 160
+---
 # 提交形态契约：一个任务两次提交
 
 ## 契约
