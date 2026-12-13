@@ -530,3 +530,48 @@ create 对显式 slug 循环剥 MM-DD 前缀（收口 + 空串回退），slug �
 - T5 12-14-wip-checkpoints：WIP 检查点与收尾 squash
 - T6 12-14-spec-layering：spec 分层加载（路由表 + 体积上限）
 - 父任务 12-14-workflow-cycle-time 收尾时汇总前后对比表
+
+
+## Session 13: 执行环瘦身：切片 + 自检 + 条件派发 reviewer
+<!-- nonllis:session 13 -->
+
+**Date**: 2026-12-14
+**Task**: 12-14-slim-exec-loop
+**Branch**: `main`
+
+### Summary
+
+reviewer 改为按 5 条阈值条件派发、校验前移给实现者、派发时交接已付成本的证据；修掉 spec/tier.md 与注入块里的无条件派发残留；dispatch: worker=0 reviewer=1
+
+### Decisions
+
+- dispatch: worker=0(~0m) reviewer=1(~6m) —— 本任务跨 3 个顶层目录，命中自己的阈值；这是阈值表的第一份校准数据
+- reviewer 抓到 workflow.md 的 Phase Index 与 in_progress 块仍写无条件 then reviewer：注入正文比手册段落更有执行力，改手册不改注入块等于规则没上线
+- 阈值表前四条与 large 判据逐条重合，因此命中它们时正确动作是升档到 large，而不是停在 normal 只派一次 reviewer；对 normal 真正新增的触发只有「无新增测试覆盖」
+- spec/tier.md 写「normal/large 无条件派」是阻断级矛盾——spec 是权威且被 Checklist 要求先读，不改它下一个会话就照旧执行
+- workflow.md 行数预算改为按注入面计（三个块 ≤15 行，当前 10 行；全文 ≤80 行）：原「全文 ≤70 行」会把给常驻注入面的合理规则误判为越界
+- before-dev「阅读顺序六步全部读过」与 trivial 短路径自相矛盾，属 T1 遗留，本次修掉
+- 派发规则的影响面清单（9 处）登记进 spec/index.md Quality Check，本次两个漏点正是缺这份清单
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `731b98c` | docs(workflow): 执行环瘦身——reviewer 条件派发 + 校验前移 + 证据交接 |
+
+### Testing
+
+- [OK] npm test：15 个文件 / 380 项全绿
+- [OK] npm run typecheck：干净
+- [OK] docs.test.ts：workflow.md 与 design.md §6 逐字节一致
+- [OK] 注入块行数实测：三个 [workflow-state:*] 块正文合计 10 行
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- T5 12-14-wip-checkpoints：WIP 检查点与收尾 squash
+- T6 12-14-spec-layering：spec 分层加载（路由表 + 体积上限）——同时校准档位判据对纯文档改动的过度反应
+- 父任务 12-14-workflow-cycle-time 收尾时汇总前后对比表（已有 3 个任务的派发/耗时数据）
