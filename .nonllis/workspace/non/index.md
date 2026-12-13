@@ -8,7 +8,7 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-1.md`
-- **Total Sessions**: 10
+- **Total Sessions**: 11
 - **Last Active**: 2026-12-14
 <!-- @@@/auto:current-status -->
 
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-1.md` | ~443 | Active |
+| `journal-1.md` | ~486 | Active |
 <!-- @@@/auto:active-documents -->
 
 ---
@@ -29,6 +29,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 11 | 2026-12-14 | 决策批量问答与编号规范（Q1/A 全 ASCII） | `0d958e2` | `main` |
 | 10 | 2026-12-14 | 任务三级分流：trivial / normal / large | `65d41a3` | `main` |
 | 9 | 2026-12-12 | 修复任务目录名双前缀（create 显式 slug 剥 MM-DD 前缀） | `ec7833afd21ae6041fdbd8238763a2806831d164` | `main` |
 | 8 | 2026-12-12 | 收尾提交压缩：spec 并入工作提交，归档与 journal 合并为一次 | `8a220d2` | `main` |

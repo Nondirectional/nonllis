@@ -441,3 +441,46 @@ create 对显式 slug 循环剥 MM-DD 前缀（收口 + 空串回退），slug �
 - T2 12-14-decision-qa-format：编号规范需含『门禁≠决策』与『推荐项置首』两条（已写入 prd）
 - T3-T6 待推进；Tier: 注入行要生效必须先更新安装副本 ~/.pi/agent/git/...（本次提交未 push）
 - 父任务 12-14-workflow-cycle-time 收尾时汇总前后对比表
+
+
+## Session 11: 决策批量问答与编号规范（Q1/A 全 ASCII）
+<!-- nonllis:session 11 -->
+
+**Date**: 2026-12-14
+**Task**: 12-14-decision-qa-format
+**Branch**: `main`
+
+### Summary
+
+决策问答统一为 Q1/A 全 ASCII 编号 + 推荐项置首使 all A 有确定语义 + 门禁不编号；350 项测试全绿
+
+### Decisions
+
+- 编号体系选 Q1 / A 而非 1 / a：大写 + 前缀字母让单个 token 可解析，Q1A 是无歧义最短回答
+- 推荐项恒定置首，使 all A ≡ 全选推荐项（只标 (推荐) 不固定位置时二者可能不一致）；配锚定偏差反制条款
+- 门禁不等于决策：Qn 只用于当场列出的 ≥2 互斥候选项；是非题不编号、不给简写含义
+- 禁令作用域收窄为「可作答的编号」：规范必须引用被禁形态，polyrepo.md 的 ①②③ 行内列举正当；断言只查 skills/**/SKILL.md 正文
+- 保留并强化「建议不是默认值」：推荐置首是排序约定，不是预授权
+- 不保留「一次一问（已废弃）」小节：缺陷原因压成一句进新节，避免废弃段落长期滞留
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `0d958e2` | docs(interaction): 决策问答编号规范——Q1/A 全 ASCII、推荐项置首使 all A 有确定语义、门禁不编号 |
+
+### Testing
+
+- [OK] npm test：13 个文件 / 350 项全绿（新增 docs.test.ts 13 项）
+- [OK] npm run typecheck：干净
+- [OK] 归档走新代码验证：tier/tier_base 正常写回（T1 修复在真实路径生效）
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- T3 12-14-batch-gates：门禁批量化（依赖 T1 的 tier 字段；prd 已写）
+- pi 包已改为 local path 装载 /home/non/Projects/nonllis——dev 仓即运行时，扩展改动即时生效，无需重启或同步
+- 父任务 12-14-workflow-cycle-time 收尾时汇总前后对比表
