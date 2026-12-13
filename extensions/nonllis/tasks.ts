@@ -21,7 +21,7 @@ import {
 } from "node:fs";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { writeFileAtomic } from "./atomic.ts";
-import { branch, countTaskCommits, dirtyCount } from "./git.ts";
+import { branch, classifyTaskCommits, dirtyCount, taskCommitsFor, type TaskCommit } from "./git.ts";
 import type { ExecFn } from "./git.ts";
 import {
   clearOwnPointer,
@@ -1019,34 +1019,40 @@ function actionFinish(params: TaskActionParams, ws: Workspace): ActionResult {
 }
 
 /**
- * 统计属于本任务的提交笔数（spec/commit-workflow.md §任务归属）。
+ * 统计属于本任务的提交（spec/commit-workflow.md §任务归属 / §中间检查点）。
  *
  * 单仓只看 checkout 根；polyrepo 逐仓累加（工作提交落在各成员仓，与 journal 跨仓 oid 同口径）。
- * 同一条路径出现两次时去重，避免纪律根与成员仓重合导致翻倍。
+ * 同一路径出现两次时去重，避免纪律根与成员仓重合导致翻倍。
  *
- * 返回 null = 全部查询失败（非 git / 超时）；调用方据此跳过校验。
+ * `queryOk=false` 表示所有查询都失败（非 git / 超时）——调用方据此跳过校验并**如实报告跳过**，
+ * 与「查到了但一条没有」严格区分。代价：逐仓串行、单仓 10s 上限，polyrepo 三仓最坏 30s；
+ * 归档是一次性动作，可以接受，但别再往上加仓。
  */
-async function countCommitsForTask(
+async function taskCommitStats(
   ws: Workspace,
   exec: ExecFn,
   name: string,
-): Promise<number | null> {
+): Promise<{ work: TaskCommit[]; wip: TaskCommit[]; queryOk: boolean }> {
   const roots = [ws.checkoutRoot, ...(ws.repos ?? []).map((repo) => repo.root)];
   const seen = new Set<string>();
-  let total = 0;
-  let anyQueryOk = false;
+  const work: TaskCommit[] = [];
+  const wip: TaskCommit[] = [];
+  let queryOk = false;
   for (const root of roots) {
     if (seen.has(root)) {
       continue;
     }
     seen.add(root);
-    const found = await countTaskCommits(exec, root, name);
-    if (found !== null) {
-      anyQueryOk = true;
-      total += found;
+    const commits = await taskCommitsFor(exec, root, name);
+    if (commits === null) {
+      continue;
     }
+    queryOk = true;
+    const split = classifyTaskCommits(commits);
+    work.push(...split.work);
+    wip.push(...split.wip);
   }
-  return anyQueryOk ? total : null;
+  return { work, wip, queryOk };
 }
 
 async function actionArchive(
@@ -1112,12 +1118,45 @@ async function actionArchive(
     };
   }
 
-  // 提交计划核对（prd 12-14-batch-gates R4）：预授权笔数 vs 实际带 `Task: <name>` 的提交。
+  // 中间检查点守卫（prd 12-14-wip-checkpoints R4）：未整理的 `wip:` 提交不得进归档历史。
+  // 在任何写盘（归档目录 mkdir / rename / task.json / 清指针）之前返回。零写盘。
+  // `confirmCommits` **不能**绕过它——那是"接受笔数偏离"，这是"历史里有垃圾提交"，两件事。
+  const stats = await taskCommitStats(ws, exec, name);
+  if (stats.wip.length > 0) {
+    const plan = read.task.commit_plan?.commits;
+    const squash =
+      plan !== undefined && plan > 1
+        ? [
+            `  git reset <oid just before the first checkpoint>   # mixed reset, keeps the files`,
+            `  # then re-commit in ${plan} batches per commit_plan (a --soft reset would collapse them into one)`,
+          ]
+        : [
+            `  git reset --soft <oid just before the first checkpoint>`,
+            `  git commit -m "<work commit subject>"`,
+          ];
+    return {
+      ok: false,
+      error: [
+        `Cannot archive ${name}: ${stats.wip.length} un-squashed checkpoint commit(s) belong to this task:`,
+        ...stats.wip.map((commit) => `  ${commit.oid.slice(0, 8)} ${commit.subject}`),
+        `Squash them into the work commit(s) first, on the task branch and before merging:`,
+        ...squash,
+        `Never use --amend. Nothing was archived.`,
+      ].join("\n"),
+    };
+  }
+
+  // 提交计划核对（prd 12-14-batch-gates R4）：预授权笔数 vs 实际工作提交（排除 wip 检查点）。
   // 失败时零写盘；零匹配（旧任务无 trailer）与查询失败一律跳过，只加一行说明。
   const plannedCommits = read.task.commit_plan?.commits;
   let commitPlanNote: string | null = null;
+  const skippedNotes: string[] = [];
+  if (!stats.queryOk) {
+    // 守卫与笔数核对都没查到东西：不是"干净"，是"查不了"。说清楚，别让人以为验证过。
+    skippedNotes.push(`Checkpoint check: skipped (git query failed).`);
+  }
   if (plannedCommits !== undefined) {
-    const foundCommits = params.confirmCommits === true ? null : await countCommitsForTask(ws, exec, name);
+    const foundCommits = params.confirmCommits === true ? null : stats.queryOk ? stats.work.length : null;
     const verdict = commitPlanVerdict(plannedCommits, foundCommits);
     if (verdict === "mismatch") {
       return {
@@ -1184,6 +1223,7 @@ async function actionArchive(
     ok: true,
     text: [
       `Archived ${name} → .nonllis/tasks/archive/${month}/${name}`,
+      ...skippedNotes,
       ...(commitPlanNote === null ? [] : [commitPlanNote]),
       cleared.length === 0
         ? "Pointers: none pointed at this task."

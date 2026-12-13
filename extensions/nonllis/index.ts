@@ -145,7 +145,7 @@ export default function nonllisExtension(pi: ExtensionAPI): void {
       ),
       confirmCommits: Type.Optional(
         Type.Boolean({
-          description: "archive 可选：接受与 commit_plan 不一致的实际提交笔数（一次补充确认），并跳过统计",
+          description: "archive 可选：接受与 commit_plan 不一致的实际工作提交笔数（一次补充确认），并跳过笔数统计；不绕过未 squash 的 wip 检查点守卫",
         }),
       ),
     }),

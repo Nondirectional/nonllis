@@ -1,5 +1,5 @@
 /**
- * git.ts — 只读 git 查询（branch / dirtyCount / commitSubject / countTaskCommits）。
+ * git.ts — 只读 git 查询（branch / dirtyCount / commitSubject / taskCommitsFor / classifyTaskCommits）。
  *
  * 设计（design.md §5）：
  * - 只跑只读命令，全部走注入的 `exec` 函数（运行时是 pi.exec）。
@@ -88,33 +88,96 @@ export async function commitSubject(
   return subject === "" ? null : subject;
 }
 
+/** 一条属于某任务的提交：`archive` 的错误文案需要 oid 才能让人定位。 */
+export interface TaskCommit {
+  oid: string;
+  subject: string;
+}
+
+/** git log 的字段分隔符 / 记录分隔符（ / ，正文里不会出现）。 */
+const FIELD_SEP = "\u001f";
+const RECORD_SEP = "\u001e";
+
 /**
- * 统计「属于某个任务」的提交数：`git log --fixed-strings --grep="Task: <task>" --format=%H`。
+ * 列出「属于某个任务」的提交：`git log --fixed-strings --grep="Task: <task>" --format=%H%x1f%s%x1f%B%x1e`。
  *
- * 依据：`Task: <name>` 是工作提交正文里的任务归属行（spec/commit-workflow.md §任务归属）。
+ * **归属判定是精确行匹配，不是子串匹配**：任务名只禁 `/ \ \0`（`task-name.ts`），
+ * 所以 `12-11-fix-exec` 是 `12-11-fix-exec-cwd-override` 的合法前缀。用 `--grep` 直接当归属依据，
+ * 会让归档任务 A 时命中任务 B 的提交——而 `archive` 的守卫是硬拦截，错误文案又引导人
+ * `reset --soft`，那会重写 B 的工作提交。所以 `--grep` 只当**预筛**，最终由正文逐行精确比对。
  *
- * 返回值的两种失败必须区分清楚（`archive` 的校验靠这个区分决定是“跳过”还是“不符”）：
- * - `null`：查询本身失败（非 git 仓库 / git 不存在 / 超时）——无法统计；
- * - `0`：查询成功但一条也没匹配——典型是旧任务没写这一行，同样是“无法统计”，
- *   不能当作“零提交”去判它不符。
+ * 返回 `null` = 查询失败（非 git / 超时）；`[]` = 查到了但一条也不属于本任务。两者严格区分。
  */
-export async function countTaskCommits(
+export async function taskCommitsFor(
   exec: ExecFn,
   dir: string,
   task: string,
-): Promise<number | null> {
+): Promise<TaskCommit[] | null> {
+  const trailer = `Task: ${task}`;
   try {
     const result = await exec(
       "git",
-      ["log", "--fixed-strings", `--grep=Task: ${task}`, "--format=%H"],
+      ["log", "--fixed-strings", `--grep=${trailer}`, `--format=%H${FIELD_SEP}%s${FIELD_SEP}%B${RECORD_SEP}`],
       { cwd: dir, timeout: TASK_GREP_TIMEOUT_MS },
     );
     if (result.code !== 0) {
       return null;
     }
-    return result.stdout.split("\n").filter((line) => line.trim() !== "").length;
+    const commits: TaskCommit[] = [];
+    for (const record of result.stdout.split(RECORD_SEP)) {
+      const [rawOid, rawSubject, ...rest] = record.split(FIELD_SEP);
+      if (rawOid === undefined || rawSubject === undefined || rest.length === 0) {
+        continue;
+      }
+      const oid = rawOid.trim();
+      if (oid === "") {
+        continue;
+      }
+      const message = rest.join(FIELD_SEP);
+      // 精确整行匹配：`Task: <name>` 必须是正文里的独立一行
+      const exact = message.split("\n").some((line) => line.trim() === trailer);
+      if (exact) {
+        commits.push({ oid, subject: rawSubject.trim() });
+      }
+    }
+    return commits;
     // eslint-disable-next-line @typescript-eslint/no-unused-vars
   } catch {
     return null;
   }
+}
+
+/** 中间检查点的提交前缀（spec/commit-workflow.md §中间检查点）。 */
+export const WIP_PREFIX = "wip:";
+
+/**
+ * 是否是未整理的检查点提交。
+ *
+ * 容忍全角冒号与空格（`wip：` / `wip 半成品`）：中文输入法下 `wip：` 是高频笔误，
+ * 漏识别会让它静默变成"工作提交"，顺手把 `commit_plan` 的笔数核对撑爆。
+ */
+export function isWipSubject(subject: string): boolean {
+  return /^wip\s*[:：]/i.test(subject);
+}
+
+/**
+ * 把归属本任务的提交分成「工作提交」与「检查点」。
+ *
+ * 为什么要分：`wip:` 是可丢弃的中间落盘，不是契约里的"那一笔工作提交"；
+ * 不排除的话，每做一次检查点就把 `commit_plan` 的核对撑爆一次。
+ */
+export function classifyTaskCommits(commits: readonly TaskCommit[]): {
+  work: TaskCommit[];
+  wip: TaskCommit[];
+} {
+  const work: TaskCommit[] = [];
+  const wip: TaskCommit[] = [];
+  for (const commit of commits) {
+    if (isWipSubject(commit.subject)) {
+      wip.push(commit);
+    } else {
+      work.push(commit);
+    }
+  }
+  return { work, wip };
 }

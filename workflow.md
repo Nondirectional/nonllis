@@ -22,7 +22,8 @@ Finish   → commit plan pre-authorized at prd approval (work, then close-out) �
 - **commit gate**: the gate opens **at prd approval, not after implementation** — when the user approves `prd.md`, agree the number of **work** commits too and pass it to `nonllis_task start` as `commits=<n>`; it lands in `task.json` as `commit_plan` (the close-out commit is not counted — `archive` runs before it). After implementation, show the batch plan once and execute it; do not ask a second time.
   - Shape: commit 1 "work" (implementation + `prd.md` / `design.md` / `research/` + spec deposits written before the gate), commit 2 "close-out" (archive move + journal + workspace index, message `chore(task): <name> 归档与 journal`). A third `docs(spec)` commit only when the deposits are unrelated to the implementation.
   - **Every work commit body carries a line `Task: <task-dir-name>`.** `archive` counts those lines against `commit_plan`: mismatch → one explicit `confirmCommits=true`; zero matches (legacy tasks without the line) → check skipped with a note, never a hard failure.
-  - `archive` runs before the close-out commit, so a blocked archive means no commit yet. Never `--amend`, never `push`.
+  - `archive` runs before the close-out commit, so a blocked archive means no commit yet — fixing the plan first loses nothing.
+  - **Checkpoints are allowed but must be squashed.** A commit whose subject starts with `wip:` is a throwaway checkpoint on a task branch: it must carry the same `Task: <name>` line so `archive` can see it, it is excluded from the `commit_plan` count, and `archive` refuses while any remain. Squash with `git reset --soft` + one commit — never `--amend`. Never `push`.
 
 ### Task tiers
 
@@ -65,7 +66,7 @@ When prd.md is complete, show it to the user and ask for approval before nonllis
 [/workflow-state:planning]
 
 [workflow-state:in_progress]
-Implementation allowed. Branch on the injected `Tier:` line (missing = `normal`).
+Implementation allowed. Branch on the injected `Tier:` line (missing = `normal`). You may land `wip:` checkpoints on any branch (including `main`) — they must carry the same `Task: <name>` line, they are excluded from the `commit_plan` count, and `archive` refuses while any remain: squash with `git reset --soft` + one commit, never `--amend`.
 - `trivial`: no design.md, no independent reviewer dispatch. Implement, run the project's full lint/typecheck/test yourself, then review the diff line by line and record that review in the journal.
 - `normal`: dispatch worker via acp_delegate with the Active task prefix and file paths; whoever implements runs the checks, and `reviewer` goes out only on a threshold hit (see Sub-agent dispatch) — otherwise self-check and record it in the journal. Load nonllis-before-dev before editing code yourself and nonllis-check after.
 - `large`: as `normal`, plus ship slice by slice per `## Plan`, verifying each slice before moving on.

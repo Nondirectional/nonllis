@@ -2004,7 +2004,14 @@ describe("任务档位（tier，任务 12-14-tier-task-flow）", () => {
 });
 
 describe("提交计划（commit_plan，任务 12-14-batch-gates）", () => {
-  /** git exec：rev-parse 给分支，log --grep 按 map 回笔数（未登记的 key 返回空 = 0 条）。 */
+  /** 拼 `git log --format=%H\x1f%s\x1f%B\x1e` 的真实输出。 */
+  function logRecords(records: Array<{ oid: string; subject: string; task: string }>): string {
+    return records
+      .map((r) => `${r.oid}\u001f${r.subject}\u001f${r.subject}\n\nTask: ${r.task}\n\u001e`)
+      .join("");
+  }
+
+  /** git exec：rev-parse 给分支，log 按 map 回「带归属行的工作提交」。未登记的 key = 0 条。 */
   function planExec(counts: Record<string, number>): ExecFn {
     return async (_cmd, args) => {
       if (args[0] === "rev-parse") {
@@ -2014,8 +2021,10 @@ describe("提交计划（commit_plan，任务 12-14-batch-gates）", () => {
         const grep = args.find((arg) => arg.startsWith("--grep=Task: "));
         const task = grep === undefined ? "" : grep.slice("--grep=Task: ".length);
         const n = counts[task] ?? 0;
-        const out = Array.from({ length: n }, (_v, i) => `oid${i}`).join("\n");
-        return { stdout: out === "" ? "" : `${out}\n`, stderr: "", code: 0, killed: false };
+        const out = logRecords(
+          Array.from({ length: n }, (_v, i) => ({ oid: `oid${i}`, subject: `feat(task): 工作提交 ${i}`, task })),
+        );
+        return { stdout: out, stderr: "", code: 0, killed: false };
       }
       return { stdout: "", stderr: "", code: 128, killed: false };
     };
@@ -2160,5 +2169,164 @@ describe("提交计划（commit_plan，任务 12-14-batch-gates）", () => {
     const archived = await runTaskAction({ action: "archive", name }, s.root, s.packageRoot, notGitExec);
     expect(archived.ok).toBe(true);
     if (archived.ok) expect(archived.text).not.toContain("Commit plan");
+  });
+});
+
+describe("WIP 检查点守卫（任务 12-14-wip-checkpoints）", () => {
+  /** log 返回 work 条工作提交 + wip 条 `wip:` 检查点（都带同一任务的归属行）。 */
+  function subjectExec(work: number, wip: number): ExecFn {
+    return async (_cmd, args) => {
+      if (args[0] === "rev-parse") {
+        return { stdout: "main\n", stderr: "", code: 0, killed: false };
+      }
+      if (args[0] === "log") {
+        const grep = args.find((arg) => arg.startsWith("--grep=Task: "));
+        const task = grep === undefined ? "" : grep.slice("--grep=Task: ".length);
+        const records = [
+          ...Array.from({ length: work }, (_v, i) => ({
+            oid: `w${i}0000`,
+            subject: `feat(task): 工作提交 ${i}`,
+            task,
+          })),
+          ...Array.from({ length: wip }, (_v, i) => ({
+            oid: `p${i}1111`,
+            subject: `wip: 检查点 ${i}`,
+            task,
+          })),
+        ];
+        const out = records
+          .map((r) => `${r.oid}\u001f${r.subject}\u001f${r.subject}\n\nTask: ${r.task}\n\u001e`)
+          .join("");
+        return { stdout: out, stderr: "", code: 0, killed: false };
+      }
+      return { stdout: "", stderr: "", code: 128, killed: false };
+    };
+  }
+
+  async function taskWithPlan(s: { root: string; packageRoot: string }, commits: number): Promise<string> {
+    const created = await runTaskAction({ action: "create", title: "demo" }, s.root, s.packageRoot, notGitExec);
+    expect(created.ok).toBe(true);
+    const name = readActiveTask(s.root)!.name;
+    fillPrd(s.root, name);
+    const started = await runTaskAction(
+      { action: "start", name, commits },
+      s.root,
+      s.packageRoot,
+      notGitExec,
+    );
+    expect(started.ok).toBe(true);
+    return name;
+  }
+
+  it("未 squash 的 wip 提交 → 拒绝归档且零写盘", async () => {
+    const s = makeRoot();
+    cleanedDirs.push(s.root, s.packageRoot);
+    const name = await taskWithPlan(s, 1);
+
+    const archived = await runTaskAction(
+      { action: "archive", name },
+      s.root,
+      s.packageRoot,
+      subjectExec(1, 2),
+    );
+    expect(archived.ok).toBe(false);
+    if (!archived.ok) {
+      expect(archived.error).toContain("2 un-squashed checkpoint commit(s)");
+      expect(archived.error).toContain("git reset --soft");
+      expect(archived.error).toContain("Never use --amend");
+      expect(archived.error).toContain("Nothing was archived");
+      // AC#3：错误文案必须能定位到具体提交，不只是给个数量
+      expect(archived.error).toMatch(/p01111 wip: 检查点 0/);
+      expect(archived.error).toMatch(/p11111 wip: 检查点 1/);
+    }
+    expect(existsSync(join(s.root, ".nonllis", "tasks", name))).toBe(true);
+  });
+
+  it("wip 不污染笔数核对：1 工作 + 0 wip，plan=1 → confirmed", async () => {
+    const s = makeRoot();
+    cleanedDirs.push(s.root, s.packageRoot);
+    const name = await taskWithPlan(s, 1);
+
+    const archived = await runTaskAction(
+      { action: "archive", name },
+      s.root,
+      s.packageRoot,
+      subjectExec(1, 0),
+    );
+    expect(archived.ok).toBe(true);
+    if (archived.ok) expect(archived.text).toContain("Commit plan: 1/1 (confirmed)");
+  });
+
+  it("squash 后（只剩工作提交）放行", async () => {
+    const s = makeRoot();
+    cleanedDirs.push(s.root, s.packageRoot);
+    const name = await taskWithPlan(s, 1);
+
+    const blocked = await runTaskAction({ action: "archive", name }, s.root, s.packageRoot, subjectExec(1, 3));
+    expect(blocked.ok).toBe(false);
+
+    const archived = await runTaskAction({ action: "archive", name }, s.root, s.packageRoot, subjectExec(1, 0));
+    expect(archived.ok).toBe(true);
+  });
+
+  it("无 commit_plan 的任务：wip 守卫照样生效（守卫不依赖预授权）", async () => {
+    const s = makeRoot();
+    cleanedDirs.push(s.root, s.packageRoot);
+    const created = await runTaskAction({ action: "create", title: "demo" }, s.root, s.packageRoot, notGitExec);
+    expect(created.ok).toBe(true);
+    const name = readActiveTask(s.root)!.name;
+    fillPrd(s.root, name);
+    await runTaskAction({ action: "start", name }, s.root, s.packageRoot, notGitExec);
+
+    const archived = await runTaskAction({ action: "archive", name }, s.root, s.packageRoot, subjectExec(1, 1));
+    expect(archived.ok).toBe(false);
+    if (!archived.ok) expect(archived.error).toContain("un-squashed checkpoint");
+  });
+
+  it("confirmCommits=true 不能绕过 wip 守卫（两件事，不是一件）", async () => {
+    const s = makeRoot();
+    cleanedDirs.push(s.root, s.packageRoot);
+    const name = await taskWithPlan(s, 1);
+
+    const archived = await runTaskAction(
+      { action: "archive", name, confirmCommits: true },
+      s.root,
+      s.packageRoot,
+      subjectExec(1, 2),
+    );
+    expect(archived.ok).toBe(false);
+    if (!archived.ok) expect(archived.error).toContain("un-squashed checkpoint");
+    expect(existsSync(join(s.root, ".nonllis", "tasks", name))).toBe(true);
+  });
+
+  it("守卫失败时真的零写盘：状态未改、指针仍在、archive 目录未创建", async () => {
+    const s = makeRoot();
+    cleanedDirs.push(s.root, s.packageRoot);
+    const name = await taskWithPlan(s, 1);
+
+    const archived = await runTaskAction(
+      { action: "archive", name },
+      s.root,
+      s.packageRoot,
+      subjectExec(1, 1),
+    );
+    expect(archived.ok).toBe(false);
+    expect(readTask(s.root, name).status).toBe("in_progress");
+    expect(readActiveTask(s.root)?.name).toBe(name);
+    // 守卫必须在归档目录 mkdir 之前返回
+    expect(existsSync(join(s.root, ".nonllis", "tasks", "archive"))).toBe(false);
+  });
+
+  it("旧任务（无归属行，零匹配）不被 wip 守卫误伤", async () => {
+    const s = makeRoot();
+    cleanedDirs.push(s.root, s.packageRoot);
+    const created = await runTaskAction({ action: "create", title: "demo" }, s.root, s.packageRoot, notGitExec);
+    expect(created.ok).toBe(true);
+    const name = readActiveTask(s.root)!.name;
+    fillPrd(s.root, name);
+    await runTaskAction({ action: "start", name }, s.root, s.packageRoot, notGitExec);
+
+    const archived = await runTaskAction({ action: "archive", name }, s.root, s.packageRoot, notGitExec);
+    expect(archived.ok).toBe(true);
   });
 });

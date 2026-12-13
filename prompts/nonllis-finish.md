@@ -31,6 +31,8 @@ git status --porcelain
 - `Commit plan: N/N (confirmed)` → 正常，继续。
 - `Commit plan: not verifiable (...); skipped` → 正常（旧任务没有归属行，或查询失败），继续并把这行如实汇报。
 - `Commit plan mismatch ... planned X, found Y` → **停下回报**：列出实际提交，问用户是接受实际笔数（重试时带 `confirmCommits=true`）还是修 `task.json` 的计划。不要自己决定。
+- `Commit plan: accepted N without re-checking (confirmCommits).` → 正常（用户已确认接受实际笔数），继续。
+- `N un-squashed checkpoint commit(s)` → **先 squash 再重试**：`git reset --soft <第一个检查点之前的 oid>` + 用工作提交消息 commit 一次。`--amend` 仍然禁用。
 
 ## 3. 记录 journal
 

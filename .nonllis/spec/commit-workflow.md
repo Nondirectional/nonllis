@@ -39,7 +39,7 @@ Task: 12-14-tier-task-flow
 ```
 
 - 只对**工作提交**要求（收尾提交的消息已经含任务名，不需要再写一行）。
-- 统计：`git log --fixed-strings --grep="Task: <name>" --format=%H` 的非空行数；polyrepo 逐成员仓累加（去重同一路径）。
+- 统计：`git log --fixed-strings --grep="Task: <name>"` 取候选，再**按正文逐行精确匹配** `Task: <name>`——`--grep` 是子串匹配，任务名互为前缀（`12-11-fix-exec` vs `12-11-fix-exec-cwd-override`）时会跨任务命中，所以它只当预筛；分类时排除 `wip:` 开头的 subject；polyrepo 逐成员仓累加（去重同一路径）。
 - 这一行长期是**隐性惯例**（多个历史任务自发写了），从 `12-14-batch-gates` 起升为契约——不立约，`commit_plan` 就只能靠人复述，预授权退化成空头承诺。
 
 ### 核对结论三态（`archive` 输出）
@@ -49,8 +49,22 @@ Task: 12-14-tier-task-flow
 | 笔数与 `commit_plan` 一致 | `Commit plan: N/N (confirmed)` | 放行 |
 | 不一致 | `Commit plan mismatch ... planned X, found Y` | **拒绝、零写盘**，要求重试时带 `confirmCommits=true` |
 | 统计为 0 或查询失败 | `Commit plan: not verifiable (...); skipped` | 放行并如实报告 |
+| 用户确认接受偏离 | `Commit plan: accepted N without re-checking (confirmCommits).` | 放行（不再统计） |
+| 本任务还有未 squash 的 `wip:` 提交 | `N un-squashed checkpoint commit(s) belong to this task` + 每个 `oid subject` | **拒绝、零写盘**；`confirmCommits` **不能**绕过 |
 
 第三行是刻意的：旧任务没写归属行、非 git 仓库、grep 超时都会落到这里。把它们判成「不符」会制造大量假阳性，逼人去绕过工具——**宁可不查，不可误判**。
+
+## 中间检查点（`wip:` 提交）
+
+长任务过程中要能落盘，否则一次中断就等于全部重来——实测 `12-11-fix-exec-cwd-override` 的 4 个提交全部挤在最后 20 秒，3.5 小时里零检查点。
+
+- 任务分支上允许 `wip:` 开头的提交作为**可丢弃的检查点**，不受门禁约束（门禁管的是"契约里的那几笔"，检查点不是）。
+- **检查点也必须带 `Task: <name>` 归属行**。守卫靠它判定"这个任务有没有未整理的检查点"；不带归属行的 `wip:` 提交是看不见的垃圾。
+- 笔数核对**自动排除 `wip:` subject**（`countTaskCommits` 先取 subject 再过滤），所以检查点不会撑爆 `commit_plan`。
+- **收尾前必须整理**：`archive` 发现本任务还有 `wip:` 提交 → 拒绝且零写盘。做法：`git reset --soft <第一个检查点之前的 oid>`，然后用工作提交消息重新 commit 一次。**不用 `--amend`**（既有禁令）。
+- **分支边界**：检查点可以落在**任何正在实现本任务的分支上，包括 `main`**——它不是契约提交，不受"`main` 上禁止未批准提交"的约束（那条管的是工作/收尾提交）。**唯一硬约束是归档前必须 squash**，由 `archive` 强制。本仓实测 14 个任务里 13 个跑在 `main` 上，把检查点限制在 `feat/*` 等于让这条规则对主流流程不可用。
+- **前缀是显式的**：只认 `wip:` / `wip：`。`wip 半成品`（无冒号）**不算**检查点——宁可漏识别（多算一笔工作提交，笔数核对会兜底）也不误伤形如 "wip the floor" 的正式提交（误伤会把正式提交当垃圾丢掉，没有兜底）。
+- worktree 里 squash 在 worktree 分支内完成，再 `nonllis_worktree merge`（`--no-ff` 的 merge commit 不计入笔数）。
 
 ## 为什么不能合并成一次
 
