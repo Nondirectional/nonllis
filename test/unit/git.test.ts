@@ -8,11 +8,16 @@
  *    而守卫是硬拦截、错误文案还引导 `reset --soft`——那会重写别人的历史。
  */
 
-import { describe, expect, it } from "vitest";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   classifyTaskCommits,
   isWipSubject,
   taskCommitsFor,
+  taskCommitsForAll,
   type ExecFn,
   type TaskCommit,
 } from "../../extensions/nonllis/git.ts";
@@ -121,6 +126,106 @@ describe("isWipSubject", () => {
   it("前缀出现在 subject 中段不算", () => {
     expect(isWipSubject("chore: 把 wip: 写进说明")).toBe(false);
     expect(isWipSubject("docs: wip")).toBe(false);
+  });
+});
+
+//-----------
+// taskCommitsForAll（任务 12-14-polyrepo-archive-scan-all-refs）
+// 与 taskCommitsFor 唯一差别是 `--all`：扫该仓全部 ref 而不只是当前 HEAD。
+// 用真 git 夹具，因为这条差别用假 exec 测不出来——假 exec 不会真的按 ref 范围过滤。
+//-----------
+
+describe.skipIf(spawnSync("git", ["--version"]).status !== 0)("taskCommitsForAll", () => {
+  let repo: string;
+
+  beforeEach(() => {
+    repo = mkdtempSync(join(tmpdir(), "nonllis-git-all-"));
+    const run = (args: string[]): void => {
+      const r = spawnSync("git", args, { cwd: repo, encoding: "utf8" });
+      if (r.status !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr}`);
+    };
+    run(["init", "-q", "-b", "main"]);
+    run(["config", "user.email", "t@e.com"]);
+    run(["config", "user.name", "t"]);
+    writeFileSync(join(repo, "a.txt"), "a\n");
+    run(["add", "-A"]);
+    run(["commit", "-q", "-m", "init"]);
+  });
+
+  afterEach(() => {
+    rmSync(repo, { recursive: true, force: true });
+  });
+
+  /**
+   * 在指定分支上提交一个文件，正文带给定归属行；分支不存在就从当前 HEAD 建出来
+   * （每个用例都是新仓，所以第一个用到的分支总是要新建的）。
+   */
+  function commitOn(branch: string, file: string, subject: string, body: string): string {
+    const run = (args: string[]): string => {
+      const r = spawnSync("git", args, { cwd: repo, encoding: "utf8" });
+      if (r.status !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr}`);
+      return r.stdout.trim();
+    };
+    const exists = spawnSync("git", ["rev-parse", "--verify", "-q", `refs/heads/${branch}`], { cwd: repo }).status === 0;
+    run(exists ? ["checkout", "-q", branch] : ["checkout", "-q", "-b", branch]);
+    writeFileSync(join(repo, file), `${file}\n`);
+    run(["add", "-A"]);
+    run(["commit", "-q", "-m", `${subject}\n\n${body}\n`]);
+    return run(["rev-parse", "HEAD"]);
+  }
+
+  it("命令行只多一个 --all，位置在 log 之后、--fixed-strings 之前；cwd 仍由调用方决定", async () => {
+    const { exec, calls } = recordingExec("");
+    await taskCommitsForAll(exec, "/repo/backend", "12-14-demo");
+    expect(calls[0].args).toEqual([
+      "log",
+      "--all",
+      "--fixed-strings",
+      "--grep=Task: 12-14-demo",
+      "--format=%H\u001f%s\u001f%B\u001e",
+    ]);
+    expect(calls[0].cwd).toBe("/repo/backend");
+  });
+
+  it("真 git：线分支上的归属提交从 HEAD 不可达 → taskCommitsFor 为空、taskCommitsForAll 命中", async () => {
+    // 模拟 polyrepo 现场：main 停在初始提交（主检出 detached 在旧提交），实现提交在线分支上
+    const oid = commitOn("DMS/YT/main", "impl.txt", "fix(dms): 实现", "Task: 12-14-demo");
+    spawnSync("git", ["checkout", "-q", "--detach", "main"], { cwd: repo });
+
+    const realExec: ExecFn = async (command, args, options) => {
+      const r = spawnSync(command, args, { cwd: options?.cwd, encoding: "utf8" });
+      return { stdout: r.stdout, stderr: r.stderr, code: r.status ?? 1, killed: false };
+    };
+    // 按当前 HEAD：看不见
+    expect(await taskCommitsFor(realExec, repo, "12-14-demo")).toEqual([]);
+    // 按全部 ref：命中，且 oid / subject 与真实提交一致
+    expect(await taskCommitsForAll(realExec, repo, "12-14-demo")).toEqual([
+      { oid, subject: "fix(dms): 实现" },
+    ]);
+  });
+
+  it("真 git：归属口径与 taskCommitsFor 一致——前缀同名的别的任务不串", async () => {
+    commitOn("DMS/YT/main", "x.txt", "fix: 别人的", "Task: 12-14-demo-longer-name");
+    commitOn("DMS/YT/main", "y.txt", "fix: 自己的", "Task: 12-14-demo");
+    spawnSync("git", ["checkout", "-q", "--detach", "main"], { cwd: repo });
+
+    const realExec: ExecFn = async (command, args, options) => {
+      const r = spawnSync(command, args, { cwd: options?.cwd, encoding: "utf8" });
+      return { stdout: r.stdout, stderr: r.stderr, code: r.status ?? 1, killed: false };
+    };
+    const commits = await taskCommitsForAll(realExec, repo, "12-14-demo");
+    expect(commits?.map((c) => c.subject)).toEqual(["fix: 自己的"]);
+  });
+
+  it("空输出 = 空数组，命令失败 / 异常 = null（与 taskCommitsFor 同一套降级）", async () => {
+    const { exec: empty } = recordingExec("\n");
+    expect(await taskCommitsForAll(empty, "/r", "12-14-demo")).toEqual([]);
+    const { exec: failed } = recordingExec("", 128);
+    expect(await taskCommitsForAll(failed, "/r", "12-14-demo")).toBeNull();
+    const throwing: ExecFn = async () => {
+      throw new Error("git not found");
+    };
+    expect(await taskCommitsForAll(throwing, "/r", "12-14-demo")).toBeNull();
   });
 });
 

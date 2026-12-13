@@ -21,7 +21,7 @@ import {
 } from "node:fs";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { writeFileAtomic } from "./atomic.ts";
-import { branch, classifyTaskCommits, dirtyCount, taskCommitsFor, type TaskCommit } from "./git.ts";
+import { branch, classifyTaskCommits, dirtyCount, taskCommitsFor, taskCommitsForAll, type TaskCommit } from "./git.ts";
 import type { ExecFn } from "./git.ts";
 import {
   clearOwnPointer,
@@ -1024,6 +1024,14 @@ function actionFinish(params: TaskActionParams, ws: Workspace): ActionResult {
  * 单仓只看 checkout 根；polyrepo 逐仓累加（工作提交落在各成员仓，与 journal 跨仓 oid 同口径）。
  * 同一路径出现两次时去重，避免纪律根与成员仓重合导致翻倍。
  *
+ * 扫描范围按仓分两种（任务 12-14-polyrepo-archive-scan-all-refs）：
+ * - **纪律根按 HEAD**（`taskCommitsFor`）：根仓永久 `main`，别的分支不是工作提交的合法落点，
+ *   `--all` 会把根仓其他分支上的东西算进来；
+ * - **成员仓按全部 ref**（`taskCommitsForAll`）：`ws.repos` 是按会话线算出的「代码落点」视图，
+ *   未定线会话拿到的是主检出（常是 detached 在旧提交上），线分支上的实现提交从它 HEAD 不可达。
+ *   各线检出共享同一对象库，在任一检出跑 `--all` 一次就覆盖全部线分支。
+ *   不这样做，未定线会话归档线任务会误报 mismatch，线分支上未 squash 的 `wip:` 也看不见。
+ *
  * `queryOk=false` 表示所有查询都失败（非 git / 超时）——调用方据此跳过校验并**如实报告跳过**，
  * 与「查到了但一条没有」严格区分。代价：逐仓串行、单仓 10s 上限，polyrepo 三仓最坏 30s；
  * 归档是一次性动作，可以接受，但别再往上加仓。
@@ -1033,17 +1041,22 @@ async function taskCommitStats(
   exec: ExecFn,
   name: string,
 ): Promise<{ work: TaskCommit[]; wip: TaskCommit[]; queryOk: boolean }> {
-  const roots = [ws.checkoutRoot, ...(ws.repos ?? []).map((repo) => repo.root)];
+  // 首项是纪律根（按 HEAD），其余是成员仓（按全部 ref）；seen 去重时保留首次出现的查询口径——
+  // 成员仓路径与纪律根重合（manifest root 配置使两者同目录）时按纪律根的 HEAD 口径，不扩大范围。
+  const scoped: { root: string; all: boolean }[] = [
+    { root: ws.checkoutRoot, all: false },
+    ...(ws.repos ?? []).map((repo) => ({ root: repo.root, all: true })),
+  ];
   const seen = new Set<string>();
   const work: TaskCommit[] = [];
   const wip: TaskCommit[] = [];
   let queryOk = false;
-  for (const root of roots) {
+  for (const { root, all } of scoped) {
     if (seen.has(root)) {
       continue;
     }
     seen.add(root);
-    const commits = await taskCommitsFor(exec, root, name);
+    const commits = all ? await taskCommitsForAll(exec, root, name) : await taskCommitsFor(exec, root, name);
     if (commits === null) {
       continue;
     }
@@ -1159,11 +1172,14 @@ async function actionArchive(
     const foundCommits = params.confirmCommits === true ? null : stats.queryOk ? stats.work.length : null;
     const verdict = commitPlanVerdict(plannedCommits, foundCommits);
     if (verdict === "mismatch") {
+      // 复核命令与判定同口径：polyrepo 的成员仓按 --all 扫，单仓 / 纪律根按 HEAD。
+      // 单仓不带 --all——否则备份分支上同任务的作废提交会被列出来，用户看到「明明 2 笔为什么说 found 1」。
+      const allFlag = ws.repos === undefined ? "" : "--all ";
       return {
         ok: false,
         error: [
           `Commit plan mismatch for ${name}: planned ${plannedCommits}, found ${foundCommits} commit(s) matching \`Task: ${name}\`.`,
-          `Review them: git log --fixed-strings --grep="Task: ${name}" --oneline`,
+          `Review them: git log ${allFlag}--fixed-strings --grep="Task: ${name}" --oneline`,
           `Then retry archive with confirmCommits=true to accept the actual count (or fix task.json).`,
           `Nothing was changed.`,
         ].join("\n"),

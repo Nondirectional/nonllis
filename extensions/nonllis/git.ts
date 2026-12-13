@@ -1,5 +1,5 @@
 /**
- * git.ts — 只读 git 查询（branch / dirtyCount / commitSubject / taskCommitsFor / classifyTaskCommits）。
+ * git.ts — 只读 git 查询（branch / dirtyCount / commitSubject / taskCommitsFor / taskCommitsForAll / classifyTaskCommits）。
  *
  * 设计（design.md §5）：
  * - 只跑只读命令，全部走注入的 `exec` 函数（运行时是 pi.exec）。
@@ -94,17 +94,75 @@ export interface TaskCommit {
   subject: string;
 }
 
-/** git log 的字段分隔符 / 记录分隔符（ / ，正文里不会出现）。 */
+/** git log 的字段分隔符 / 记录分隔符（正文里不会出现）。 */
 const FIELD_SEP = "\u001f";
 const RECORD_SEP = "\u001e";
 
 /**
- * 列出「属于某个任务」的提交：`git log --fixed-strings --grep="Task: <task>" --format=%H%x1f%s%x1f%B%x1e`。
+ * 归属查询的 git log 参数（不含 `log` 本身）与记录解析。
  *
- * **归属判定是精确行匹配，不是子串匹配**：任务名只禁 `/ \ \0`（`task-name.ts`），
+ * 两种扫描范围共用同一份解析与归属判定——口径必须逐字一致，否则同一笔提交会在
+ * 「按 HEAD」与「按全部 ref」两条路径下得到不同结论。
+ *
+ * 归属判定是**精确行匹配，不是子串匹配**：任务名只禁 `/ \ \0`（`task-name.ts`），
  * 所以 `12-11-fix-exec` 是 `12-11-fix-exec-cwd-override` 的合法前缀。用 `--grep` 直接当归属依据，
  * 会让归档任务 A 时命中任务 B 的提交——而 `archive` 的守卫是硬拦截，错误文案又引导人
  * `reset --soft`，那会重写 B 的工作提交。所以 `--grep` 只当**预筛**，最终由正文逐行精确比对。
+ */
+function parseTaskCommitLog(stdout: string, task: string): TaskCommit[] {
+  const trailer = `Task: ${task}`;
+  const commits: TaskCommit[] = [];
+  for (const record of stdout.split(RECORD_SEP)) {
+    const [rawOid, rawSubject, ...rest] = record.split(FIELD_SEP);
+    if (rawOid === undefined || rawSubject === undefined || rest.length === 0) {
+      continue;
+    }
+    const oid = rawOid.trim();
+    if (oid === "") {
+      continue;
+    }
+    const message = rest.join(FIELD_SEP);
+    // 精确整行匹配：`Task: <name>` 必须是正文里的独立一行
+    const exact = message.split("\n").some((line) => line.trim() === trailer);
+    if (exact) {
+      commits.push({ oid, subject: rawSubject.trim() });
+    }
+  }
+  return commits;
+}
+
+/**
+ * 跑一次归属查询：`refArgs` 是扫描范围（`[]` = 当前 HEAD；`["--all"]` = 全部 ref）。
+ * 返回 `null` = 查询失败（非 git / 超时）；`[]` = 查到了但一条也不属于本任务。两者严格区分——
+ * `archive` 据此决定是「跳过核对并如实报告」还是「按 0 笔判定」。
+ */
+async function queryTaskCommits(
+  exec: ExecFn,
+  dir: string,
+  task: string,
+  refArgs: string[],
+): Promise<TaskCommit[] | null> {
+  try {
+    const result = await exec(
+      "git",
+      ["log", ...refArgs, "--fixed-strings", `--grep=Task: ${task}`, `--format=%H${FIELD_SEP}%s${FIELD_SEP}%B${RECORD_SEP}`],
+      { cwd: dir, timeout: TASK_GREP_TIMEOUT_MS },
+    );
+    if (result.code !== 0) {
+      return null;
+    }
+    return parseTaskCommitLog(result.stdout, task);
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 列出「属于某个任务」的提交：`git log --fixed-strings --grep="Task: <task>" --format=%H%x1f%s%x1f%B%x1e`。
+ *
+ * 只扫当前检出的 HEAD 可达历史（不带 `--all`）。适用：纪律根（根仓永久 `main`，别的分支不是
+ * 工作提交的合法落点）与单仓项目。归属判定见 `parseTaskCommitLog`。
  *
  * 返回 `null` = 查询失败（非 git / 超时）；`[]` = 查到了但一条也不属于本任务。两者严格区分。
  */
@@ -113,38 +171,31 @@ export async function taskCommitsFor(
   dir: string,
   task: string,
 ): Promise<TaskCommit[] | null> {
-  const trailer = `Task: ${task}`;
-  try {
-    const result = await exec(
-      "git",
-      ["log", "--fixed-strings", `--grep=${trailer}`, `--format=%H${FIELD_SEP}%s${FIELD_SEP}%B${RECORD_SEP}`],
-      { cwd: dir, timeout: TASK_GREP_TIMEOUT_MS },
-    );
-    if (result.code !== 0) {
-      return null;
-    }
-    const commits: TaskCommit[] = [];
-    for (const record of result.stdout.split(RECORD_SEP)) {
-      const [rawOid, rawSubject, ...rest] = record.split(FIELD_SEP);
-      if (rawOid === undefined || rawSubject === undefined || rest.length === 0) {
-        continue;
-      }
-      const oid = rawOid.trim();
-      if (oid === "") {
-        continue;
-      }
-      const message = rest.join(FIELD_SEP);
-      // 精确整行匹配：`Task: <name>` 必须是正文里的独立一行
-      const exact = message.split("\n").some((line) => line.trim() === trailer);
-      if (exact) {
-        commits.push({ oid, subject: rawSubject.trim() });
-      }
-    }
-    return commits;
-    // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  } catch {
-    return null;
-  }
+  return queryTaskCommits(exec, dir, task, []);
+}
+
+/**
+ * 同 `taskCommitsFor`，但扫该仓的**全部 ref**（`--all`：所有本地分支、远端跟踪分支、暂存区等）。
+ *
+ * 为什么成员仓需要它（任务 12-14-polyrepo-archive-scan-all-refs）：polyrepo 的 `ws.repos` 是按
+ * **会话线**算出的「代码落点」视图——未定线会话（纪律根开会话）拿到的是主检出，而主检出常常是
+ * detached 在某个旧提交上，线分支 `DMS/<LINE>/main` 上的实现提交从它的 HEAD 不可达。
+ * 于是归档线任务时笔数核对只数到根仓那一笔（误报 mismatch），线分支上没 squash 的 `wip:`
+ * 检查点也看不见（守卫被静默绕过，比误报更糟）。
+ *
+ * 所有线检出是成员仓的 linked worktree，共享同一个对象库，只是 HEAD 不同——所以在主检出
+ * 跑 `--all` 一次就覆盖全部线分支与 `wt/*` 任务树分支，不必也不该按检出逐个枚举。
+ * 实测样本仓 254 个 ref 的全史 grep 约 0.1s，不构成归档的延迟。
+ *
+ * 副作用是「更严」而非「更松」：已合并但用 `--keep` 保留的任务树分支上若有旧的 `wip:`，
+ * 这里也会拦——那本来就是未整理的检查点，拦下来是对的。
+ */
+export async function taskCommitsForAll(
+  exec: ExecFn,
+  dir: string,
+  task: string,
+): Promise<TaskCommit[] | null> {
+  return queryTaskCommits(exec, dir, task, ["--all"]);
 }
 
 /** 中间检查点的提交前缀（spec/commit-workflow.md §中间检查点）。 */

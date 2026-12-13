@@ -1529,6 +1529,84 @@ describe.skipIf(spawnSync("git", ["--version"]).status !== 0)("polyrepo：未定
     if (status.ok) expect(status.text).toContain(expectedAnomaly);
   });
 
+  // 任务 12-14-polyrepo-archive-scan-all-refs：成员仓的归属扫描改按全部 ref。
+  // 现场：用户在纪律根开会话收尾 yt 线任务，主检出 detached 在旧提交，实现提交在线分支上，
+  // 从主检出 HEAD 不可达 → 只数到根仓那一笔（误报 mismatch），线分支上的 wip: 也看不见。
+  /** 在线检出（成员仓的 linked worktree）里提交一个新文件，正文带给定归属行。 */
+  async function commitOnLineRepo(fx: Fx, line: "yt" | "hy", file: string, subject: string, body: string): Promise<void> {
+    const cwd = fx.lineRepo(line, "backend");
+    writeFileSync(join(cwd, file), `${file}\n`, "utf8");
+    // 先 add 再 commit：`commit -a` 只收已跟踪文件，新文件会被漏掉（nothing to commit → exit 1）
+    await fx.git(["add", "--", file], cwd);
+    await fx.git(["commit", "-q", "-m", `${subject}\n\n${body}\n`], cwd);
+  }
+
+  /** 造一个带 commit_plan 的 yt 线 in_progress 任务 + 一个持有它的未定线会话。 */
+  async function plannedLineTask(
+    fx: Fx,
+    pkg: string,
+    commits: number,
+    slug: string,
+  ): Promise<{ name: string; ws: Workspace }> {
+    const name = `12-14-scan-${slug}`;
+    const dir = makeLineTask(fx, "yt", name, "planning");
+    fillPrd(dir);
+    const ws = unboundWs(fx);
+    const started = await runTaskActionRaw({ action: "start", name, commits }, ws, pkg, fx.exec);
+    expect(started.ok).toBe(true);
+    return { name, ws };
+  }
+
+  it("B1 归档笔数核对：实现提交只在线分支上（主检出 HEAD 不可达）→ 未定线会话数得到，confirmed", async () => {
+    const { fx, pkg } = fixture();
+    const { name, ws } = await plannedLineTask(fx, pkg, 1, "b1");
+    // 主检出 backend 停在 init 提交（夹具默认），线分支 DMS/YT/main 从 main 分出后各走各的：
+    // 这笔提交从主检出 HEAD 不可达，正是现场形态
+    await commitOnLineRepo(fx, "yt", "impl.txt", "fix(dms): 线上实现", `Task: ${name}`);
+    const mainHeadLog = await fx.exec(
+      "git",
+      ["log", "--fixed-strings", `--grep=Task: ${name}`, "--format=%H"],
+      { cwd: fx.backend },
+    );
+    expect(mainHeadLog.stdout.trim()).toBe(""); // 前置：按 HEAD 确实看不见
+
+    const archived = await runTaskActionRaw({ action: "archive", name }, ws, pkg, fx.exec);
+    expect(archived.ok).toBe(true);
+    if (archived.ok) expect(archived.text).toContain("Commit plan: 1/1 (confirmed)");
+  });
+
+  it("B2 wip 守卫：线分支上未 squash 的 wip: → 未定线会话照样拦下且零写盘", async () => {
+    const { fx, pkg } = fixture();
+    const { name, ws } = await plannedLineTask(fx, pkg, 1, "b2");
+    await commitOnLineRepo(fx, "yt", "impl.txt", "fix(dms): 线上实现", `Task: ${name}`);
+    await commitOnLineRepo(fx, "yt", "half.txt", "wip: 检查点", `Task: ${name}`);
+    const dir = join(fx.platform, ".nonllis", "tasks", "lines", "yt", name);
+    const before = treeHash(join(fx.platform, ".nonllis"));
+
+    const archived = await runTaskActionRaw({ action: "archive", name }, ws, pkg, fx.exec);
+    expect(archived.ok).toBe(false);
+    if (!archived.ok) {
+      expect(archived.error).toContain("1 un-squashed checkpoint commit(s)");
+      expect(archived.error).toContain("wip: 检查点");
+    }
+    // 零写盘：目录没动、状态没变、archive 目录没建
+    expect(treeHash(join(fx.platform, ".nonllis"))).toBe(before);
+    expect(existsSync(dir)).toBe(true);
+    expect(existsSync(join(fx.platform, ".nonllis", "tasks", "archive"))).toBe(false);
+  });
+
+  it("B3 mismatch 文案的复核命令带 --all（照抄就能看到线分支上那一笔）", async () => {
+    const { fx, pkg } = fixture();
+    const { name, ws } = await plannedLineTask(fx, pkg, 2, "b3");
+    await commitOnLineRepo(fx, "yt", "impl.txt", "fix(dms): 线上实现", `Task: ${name}`);
+    const archived = await runTaskActionRaw({ action: "archive", name }, ws, pkg, fx.exec);
+    expect(archived.ok).toBe(false);
+    if (!archived.ok) {
+      expect(archived.error).toContain("planned 2, found 1");
+      expect(archived.error).toContain("git log --all --fixed-strings --grep=");
+    }
+  });
+
   it("create 查重范围扩大：显式 slug 撞上线目录里的同名 → conflict 报错，平铺不落同名目录", async () => {
     const { fx, pkg } = fixture();
     const ws = unboundWs(fx);
@@ -2120,6 +2198,9 @@ describe("提交计划（commit_plan，任务 12-14-batch-gates）", () => {
       expect(archived.error).toContain("Commit plan mismatch");
       expect(archived.error).toContain("planned 2, found 1");
       expect(archived.error).toContain("confirmCommits=true");
+      // 单仓复核命令不带 --all：与判定同口径（按 HEAD），不把备份分支上的作废提交列出来
+      expect(archived.error).toContain("Review them: git log --fixed-strings --grep=");
+      expect(archived.error).not.toContain("git log --all");
       expect(archived.error).toContain("Nothing was changed");
     }
     expect(existsSync(join(s.root, ".nonllis", "tasks", name))).toBe(true);

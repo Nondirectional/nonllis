@@ -52,7 +52,7 @@ Task: 12-14-tier-task-flow
 ```
 
 - 只对**工作提交**要求（收尾提交的消息已经含任务名，不需要再写一行）。
-- 统计：`git log --fixed-strings --grep="Task: <name>"` 取候选，再**按正文逐行精确匹配** `Task: <name>`——`--grep` 是子串匹配，任务名互为前缀（`12-11-fix-exec` vs `12-11-fix-exec-cwd-override`）时会跨任务命中，所以它只当预筛；分类时排除 `wip:` 开头的 subject；polyrepo 逐成员仓累加（去重同一路径）。
+- 统计：`git log --fixed-strings --grep="Task: <name>"` 取候选，再**按正文逐行精确匹配** `Task: <name>`——`--grep` 是子串匹配，任务名互为前缀（`12-11-fix-exec` vs `12-11-fix-exec-cwd-override`）时会跨任务命中，所以它只当预筛；分类时排除 `wip:` 开头的 subject；polyrepo 逐成员仓累加（去重同一路径）。**扫描范围按仓分两种**：纪律根按 HEAD（根仓永久 `main`）；成员仓按全部 ref（`--all`，`taskCommitsForAll`）——`ws.repos` 是代码落点视图不是历史范围，未定线会话拿到的是主检出，线分支上的提交从它 HEAD 不可达（任务 12-14-polyrepo-archive-scan-all-refs；各线检出共享同一对象库，在任一检出 `--all` 一次即覆盖）。mismatch 文案里的复核命令与判定同口径（polyrepo 带 `--all`，单仓不带）。
 - 这一行长期是**隐性惯例**（多个历史任务自发写了），从 `12-14-batch-gates` 起升为契约——不立约，`commit_plan` 就只能靠人复述，预授权退化成空头承诺。
 
 ### 核对结论三态（`archive` 输出）

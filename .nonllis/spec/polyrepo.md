@@ -194,7 +194,7 @@ repos:
 | 同名任务在任两个候选根（含未定线跨线同名） | `start`/`archive`/`finish` 拒绝并列两条路径；`list` / `status` 报 anomaly |
 | cwd 不在纪律根之下（如在 `~/` 启动却指向别处） | `resolveLine` 走不到 cwd 分支（相对路径以 `..` 开头）→ 无线 |
 | journal 的 oid 在纪律根与所有成员仓都解析不了 | `Cannot resolve commit <oid>: git show failed or commit not found in <tried>. Nothing was written.`（`<tried>` = `.` + 各成员仓主检出 rel） |
-| 成员仓 oid 明明存在（`git -C <repo> show` 好）却报上面这条 | 不是对象缺失，是 exec 没在成员仓跑：查 `makeExecFn` 是否把调用方 `cwd` 覆盖了（见 §ExecFn 适配器契约） |
+| 成员仓 oid / 归属提交明明存在（`git -C <lines/<line>/<repo>> log` 好）却在根会话里找不到 | 对象库是共享的（各线检出是同一成员仓的 linked worktree），问题必在查询范围：journal 的 `git show` 在任一检出都能命中→是 exec 没在该仓跑，查 `makeExecFn` 是否覆盖了 `cwd`（§ExecFn 适配器契约）；`archive` 的归属扫描→成员仓已按 `--all` 扫（`taskCommitsForAll`），仍找不到则是提交真的不在任何 ref 上（如被 reset 掉） |
 
 ## Why
 
@@ -213,7 +213,7 @@ polyrepo 下有两种合法的会话形态，**不存在"错误的那种"**，�
 
 P0 设计时只考虑了线会话，把"从根目录开会话"当成需要纠正的用法（注入文案 `start the session under lines/<line>/`），导致未定线会话对 `tasks/lines/*` 全盲、用户被告知"换目录重开"。这是**隐式假设**类缺陷：代码没有写下来的前提，被注入文案"实现"成了对用户的指令。
 
-**预防**：任何按 `ws.line` 分支的逻辑，`null`（polyrepo 未定线）与 `undefined`（单仓）必须分开处理，且 `null` 分支的语义是"所有线"而非"无线"；注入文案只能描述能力，不能把某一种形态表述为错误。
+**预防**：任何按 `ws.line` 分支的逻辑，`null`（polyrepo 未定线）与 `undefined`（单仓）必须分开处理，且 `null` 分支的语义是"所有线"而非"无线"；注入文案只能描述能力，不能把某一种形态表述为错误。同族缺陷 #2（任务 12-14-polyrepo-archive-scan-all-refs）：`ws.repos` 是按会话线算出的**代码落点**视图，却被 `archive` 当成了**git 历史查询范围**——未定线会话拿到的是 detached 在旧提交上的主检出，线分支上的实现提交从它 HEAD 不可达 → 笔数误报 mismatch、`wip:` 漏检。**推广**：`ws.repos` 只能回答"代码在哪"，不能回答"历史在哪"——历史按对象库走，与检出无关（修法与扫描范围见 `commit-workflow.md` §任务归属，排查见错误矩阵末行）。
 
 ## Wrong vs Correct
 
