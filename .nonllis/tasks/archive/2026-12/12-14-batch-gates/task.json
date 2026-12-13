@@ -1,9 +1,9 @@
 {
   "name": "12-14-batch-gates",
   "title": "门禁批量化：一次批准覆盖整个提交计划",
-  "status": "in_progress",
+  "status": "completed",
   "created_at": "2026-12-14",
-  "completed_at": null,
+  "completed_at": "2026-12-14",
   "branch": "main",
   "parent": "12-14-workflow-cycle-time",
   "notes": "",

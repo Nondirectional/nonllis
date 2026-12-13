@@ -484,3 +484,49 @@ create 对显式 slug 循环剥 MM-DD 前缀（收口 + 空串回退），slug �
 - T3 12-14-batch-gates：门禁批量化（依赖 T1 的 tier 字段；prd 已写）
 - pi 包已改为 local path 装载 /home/non/Projects/nonllis——dev 仓即运行时，扩展改动即时生效，无需重启或同步
 - 父任务 12-14-workflow-cycle-time 收尾时汇总前后对比表
+
+
+## Session 12: 门禁批量化：一次批准覆盖整个提交计划
+<!-- nonllis:session 12 -->
+
+**Date**: 2026-12-14
+**Task**: 12-14-batch-gates
+**Branch**: `main`
+
+### Summary
+
+门禁从「实现后再问」提前到「prd 批准时预授权」：commit_plan 落盘、Task 归属行核对、三态裁决；380 项测试全绿，真实任务验证 1/1 (confirmed)
+
+### Decisions
+
+- commits 口径定为「工作提交笔数」，不含收尾提交——archive 在尾提交之前执行，按「工作+收尾」计数会 100% 误报不符；顺带与 journal 的 commits 只填工作提交 oid 对齐
+- 零匹配 / 查询失败一律降级为「跳过并报告」，不判不符：旧任务无归属行、非 git、超时都会落到这里，判不符会制造假阳性逼人绕过工具
+- Task: <name> 归属行从隐性惯例升为契约——不立约，预授权就只能靠人复述，退化成空头承诺
+- trivial 保持两笔提交（用户 Q1=A）：单笔与 journal 的 oid 可解析性直接冲突；trivial 省的是往返，不是提交
+- design.md §6 的漂移用断言而非流程约束来防：标题写明「全文」，漂移即契约违约，靠「记得同步」已失败过一次（T1）
+- docs/design.md §6 与 workflow.md 已用 docs.test.ts 钉住；改一边不改另一边 npm test 立刻失败（本次当场抓到一次）
+- 改 extensions/ 后必须 /reload 才能自测：扩展在启动或包重装时实例化一次，逐文件编辑不热更新；已写进 spec/index.md Quality Check
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `08bd86a` | feat(task): 门禁批量化——commit_plan 预授权 + Task 归属行核对 + §6 防漂移断言 |
+
+### Testing
+
+- [OK] npm test：15 个文件 / 380 项全绿（commit-plan 14、git 4、tasks +10、docs +2）
+- [OK] npm run typecheck：干净
+- [OK] 真实任务端到端：start commits=1 落盘 → 工作提交带 Task 归属行 → archive 输出 Commit plan: 1/1 (confirmed)
+- [OK] 探针验证 /reload 生效：commits=99 报 Invalid commits value
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- T4 12-14-slim-exec-loop：执行环瘦身（切片 + worker 自检 + 条件派发 reviewer）
+- T5 12-14-wip-checkpoints：WIP 检查点与收尾 squash
+- T6 12-14-spec-layering：spec 分层加载（路由表 + 体积上限）
+- 父任务 12-14-workflow-cycle-time 收尾时汇总前后对比表
