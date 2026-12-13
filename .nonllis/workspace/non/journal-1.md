@@ -667,3 +667,48 @@ spec 分层加载：9 份 spec 加 applies-to/read-when/max-lines 路由，polyr
 - 父任务 12-14-workflow-cycle-time 收尾：汇总 6 个子任务的前后对比表（派发/耗时/往返数据已齐）
 - wip 守卫与 spec 路由的 live 验证待下次 /reload
 - 范围外遗留：源码注释里 4 处 polyrepo.md §ExecFn/§Manifest 的指针可直接指拆出的新文件省一跳（git.ts / git.test.ts / repos-config.ts ×2）；建议加 .gitattributes 的 *.md text eol=lf 防 CRLF 让 9 份 front matter 一起红
+
+
+## Session 16: 压缩 nonllis 开发周期（父任务：路线图与度量）
+<!-- nonllis:session 16 -->
+
+**Date**: 2026-12-14
+**Task**: 12-14-workflow-cycle-time
+**Branch**: `main`
+
+### Summary
+
+父任务收尾：6 个子任务全部归档，对比表落地；两条 AC 如实标为留待观察；门禁往返 2→1、worker 派发 6→0、reviewer 无条件→条件、spec 全量→按需
+
+### Decisions
+
+- dispatch: worker=0 reviewer=0 —— 父任务只改 prd（规划产物），不命中任何阈值
+- 两条 AC 标为「留待观察」而非伪造验证：trivial 档零往返需要真实 trivial 任务；WIP → squash 需要 live 归档路径触发，全仓至今 0 笔 wip: 提交
+- 6 个子任务本身没有变快（都是 normal/large 的流程改造）；变的是固定成本的结构。27 行级修复的耗时这一行无数据
+- 提交时间戳测不出周期：12 笔提交挤在 42 分钟里，真实会话远不止。原始诊断的 3h36m 同样低估。下一个度量口径应该用 journal 的 dispatch: 记录 + 会话时长
+- 三处「改了一处、没扫影响面」的同类错（design.md §6 漂移 / before-dev 自相矛盾 / 技能 description 残留）促成了 spec/index.md 的 9 处影响面清单
+- 执行顺序偏差：T3 先于 T4——T4 的条件派发依赖 T1 的档位，T3 的预授权又能让 T4 成为首个零二次询问的任务
+- T1 归档时旧扩展丢字段需手工补；T2 起归档走新代码正常保留 tier/commit_plan——改 local path 装载后第一次验证
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `719f176` | docs(task): 压缩开发周期父任务收尾——前后对比表与两条留待观察的 AC |
+
+### Testing
+
+- [OK] 父任务无代码改动；npm test 432 项 / typecheck 干净为最终状态
+- [OK] 6 个子任务 commit_plan 核对全部 1/1 confirmed
+- [OK] 6 个子任务提交形态全部恰好 2 笔（改造前实测有 5 笔 / 4 笔）
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- 留待观察：下一个真实 trivial 任务（零 commit gate 往返）与第一个 wip: 检查点（archive 守卫 live 触发）
+- 留待观察：27 行级 bug 修复在新流程下的实测耗时——这是原始痛点，尚无数据
+- 范围外遗留：源码注释 4 处 polyrepo.md §ExecFn/§Manifest 指针可直指拆出的新文件；建议加 .gitattributes *.md text eol=lf
+- 12-14-decision-model-advice 仍在 planning（独立线，D1–D4 未定）；其「场景 2 review 必要性」与 T4 的阈值表有交集，落地时应替换而非并存

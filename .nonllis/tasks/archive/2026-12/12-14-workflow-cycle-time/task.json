@@ -1,9 +1,9 @@
 {
   "name": "12-14-workflow-cycle-time",
   "title": "压缩 nonllis 开发周期（父任务：路线图与度量）",
-  "status": "in_progress",
+  "status": "completed",
   "created_at": "2026-12-14",
-  "completed_at": null,
+  "completed_at": "2026-12-14",
   "branch": "main",
   "parent": null,
   "notes": "",

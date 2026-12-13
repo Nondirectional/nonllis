@@ -8,7 +8,7 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-1.md`
-- **Total Sessions**: 15
+- **Total Sessions**: 16
 - **Last Active**: 2026-12-14
 <!-- @@@/auto:current-status -->
 
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-1.md` | ~669 | Active |
+| `journal-1.md` | ~714 | Active |
 <!-- @@@/auto:active-documents -->
 
 ---
@@ -29,6 +29,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 16 | 2026-12-14 | 压缩 nonllis 开发周期（父任务：路线图与度量） | `719f176` | `main` |
 | 15 | 2026-12-14 | spec 分层加载：路由表 + 体积上限 | `5e77996` | `main` |
 | 14 | 2026-12-14 | 中间落盘：WIP 检查点与收尾 squash | `730001b` | `main` |
 | 13 | 2026-12-14 | 执行环瘦身：切片 + 自检 + 条件派发 reviewer | `731b98c` | `main` |
