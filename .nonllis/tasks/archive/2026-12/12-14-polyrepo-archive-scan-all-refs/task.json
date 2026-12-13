@@ -1,9 +1,9 @@
 {
   "name": "12-14-polyrepo-archive-scan-all-refs",
   "title": "polyrepo 归档扫描覆盖成员仓全部 ref——未定线会话归档线任务不再漏数、wip 守卫不再漏检",
-  "status": "in_progress",
+  "status": "completed",
   "created_at": "2026-12-14",
-  "completed_at": null,
+  "completed_at": "2026-12-14",
   "branch": "main",
   "parent": null,
   "notes": "",

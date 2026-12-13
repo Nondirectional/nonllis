@@ -712,3 +712,47 @@ spec 分层加载：9 份 spec 加 applies-to/read-when/max-lines 路由，polyr
 - 留待观察：27 行级 bug 修复在新流程下的实测耗时——这是原始痛点，尚无数据
 - 范围外遗留：源码注释 4 处 polyrepo.md §ExecFn/§Manifest 指针可直指拆出的新文件；建议加 .gitattributes *.md text eol=lf
 - 12-14-decision-model-advice 仍在 planning（独立线，D1–D4 未定）；其「场景 2 review 必要性」与 T4 的阈值表有交集，落地时应替换而非并存
+
+
+## Session 17: polyrepo 归档扫描覆盖成员仓全部 ref——未定线会话归档线任务不再漏数、wip 守卫不再漏检
+<!-- nonllis:session 17 -->
+
+**Date**: 2026-12-14
+**Task**: 12-14-polyrepo-archive-scan-all-refs
+**Branch**: `main`
+
+### Summary
+
+polyrepo 下 archive 的归属扫描把 ws.repos（按会话线算出的代码落点视图）当成了 git 历史范围：未定线会话拿到主检出（detached 在旧提交），线分支上的实现提交从它 HEAD 不可达 → commit_plan 误报 mismatch、线分支上未 squash 的 wip: 检查点漏检。改为成员仓按 --all 扫（taskCommitsForAll），纪律根与单仓仍按 HEAD。
+
+### Decisions
+
+- 方案 A（用户选）：成员仓归属扫描用 git log --all，不按检出枚举 worktree——各线检出共享同一对象库，--all 一次覆盖；twt.sh --keep 保留的任务树分支上旧 wip: 也会拦（更严，接受）
+- journal.ts 不改：git show <oid> 走共享对象库，主检出能命中线分支 oid（实测）
+- 纪律根不引入 --all：根仓永久 main，别的分支不是工作提交的合法落点
+- mismatch 复核命令与判定同口径：polyrepo 带 --all，单仓不带（reviewer 建议，否则单仓用户看到 found 1 却列出 2 笔）
+- 实测排除 --all 翻倍风险：被 8 个 ref 包含的提交只输出 1 次；全史 29969 行 = 去重后 29969；refs/stash 不在 --all 范围
+- dispatch: reviewer=1(~5m) worker=0
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `f46bc18` | fix(task): polyrepo 归档扫描覆盖成员仓全部 ref——未定线会话不再漏数、wip 守卫不再漏检 |
+
+### Testing
+
+- [OK] npm run typecheck 通过
+- [OK] vitest 15 files / 439 passed（+7：git.test.ts 4 条 taskCommitsForAll 含真 git 夹具；tasks.test.ts B1 笔数 confirmed / B2 wip 拦截零写盘 / B3 文案 --all；单仓 mismatch 文案不带 --all 断言）
+- [OK] 反向验证：撤掉 tasks.ts 对 taskCommitsForAll 的调用 → B1/B2/B3 全红，恢复后全绿
+- [OK] reviewer 抓到 polyrepo.md 超 max-lines:260（改 spec 后未复跑测试，证据过期）→ 并入「预防」段修到 260；我复核确认
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- 用户在 biohub-platform 侧删掉 .nonllis/workflow.local.md 里「线任务的 archive 必须在 lines/<line>/ 下的会话里做」这条——修复后已失效
+- 用户 /reload 后在 biohub 纪律根会话对 12-14-dms-volume-scan-fact-in-detail 跑 archive，预期 Commit plan: 2/2 (confirmed)
+- task.json.branch 在 detached 检出里 start 会记成 "HEAD"（历史遗留，本任务未处理）
