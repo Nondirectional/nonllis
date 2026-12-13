@@ -133,9 +133,20 @@ export default function nonllisExtension(pi: ExtensionAPI): void {
           [Type.Literal("trivial"), Type.Literal("normal"), Type.Literal("large")],
           {
             description:
-              "create/start 可选：任务档位。trivial 跳 design/独立 reviewer、1 笔提交；large 强制切片；只能升不能降。省略时 start 推断（design.md 存在 → large，否则 normal）",
+              "create/start 可选：任务档位。trivial 不写 design、不派独立 reviewer（主模型逐行复核 diff）、提交仍为两笔；large 强制按 ≤45 分钟切片；只能升不能降。省略时 start 推断（prd 的 Tier: 声明 > design.md 存在 → large > normal），永不推断 trivial",
           },
         ),
+      ),
+      commits: Type.Optional(
+        Type.Number({
+          description:
+            "start 可选：预授权本任务的**工作提交**笔数（1..10，不含收尾提交——archive 在收尾提交之前执行）。写进 task.json 的 commit_plan；archive 时比对带 `Task: <name>` 的提交数，不符要求 confirmCommits。省略则不写计划、归档不核对",
+        }),
+      ),
+      confirmCommits: Type.Optional(
+        Type.Boolean({
+          description: "archive 可选：接受与 commit_plan 不一致的实际提交笔数（一次补充确认），并跳过统计",
+        }),
       ),
     }),
 

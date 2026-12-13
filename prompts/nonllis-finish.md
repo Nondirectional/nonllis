@@ -3,9 +3,9 @@ description: 收尾当前任务：校验工作提交、沉淀 spec、归档、�
 ---
 收尾 nonllis 当前任务。
 
-**前置**：实现完成、reviewer 干净，且用户**已在 commit 门禁一次性批准了两次提交的完整计划**（工作提交 + 收尾提交）。计划还没批准 → 先回 commit 门禁，别往下走。
+**前置**：实现完成、reviewer 干净，且提交形态**已在 `prd` 批准时预授权**（`nonllis_task start` 的 `commits=<n>` → `task.json` 的 `commit_plan`）。没有 `commit_plan` 的任务说明预授权缺失 → 先补一次门禁，别往下走。
 
-**一次任务两次提交**：工作提交（实现 + 规划产物 + spec 沉淀）已在门禁执行；finish 只执行收尾提交（归档移动 + journal + workspace index），不再重复征求确认——除非出现计划外文件。
+**一次任务两次提交**：工作提交（实现 + 规划产物 + spec 沉淀）已完成；finish 只执行收尾提交（归档移动 + journal + workspace index），**不再重复征求确认**——除非出现计划外文件，或归档被 `commit_plan` 核对挡下。
 
 **worktree 场景**：`archive` / `journal` 在 worktree 里会被工具拒绝（零写盘）。顺序是：工作提交留在本 checkout（worktree 分支）→ 回主 checkout `nonllis_worktree merge` → 在主 checkout 执行第 2–4 步 → `nonllis_worktree down`。merge 的 `--no-ff` 提交不计入这两次。
 
@@ -26,7 +26,11 @@ git status --porcelain
 
 ## 2. 归档任务
 
-调用 `nonllis_task` 工具的 `archive`（省略 name 取当前 active 任务）。
+调用 `nonllis_task` 工具的 `archive`（省略 name 取当前 active 任务）。它会按 `commit_plan` 核对带 `Task: <name>` 归属行的提交笔数：
+
+- `Commit plan: N/N (confirmed)` → 正常，继续。
+- `Commit plan: not verifiable (...); skipped` → 正常（旧任务没有归属行，或查询失败），继续并把这行如实汇报。
+- `Commit plan mismatch ... planned X, found Y` → **停下回报**：列出实际提交，问用户是接受实际笔数（重试时带 `confirmCommits=true`）还是修 `task.json` 的计划。不要自己决定。
 
 ## 3. 记录 journal
 

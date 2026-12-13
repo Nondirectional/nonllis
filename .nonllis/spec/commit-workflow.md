@@ -13,6 +13,45 @@
 
 **polyrepo 限定**：这里的「两次」是**纪律根这一层**的显式提交。polyrepo 任务的实现在各成员仓各有一个工作提交（journal 的 `commits` 逐仓解析，见 `polyrepo.md` 的跨仓 oid 契约），收尾提交只在纪律根产生一次。
 
+## 预授权：门禁在 `prd` 批准时开，不在实现之后
+
+「实现完再问一次能不能提交」是纯延迟：人早就知道自己要批准什么，只是要多等一轮。所以提交形态**在 `prd` 批准时一起定**：
+
+```bash
+nonllis_task start <name> commits=1      # → task.json 的 commit_plan: {commits: 1, shape: ["work"]}
+```
+
+- **`commits` 是工作提交笔数，不含收尾提交。** `archive` 在收尾提交之前执行，那一刻尾提交还不存在——按「工作+收尾」计数会让任何计划 100% 误报不符。这也与 journal 的 `commits` 口径一致（只填工作提交 oid）。
+- `commit_plan` 只在 start 时写一次；**改了就不再是预授权**，`start` 会拒绝改笔数。
+- 计划与实现的偏离由 `archive` 核对（见下），不在实现后追问。
+- 没有 `commit_plan` 的任务（旧任务 / 未预授权）归档行为与引入该字段前**逐字节一致**。
+
+## 任务归属：工作提交正文必须带 `Task: <name>`
+
+预授权要成立，收尾时必须能机器核对「这些提交属于这个任务」。唯一依据是正文里的归属行：
+
+```
+feat(task): 任务三级分流——tier/tier_base、start 推断、archive 拦降级、注入 Tier 行
+
+...正文...
+
+Task: 12-14-tier-task-flow
+```
+
+- 只对**工作提交**要求（收尾提交的消息已经含任务名，不需要再写一行）。
+- 统计：`git log --fixed-strings --grep="Task: <name>" --format=%H` 的非空行数；polyrepo 逐成员仓累加（去重同一路径）。
+- 这一行长期是**隐性惯例**（多个历史任务自发写了），从 `12-14-batch-gates` 起升为契约——不立约，`commit_plan` 就只能靠人复述，预授权退化成空头承诺。
+
+### 核对结论三态（`archive` 输出）
+
+| 情况 | 结论 | 行为 |
+|---|---|---|
+| 笔数与 `commit_plan` 一致 | `Commit plan: N/N (confirmed)` | 放行 |
+| 不一致 | `Commit plan mismatch ... planned X, found Y` | **拒绝、零写盘**，要求重试时带 `confirmCommits=true` |
+| 统计为 0 或查询失败 | `Commit plan: not verifiable (...); skipped` | 放行并如实报告 |
+
+第三行是刻意的：旧任务没写归属行、非 git 仓库、grep 超时都会落到这里。把它们判成「不符」会制造大量假阳性，逼人去绕过工具——**宁可不查，不可误判**。
+
 ## 为什么不能合并成一次
 
 `nonllis_journal` 的 `commits` 字段要求 oid 能在 git 里解析出真实 subject（解析失败整条不写盘）。承载 journal 文件的这次 commit 无法在自己的内容里引用自己的 oid，`--amend` 又被 `workflow.md` 的 commit gate 明令禁止。所以「工作提交 + 收尾提交」是下界，不是习惯。
@@ -48,4 +87,6 @@
 - `prompts/nonllis-start.md` 的 in_progress 行
 - `skills/nonllis-update-spec/SKILL.md`（触发时机与 description）
 - `skills/nonllis-check/SKILL.md` 的 spec 同步检查项
-- `docs/design.md` §6 的 workflow 副本（与 `workflow.md` 逐字一致）与 §8 Prompts 表的 finish 行
+- `docs/design.md` §6 的 workflow 副本（与 `workflow.md` 逐字一致——`test/unit/docs.test.ts` 已用断言钉住，漂移即失败）与 §8 Prompts 表的 finish 行
+- `.nonllis/spec/commit-workflow.md` 本身（预授权 / 任务归属 / 三态核对）
+- `extensions/nonllis/commit-plan.ts` 与 `tasks.ts` 的 `start` / `archive`（改动笔数语义时同步）

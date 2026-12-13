@@ -98,3 +98,33 @@ describe("执行手册：skills/**/SKILL.md", () => {
     expect(skill).not.toContain("| 候选项编号 |");
   });
 });
+
+describe("design.md §6 是 workflow.md 的逐字副本", () => {
+  /**
+   * 防复发：T1（12-14-tier-task-flow）改 `workflow.md` 时漏了 §6，两处当场漂移。
+   * §6 的标题写着「全文」，漂移就是契约违约——所以用断言把它钉住，
+   * 而不是靠"记得同步"。
+   */
+  function section6(text: string): string | null {
+    const header = "## 6. workflow.md（package 内置默认，全文）";
+    const at = text.indexOf(header);
+    if (at === -1) {
+      return null;
+    }
+    const match = /```markdown\n([\s\S]*?)\n```/.exec(text.slice(at));
+    return match === null ? null : match[1];
+  }
+
+  it("§6 的代码块与 workflow.md 逐字节一致", () => {
+    const design = readFileSync(join(REPO_ROOT, "docs", "design.md"), "utf8");
+    const workflow = readFileSync(join(REPO_ROOT, "workflow.md"), "utf8").replace(/\n+$/, "");
+    expect(section6(design)).toBe(workflow);
+  });
+
+  it("§6 存在且非空（防止断言在结构变化后空跑通过）", () => {
+    const design = readFileSync(join(REPO_ROOT, "docs", "design.md"), "utf8");
+    const copy = section6(design);
+    expect(copy).not.toBeNull();
+    expect((copy ?? "").length).toBeGreaterThan(500);
+  });
+});

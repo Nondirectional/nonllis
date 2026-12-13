@@ -21,7 +21,7 @@ import {
 } from "node:fs";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { writeFileAtomic } from "./atomic.ts";
-import { branch, dirtyCount } from "./git.ts";
+import { branch, countTaskCommits, dirtyCount } from "./git.ts";
 import type { ExecFn } from "./git.ts";
 import {
   clearOwnPointer,
@@ -34,6 +34,13 @@ import {
   type LiveSessionPointer,
 } from "./pointers.ts";
 import { isValidTaskName } from "./task-name.ts";
+import {
+  buildCommitPlan,
+  commitPlanVerdict,
+  isValidCommitCount,
+  parseCommitPlan,
+  type CommitPlan,
+} from "./commit-plan.ts";
 import {
   isTier,
   parseTierDeclaration,
@@ -83,6 +90,11 @@ export interface TaskJson {
   tier?: Tier;
   /** start 时定下的档位基线；「只能升不能降」的兜底参照，archive 校验用。 */
   tier_base?: Tier;
+  /**
+   * 提交预授权（`prd` 批准时商定）：`archive` 用它核对实际提交笔数。
+   * 缺省时不校验，归档行为与引入本模块前逐字节一致。见 commit-plan.ts。
+   */
+  commit_plan?: CommitPlan;
 }
 
 /** 七个 action。 */
@@ -125,6 +137,7 @@ export function writeTaskJson(file: string, task: TaskJson): void {
     // 一旦写入就紧跟 line，写盘顺序稳定。
     ...(task.tier !== undefined ? { tier: task.tier } : {}),
     ...(task.tier_base !== undefined ? { tier_base: task.tier_base } : {}),
+    ...(task.commit_plan !== undefined ? { commit_plan: task.commit_plan } : {}),
   };
   writeFileAtomic(file, `${JSON.stringify(ordered, null, 2)}\n`);
 }
@@ -171,6 +184,8 @@ export function readTaskJson(file: string): ReadResult {
       // 不把看不懂的字符串当档位用。
       tier: isTier(obj.tier) ? obj.tier : undefined,
       tier_base: isTier(obj.tier_base) ? obj.tier_base : undefined,
+      // 提交计划：非法值（笔数不是 1..10 的整数）视为缺失 → 归档不做核对，不报错。
+      commit_plan: parseCommitPlan(obj.commit_plan) ?? undefined,
     },
   };
 }
@@ -560,6 +575,10 @@ export interface TaskActionParams {
   parent?: string;
   /** create / start 可选：档位（trivial / normal / large）。非法值直接报错，不猜。 */
   tier?: string;
+  /** start 可选：预授权本次任务的提交笔数（1..10）；缺省则不写计划、归档不核对。 */
+  commits?: number;
+  /** archive 可选：接受与预授权不一致的实际笔数（一次补充确认）。 */
+  confirmCommits?: boolean;
 }
 
 /**
@@ -800,9 +819,39 @@ async function actionStart(
   // - 首次 start（planning→in_progress）：推断并存 tier + tier_base（基线）。
   // - 已 in_progress 的收养 / 幂等路径：只在显式传 tier 时动档（升档），不因收养而给旧
   //   task.json 追加字段——R6 要求旧任务不迁移。
+  // 档位或提交计划任一项变化，都要在幂等 / 收养路径上落盘——否则显式参数被静默忽略。
+  let taskNeedsWrite = false;
   const tierRequest = requestedTier(params.tier);
   if (!tierRequest.ok) {
     return { ok: false, error: tierRequest.error };
+  }
+  // 提交计划（prd 12-14-batch-gates R2–R3）：`prd` 批准时商定的笔数落盘，
+  // 收尾时由 archive 核对。已写入的笔数不得改——预授权改了就不再是预授权。
+  if (params.commits !== undefined) {
+    if (!isValidCommitCount(params.commits)) {
+      return {
+        ok: false,
+        error: `Invalid commits value ${params.commits}: expected an integer between 1 and 10.`,
+      };
+    }
+    const recorded = read.task.commit_plan?.commits;
+    if (recorded !== undefined && recorded !== params.commits) {
+      return {
+        ok: false,
+        error: [
+          `Commit plan for ${name} is already recorded as ${recorded} commit(s); cannot change it to ${params.commits}.`,
+          `Pre-authorization is recorded once at start. If the plan really changed, archive with confirmCommits=true at the end.`,
+        ].join("\n"),
+      };
+    }
+    const built = buildCommitPlan(params.commits);
+    if (built !== undefined && built !== null) {
+      // 只在内容真的变化时标脏，避免幂等路径上无意义地重写 task.json
+      if (recorded !== built.commits) {
+        taskNeedsWrite = true;
+      }
+      read.task.commit_plan = built;
+    }
   }
   const prdFile = join(dir, "prd.md");
   // prd 可能不存在（收养路径不要求 prd）——读不到就当作无档位声明。
@@ -821,7 +870,10 @@ async function actionStart(
     if (!resolution.ok) {
       return { ok: false, error: `Cannot start ${name}: ${resolution.error}` };
     }
-    tierChanged = read.task.tier !== resolution.tier || read.task.tier_base !== resolution.base;
+    if (read.task.tier !== resolution.tier || read.task.tier_base !== resolution.base) {
+      taskNeedsWrite = true;
+      tierChanged = true;
+    }
     read.task.tier = resolution.tier;
     read.task.tier_base = resolution.base;
   }
@@ -834,8 +886,8 @@ async function actionStart(
     active.source === "session" &&
     active.name === name
   ) {
-    // 显式升档要在幂等路径上落盘（否则“start 带 tier”对已开始的任务静默不生效）。
-    if (tierChanged) {
+    // 显式升档 / 预授权笔数要在幂等路径上落盘（否则参数被静默忽略）。
+    if (taskNeedsWrite) {
       writeTaskJson(join(dir, "task.json"), read.task);
     }
     const tierNote = read.task.tier === undefined ? "" : `\nTier: ${read.task.tier}${tierChanged ? " (updated)" : ""}`;
@@ -857,8 +909,8 @@ async function actionStart(
       writeOwnPointer(ws, name, branchName, located.checkout);
     }
     const notes: string[] = [];
-    // 显式升档要在收养路径上落盘，否则参数被静默忽略。
-    if (tierChanged) {
+    // 显式升档 / 预授权笔数要在收养路径上落盘，否则参数被静默忽略。
+    if (taskNeedsWrite) {
       writeTaskJson(join(dir, "task.json"), read.task);
       notes.push(`Tier: ${read.task.tier} (updated)`);
     }
@@ -966,6 +1018,37 @@ function actionFinish(params: TaskActionParams, ws: Workspace): ActionResult {
   };
 }
 
+/**
+ * 统计属于本任务的提交笔数（spec/commit-workflow.md §任务归属）。
+ *
+ * 单仓只看 checkout 根；polyrepo 逐仓累加（工作提交落在各成员仓，与 journal 跨仓 oid 同口径）。
+ * 同一条路径出现两次时去重，避免纪律根与成员仓重合导致翻倍。
+ *
+ * 返回 null = 全部查询失败（非 git / 超时）；调用方据此跳过校验。
+ */
+async function countCommitsForTask(
+  ws: Workspace,
+  exec: ExecFn,
+  name: string,
+): Promise<number | null> {
+  const roots = [ws.checkoutRoot, ...(ws.repos ?? []).map((repo) => repo.root)];
+  const seen = new Set<string>();
+  let total = 0;
+  let anyQueryOk = false;
+  for (const root of roots) {
+    if (seen.has(root)) {
+      continue;
+    }
+    seen.add(root);
+    const found = await countTaskCommits(exec, root, name);
+    if (found !== null) {
+      anyQueryOk = true;
+      total += found;
+    }
+  }
+  return anyQueryOk ? total : null;
+}
+
 async function actionArchive(
   params: TaskActionParams,
   ws: Workspace,
@@ -1029,6 +1112,33 @@ async function actionArchive(
     };
   }
 
+  // 提交计划核对（prd 12-14-batch-gates R4）：预授权笔数 vs 实际带 `Task: <name>` 的提交。
+  // 失败时零写盘；零匹配（旧任务无 trailer）与查询失败一律跳过，只加一行说明。
+  const plannedCommits = read.task.commit_plan?.commits;
+  let commitPlanNote: string | null = null;
+  if (plannedCommits !== undefined) {
+    const foundCommits = params.confirmCommits === true ? null : await countCommitsForTask(ws, exec, name);
+    const verdict = commitPlanVerdict(plannedCommits, foundCommits);
+    if (verdict === "mismatch") {
+      return {
+        ok: false,
+        error: [
+          `Commit plan mismatch for ${name}: planned ${plannedCommits}, found ${foundCommits} commit(s) matching \`Task: ${name}\`.`,
+          `Review them: git log --fixed-strings --grep="Task: ${name}" --oneline`,
+          `Then retry archive with confirmCommits=true to accept the actual count (or fix task.json).`,
+          `Nothing was changed.`,
+        ].join("\n"),
+      };
+    }
+    if (verdict === "ok") {
+      commitPlanNote = `Commit plan: ${foundCommits}/${plannedCommits} (confirmed).`;
+    } else if (params.confirmCommits === true) {
+      commitPlanNote = `Commit plan: accepted ${plannedCommits} without re-checking (confirmCommits).`;
+    } else {
+      commitPlanNote = `Commit plan: not verifiable (no \`Task: ${name}\` trailer found); skipped.`;
+    }
+  }
+
   // 归档目标：tasks/archive/YYYY-MM/<name>（design.md §2）
   const date = localDate();
   const month = date.slice(0, 7); // "YYYY-MM"
@@ -1074,6 +1184,7 @@ async function actionArchive(
     ok: true,
     text: [
       `Archived ${name} → .nonllis/tasks/archive/${month}/${name}`,
+      ...(commitPlanNote === null ? [] : [commitPlanNote]),
       cleared.length === 0
         ? "Pointers: none pointed at this task."
         : `Pointers cleared: ${cleared.length} session(s) — ${cleared.join(", ")}`,

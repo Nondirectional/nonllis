@@ -2002,3 +2002,163 @@ describe("任务档位（tier，任务 12-14-tier-task-flow）", () => {
     expect(archived.ok).toBe(true);
   });
 });
+
+describe("提交计划（commit_plan，任务 12-14-batch-gates）", () => {
+  /** git exec：rev-parse 给分支，log --grep 按 map 回笔数（未登记的 key 返回空 = 0 条）。 */
+  function planExec(counts: Record<string, number>): ExecFn {
+    return async (_cmd, args) => {
+      if (args[0] === "rev-parse") {
+        return { stdout: "main\n", stderr: "", code: 0, killed: false };
+      }
+      if (args[0] === "log") {
+        const grep = args.find((arg) => arg.startsWith("--grep=Task: "));
+        const task = grep === undefined ? "" : grep.slice("--grep=Task: ".length);
+        const n = counts[task] ?? 0;
+        const out = Array.from({ length: n }, (_v, i) => `oid${i}`).join("\n");
+        return { stdout: out === "" ? "" : `${out}\n`, stderr: "", code: 0, killed: false };
+      }
+      return { stdout: "", stderr: "", code: 128, killed: false };
+    };
+  }
+
+  async function startedTask(
+    s: { root: string; packageRoot: string },
+    commits?: number,
+  ): Promise<string> {
+    const created = await runTaskAction({ action: "create", title: "demo" }, s.root, s.packageRoot, notGitExec);
+    expect(created.ok).toBe(true);
+    const name = readActiveTask(s.root)!.name;
+    fillPrd(s.root, name);
+    const started = await runTaskAction(
+      { action: "start", name, ...(commits === undefined ? {} : { commits }) },
+      s.root,
+      s.packageRoot,
+      notGitExec,
+    );
+    expect(started.ok).toBe(true);
+    return name;
+  }
+
+  it("start 传 commits → 落盘 commits + shape", async () => {
+    const s = makeRoot();
+    cleanedDirs.push(s.root, s.packageRoot);
+    const name = await startedTask(s, 2);
+    const plan = readTask(s.root, name).commit_plan;
+    // commits 只数工作提交；shape 里不会出现 close-out（archive 在它之前执行）
+    expect(plan).toEqual({ commits: 2, shape: ["work", "extra"] });
+  });
+
+  it("start 不传 commits → 不写计划（旧行为）", async () => {
+    const s = makeRoot();
+    cleanedDirs.push(s.root, s.packageRoot);
+    const name = await startedTask(s);
+    expect(readTask(s.root, name).commit_plan).toBeUndefined();
+  });
+
+  it("start 传非法笔数 → 报错且不写盘", async () => {
+    const s = makeRoot();
+    cleanedDirs.push(s.root, s.packageRoot);
+    const created = await runTaskAction({ action: "create", title: "demo" }, s.root, s.packageRoot, notGitExec);
+    expect(created.ok).toBe(true);
+    const name = readActiveTask(s.root)!.name;
+    fillPrd(s.root, name);
+
+    const bad = await runTaskAction({ action: "start", name, commits: 0 }, s.root, s.packageRoot, notGitExec);
+    expect(bad.ok).toBe(false);
+    if (!bad.ok) expect(bad.error).toContain("Invalid commits value");
+    expect(readTask(s.root, name).status).toBe("planning");
+  });
+
+  it("已记录的计划不得改动（预授权不是可反复商量的）", async () => {
+    const s = makeRoot();
+    cleanedDirs.push(s.root, s.packageRoot);
+    const name = await startedTask(s, 2);
+    const again = await runTaskAction({ action: "start", name, commits: 3 }, s.root, s.packageRoot, notGitExec);
+    expect(again.ok).toBe(false);
+    if (!again.ok) {
+      expect(again.error).toContain("already recorded as 2");
+      expect(again.error).toContain("confirmCommits=true");
+    }
+    expect(readTask(s.root, name).commit_plan?.commits).toBe(2);
+  });
+
+  it("归档：笔数一致 → 放行并报告 confirmed", async () => {
+    const s = makeRoot();
+    cleanedDirs.push(s.root, s.packageRoot);
+    const name = await startedTask(s, 2);
+    const archived = await runTaskAction(
+      { action: "archive", name },
+      s.root,
+      s.packageRoot,
+      planExec({ [name]: 2 }),
+    );
+    expect(archived.ok).toBe(true);
+    if (archived.ok) expect(archived.text).toContain("Commit plan: 2/2 (confirmed)");
+  });
+
+  it("归档：笔数不符 → 报错且零写盘", async () => {
+    const s = makeRoot();
+    cleanedDirs.push(s.root, s.packageRoot);
+    const name = await startedTask(s, 2);
+    const archived = await runTaskAction(
+      { action: "archive", name },
+      s.root,
+      s.packageRoot,
+      planExec({ [name]: 1 }),
+    );
+    expect(archived.ok).toBe(false);
+    if (!archived.ok) {
+      expect(archived.error).toContain("Commit plan mismatch");
+      expect(archived.error).toContain("planned 2, found 1");
+      expect(archived.error).toContain("confirmCommits=true");
+      expect(archived.error).toContain("Nothing was changed");
+    }
+    expect(existsSync(join(s.root, ".nonllis", "tasks", name))).toBe(true);
+  });
+
+  it("归档：confirmCommits=true 接受实际笔数", async () => {
+    const s = makeRoot();
+    cleanedDirs.push(s.root, s.packageRoot);
+    const name = await startedTask(s, 2);
+    const archived = await runTaskAction(
+      { action: "archive", name, confirmCommits: true },
+      s.root,
+      s.packageRoot,
+      planExec({ [name]: 1 }),
+    );
+    expect(archived.ok).toBe(true);
+    if (archived.ok) expect(archived.text).toContain("accepted 2 without re-checking");
+  });
+
+  it("归档：零匹配（旧任务无 Task: 行）→ 跳过校验，不阻断", async () => {
+    const s = makeRoot();
+    cleanedDirs.push(s.root, s.packageRoot);
+    const name = await startedTask(s, 2);
+    const archived = await runTaskAction(
+      { action: "archive", name },
+      s.root,
+      s.packageRoot,
+      planExec({}), // 一条也不匹配
+    );
+    expect(archived.ok).toBe(true);
+    if (archived.ok) expect(archived.text).toContain("not verifiable");
+  });
+
+  it("归档：统计失败（非 git）→ 同样跳过，不阻断", async () => {
+    const s = makeRoot();
+    cleanedDirs.push(s.root, s.packageRoot);
+    const name = await startedTask(s, 2);
+    const archived = await runTaskAction({ action: "archive", name }, s.root, s.packageRoot, notGitExec);
+    expect(archived.ok).toBe(true);
+    if (archived.ok) expect(archived.text).toContain("not verifiable");
+  });
+
+  it("归档：无计划 → 输出不出现 Commit plan 行（旧行为逐字节不变）", async () => {
+    const s = makeRoot();
+    cleanedDirs.push(s.root, s.packageRoot);
+    const name = await startedTask(s);
+    const archived = await runTaskAction({ action: "archive", name }, s.root, s.packageRoot, notGitExec);
+    expect(archived.ok).toBe(true);
+    if (archived.ok) expect(archived.text).not.toContain("Commit plan");
+  });
+});

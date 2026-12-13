@@ -19,7 +19,10 @@ Finish   → one commit gate approving two commits (work, then close-out) → co
 ### Gates
 
 - **start gate**: `nonllis_task start` only after the user has read and approved `prd.md`.
-- **commit gate**: one gate per task, two commits by default — commit 1 "work" (implementation + `prd.md` / `design.md` / `research/` + spec deposits written before the gate), commit 2 "close-out" (archive move + journal + workspace index, message `chore(task): <name> 归档与 journal`). Show the whole batch plan at once and wait for a single confirmation, then execute in order: the work commit before archiving, the close-out commit after `archive` + `journal`. Spec written only as a finish backstop (after the gate) rides the close-out commit. A third `docs(spec)` commit is an exception, only when the deposits are unrelated to the implementation. Never `--amend`, never `push`.
+- **commit gate**: the gate opens **at prd approval, not after implementation** — when the user approves `prd.md`, agree the number of **work** commits too and pass it to `nonllis_task start` as `commits=<n>`; it lands in `task.json` as `commit_plan` (the close-out commit is not counted — `archive` runs before it). After implementation, show the batch plan once and execute it; do not ask a second time.
+  - Shape: commit 1 "work" (implementation + `prd.md` / `design.md` / `research/` + spec deposits written before the gate), commit 2 "close-out" (archive move + journal + workspace index, message `chore(task): <name> 归档与 journal`). A third `docs(spec)` commit only when the deposits are unrelated to the implementation.
+  - **Every work commit body carries a line `Task: <task-dir-name>`.** `archive` counts those lines against `commit_plan`: mismatch → one explicit `confirmCommits=true`; zero matches (legacy tasks without the line) → check skipped with a note, never a hard failure.
+  - `archive` runs before the close-out commit, so a blocked archive means no commit yet. Never `--amend`, never `push`.
 
 ### Task tiers
 
@@ -35,7 +38,7 @@ Finish   → one commit gate approving two commits (work, then close-out) → co
 - **注入**：state 段的 `Tier:` 行只在 `task.json` 真的带该字段时出现；旧任务不迁移，注入字节不变。
 - **「碰不变量」白名单**：`pointers.ts` 指针读写、`context.ts` 注入段构造、`git.ts` 的 `makeExecFn` 适配器、`worktree.ts` 路径解析。
 - **判不出来就落 `normal`**：宁可多点仪式，不可少一次该有的检查。
-- **提交形态不在档位范围内**：档位只影响 `design.md` / reviewer / 切片；提交次数一律按上面的 `### Gates` 执行。`trivial` 的单笔提交属于 `12-14-batch-gates`（门禁批量化）的落地范围，落地前不得按档位少提交。
+- **提交形态不在档位范围内**：档位只影响 `design.md` / reviewer / 切片，提交笔数一律按 `### Gates` 与 `commit_plan` 执行。`trivial` **仍是两笔**——`journal` 的 `commits` 要求 oid 可解析，而承载 journal 的提交无法引用自己的 oid，单笔与这条契约直接冲突（`12-14-batch-gates` 的结论）。trivial 省的是**往返**，不是提交。
 ### Task-creation rule
 
 Do not ask whether to create a task. If this turn will modify repository files, call `nonllis_task create` first. For questions, read-only exploration, or when the user says no task, skip it.
