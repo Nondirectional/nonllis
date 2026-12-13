@@ -13,8 +13,8 @@
 ## Phase Index
 
 Plan     → create task → write prd.md (+ design.md if needed) → user approves → start
-Execute  → worker implements → reviewer checks → fix → repeat until clean → spec deposits (nonllis-update-spec)
-Finish   → one commit gate approving two commits (work, then close-out) → commit the work → merge in the main checkout (`nonllis_worktree merge` when worktree.json exists, else `git merge --no-ff`) → archive + journal there → commit the close-out → `nonllis_worktree down` once the worktree is retired
+Execute  → worker implements → check (reviewer dispatched only when a threshold is hit) → fix → repeat until clean → spec deposits (nonllis-update-spec)
+Finish   → commit plan pre-authorized at prd approval (work, then close-out) → commit the work → merge in the main checkout (`nonllis_worktree merge` when worktree.json exists, else `git merge --no-ff`) → archive + journal there → commit the close-out → `nonllis_worktree down` once the worktree is retired
 
 ### Gates
 
@@ -31,13 +31,13 @@ Finish   → one commit gate approving two commits (work, then close-out) → co
 | tier | 判据 | `design.md` | 独立 reviewer | 切片 |
 |---|---|---|---|---|
 | `trivial` | 单层、≤2 文件、无契约变更、无注入/指针改动 | 不写 | 不派：主模型逐行复核 diff + 跑全量校验，结论进 journal | — |
-| `normal` | 默认；推断不确定也落这里 | 按既有触发条件 | 派 | 建议 |
-| `large` | 跨层 / 碰不变量 / 新增接口 / 预估 diff > 300 行 | 按既有触发条件 | 派 | 强制，每片 ≤45 分钟且自带验证命令 |
+| `normal` | 默认；推断不确定也落这里 | 按既有触发条件 | 命中阈值才派（见 `### Sub-agent dispatch`） | 建议 |
+| `large` | 跨层 / 碰不变量 / 新增接口 / 预估 diff > 300 行 | 按既有触发条件 | 派（判据即阈值，恒命中） | 强制，每片 ≤45 分钟且自带验证命令 |
 
-- **推断（`start`）**：prd 里的 `Tier: <档>` 声明 > `design.md` 存在（→ `large`）> `normal`。**永不自动推断 `trivial`**——缺少证据（没写 design.md）不等于证据表明改动简单。要 `trivial` 就显式声明。
+- **推断（`start`）**：prd 里的 `Tier: <档>` 声明 > `design.md` 存在（→ `large`）> `normal`（判不出来就落 normal：宁可多点仪式）。**永不自动推断 `trivial`**——缺少证据（没写 design.md）不等于证据表明改动简单。
 - **注入**：state 段的 `Tier:` 行只在 `task.json` 真的带该字段时出现；旧任务不迁移，注入字节不变。
 - **「碰不变量」白名单**：`pointers.ts` 指针读写、`context.ts` 注入段构造、`git.ts` 的 `makeExecFn` 适配器、`worktree.ts` 路径解析。
-- **判不出来就落 `normal`**：宁可多点仪式，不可少一次该有的检查。
+
 - **提交形态不在档位范围内**：档位只影响 `design.md` / reviewer / 切片，提交笔数一律按 `### Gates` 与 `commit_plan` 执行。`trivial` **仍是两笔**——`journal` 的 `commits` 要求 oid 可解析，而承载 journal 的提交无法引用自己的 oid，单笔与这条契约直接冲突（`12-14-batch-gates` 的结论）。trivial 省的是**往返**，不是提交。
 ### Task-creation rule
 
@@ -46,6 +46,8 @@ Do not ask whether to create a task. If this turn will modify repository files, 
 ### Sub-agent dispatch
 
 - Map: research → `researcher`, implement → `worker`, check → `reviewer` (via acp_delegate).
+- **Dispatch is conditional, not ritual.** `trivial` never dispatches `reviewer`; `normal` / `large` dispatch only on a threshold hit (table in `skills/nonllis-check/SKILL.md`). Otherwise the implementer self-checks and the main model reviews the diff line by line, recording that review in the journal.
+- **Validation is not outsourced, and the evidence you already paid for travels with the dispatch.** Whoever implements runs lint / typecheck / tests and reports the output; a dispatched `reviewer` gets those results, the change-boundary statement and the changed-file list, and confirms them first — rebuilding context from scratch is the expensive half.
 - The dispatch `task` must start with `Active task: .nonllis/tasks/<name>` and include absolute paths to `prd.md`, `design.md` (if present), and `.nonllis/spec/index.md`. Sub-agents read files themselves; do not paste file contents.
 - `worker` must not `git commit` / `push` / `merge` / `--amend`. No nested dispatch.
 
@@ -65,7 +67,7 @@ When prd.md is complete, show it to the user and ask for approval before nonllis
 [workflow-state:in_progress]
 Implementation allowed. Branch on the injected `Tier:` line (missing = `normal`).
 - `trivial`: no design.md, no independent reviewer dispatch. Implement, run the project's full lint/typecheck/test yourself, then review the diff line by line and record that review in the journal.
-- `normal`: dispatch worker via acp_delegate with the Active task prefix and file paths; then reviewer; fix and repeat until reviewer is clean. Load nonllis-before-dev before editing code yourself and nonllis-check after.
+- `normal`: dispatch worker via acp_delegate with the Active task prefix and file paths; whoever implements runs the checks, and `reviewer` goes out only on a threshold hit (see Sub-agent dispatch) — otherwise self-check and record it in the journal. Load nonllis-before-dev before editing code yourself and nonllis-check after.
 - `large`: as `normal`, plus ship slice by slice per `## Plan`, verifying each slice before moving on.
-Tiers may only be raised, never lowered. When done: load nonllis-update-spec, then present ONE commit plan covering two commits — the work commit (implementation + task artifacts + spec deposits) and the close-out commit (archive + journal) — and wait for a single approval, then run /nonllis-finish, which executes the close-out commit. In a worktree, finish means: commit the work here, then merge into the main checkout (`nonllis_worktree merge` when worktree.json exists, else `git merge --no-ff`), then archive + journal + close-out commit there — the tools refuse archive/journal here.
+Tiers may only be raised, never lowered. When done: load nonllis-update-spec, then execute the plan pre-authorized at prd approval (commit 1: implementation + task artifacts + spec deposits, body carrying `Task: <name>`), and run /nonllis-finish, which archives, journals and makes the close-out commit. Do NOT ask for a second approval — the gate already happened. In a worktree, finish means: commit the work here, then merge into the main checkout (`nonllis_worktree merge` when worktree.json exists, else `git merge --no-ff`), then archive + journal + close-out commit there — the tools refuse archive/journal here.
 [/workflow-state:in_progress]

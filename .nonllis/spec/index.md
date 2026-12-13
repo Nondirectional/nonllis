@@ -33,6 +33,7 @@
 - worktree 相关的改动：`npm test` 里的 `test/unit/workspace.test.ts`（含真 `git worktree` 端到端）+ `tasks.test.ts` 的「worktree：…」用例是否跟着改（拒写守卫要断言零写盘）。
 - 改指针 / 注入时：注入稳定性（同一状态重复注入字节一致）与 `status` doctor 的 anomalies 矩阵不能退化。
 - 改档位 / 注入段时：`test/unit/tier.test.ts`（推断三路径 + 升档矩阵 + 降档拒绝）与 `context.test.ts` 的三条档位注入用例（Task 之后、旧任务不出现 Tier 行、重复注入字节一致）要跟着改。
+- **改派发规则 / reviewer 阈值时**，这 5 处必须一起看，任一处残留旧口径都算回归：`workflow.md` 的 `### Sub-agent dispatch`、`Phase Index`、`[workflow-state:in_progress]` 块正文（**注入正文比手册段落更有执行力，最容易漏**）；`skills/nonllis-check/SKILL.md`；`skills/nonllis-before-dev/SKILL.md`；`skills/nonllis-update-spec/SKILL.md`；`docs/design.md` §6（逐字副本，有断言）/§7/§8；`prompts/nonllis-finish.md`；`.nonllis/spec/tier.md` 的「各档差异」表；`.nonllis/spec/commit-workflow.md` 的「执行规则」前置。
 - **改 `extensions/` 之后必须 `/reload` 才能自测**：扩展在 pi 启动（或包重装）时实例化一次，**后续逐个文件的编辑不会热更新**。判据：用一个只有新代码才认的参数（如 `commits=99` 应报错）探一下；被静默接受 = 跑的还是旧实例。别把「测试全绿」当成「live 行为已验证」。
 - 改交互规范 / 问答手册时：`test/unit/docs.test.ts` 断言 `interaction.md` 的五条必备条款存在、`skills/**/SKILL.md` 正文无被禁编号形态、brainstorm 只引用不复制规范正文。改规则须同步改断言，不能悄悄降级成“没规矩”。
 - polyrepo 相关改动：`test/unit/repos-config.test.ts`（校验文案矩阵）与 `workspace` / `context` / `tasks` 的 polyrepo 用例要跟着改；**无 manifest 的回归锚点不能退化**（无 `.nonllis/repos.json` 时输出必须与单仓时代字节一致）。夹具只用 `test/fixtures/polyrepo.ts`，禁止对真实项目跑 init / worktree。

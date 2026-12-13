@@ -1,20 +1,44 @@
 ---
 name: nonllis-check
-description: "Only in projects with a .nonllis/ directory. Runs a five-category quality check (correctness, tests, spec sync, scope discipline, cross-layer impact) over the task's changes, executes the project's lint/typecheck/test commands, and fixes problems directly before re-running. Use after implementation, before the commit plan; default executor is the reviewer sub-agent via acp_delegate."
+description: "Only in projects with a .nonllis/ directory. Runs a five-category quality check (correctness, tests, spec sync, scope discipline, cross-layer impact) over the task's changes, executes the project's lint/typecheck/test commands, and fixes problems directly before re-running. Use after implementation, before the commit plan; the reviewer sub-agent via acp_delegate runs it only when a dispatch threshold is hit, otherwise the main model does."
 ---
 
 # nonllis-check：写完之后的质量检查
 
-对当前任务的改动做五类检查 + 跑项目自身校验 + 直接修复。默认由 `acp_delegate` 的 `reviewer` 子代理执行（主模型负责派发）；主模型自己执行时按同一清单走。
+对当前任务的改动做五类检查 + 跑项目自身校验 + 直接修复。执行者可能是 `acp_delegate` 的 `reviewer` 子代理，也可能是主模型自己——**先按下一节决定派不派**，两条路径走同一份清单。
 
-## 派发 reviewer（主模型侧）
+## 决定派不派 reviewer
 
-**先看档位**（注入的 `Tier:` 行，缺失即 `normal`）：`trivial` **不派** `reviewer`——由主模型逐行复核 diff + 跑全量校验，并把复核结论（改了什么、风险点、验证结果）写进 journal。`normal` / `large` 按下方契约派发。
+**先看档位**（注入的 `Tier:` 行，缺失即 `normal`）：
+
+- `trivial`：**不派**。主模型逐行复核 diff + 跑全量校验，复核结论（改了什么、风险点、验证结果）写进 journal。
+- `normal` / `large`：按下面阈值表判断，**命中任一条才派**。
+
+| 触发条件 | 为什么自己容易看不见 |
+|---|---|
+| 跨层（≥2 个顶层目录） | 接缝处最容易漏 |
+| 碰不变量（指针 / 注入 / `ExecFn` / worktree 路径解析） | 静默污染，单测容易绕过 |
+| 新增对外接口或工具签名 | 契约变更 |
+| `diff` > 300 行 | 人工复核会疲劳 |
+| 无新增测试覆盖 | 自检缺少证据 |
+
+一条都不命中 → 不派，走与 `trivial` 相同的自检路径（逐行复核 + 全量校验 + 结论进 journal）。
+
+前四条与 `large` 的判据（`workflow.md` 的 `### Task tiers`）逐条重合。所以 `normal` 任务命中它们时，正确动作是先用 `nonllis_task start tier=large` 升档（只升不降），再按 `large` 的切片要求走——而不是停在 `normal` 只派一次 `reviewer`。对 `normal` 真正新增的触发条件只有第五条（无新增测试覆盖）。
+
+> 阈值（300 行）是**初值**，靠 journal 的 `dispatch:` 记录校准；没有数据之前不要反复调（45 分钟是 `large` 的切片预算，不是派发门槛）。`12-14-decision-model-advice` 若将来用 classifier 替这套规则，是替换而不是并存。
+
+## 派发 reviewer 时
+
+**上下文传递比减少派发更省时间**——把它本该付的成本先付掉，别让它从零重建：
 
 - `task` 首行：`Active task: .nonllis/tasks/<name>`
-- 附绝对路径：任务目录的 `prd.md`、`design.md`（若有）、`.nonllis/spec/index.md`，以及改动文件清单
-- 要求 reviewer：检查并**直接修复**，修完复跑校验命令；报告改了什么、验证结果
-- 拿到结果后主模型复核 diff，再进入 commit 门禁
+- 附绝对路径：任务目录的 `prd.md`、`design.md`（若有）、`.nonllis/spec/index.md`
+- 附**已跑过的校验命令与结果**（实现者自检的输出）
+- 附**主模型的变更边界声明**（最小行为差距 / 行为所在处 / 预期改动 / 明确不做）
+- 附改动文件清单（`git status --porcelain` 与 `git diff --name-only HEAD`）
+- 要求 reviewer：**先核实上述证据、再找新问题**；发现问题直接修复，修完复跑校验命令，报告改了什么与验证结果
+- 拿到结果后主模型复核 diff，再进入提交
 
 ## Step 1：确定改了什么
 
@@ -29,7 +53,7 @@ git diff --name-only HEAD
 
 ## Step 3：跑项目自身的校验
 
-运行项目自己的 lint / typecheck / test 命令（从 package.json scripts、Makefile、CI 配置里找）。有失败先修到过；项目没有某类命令就跳过并在报告里注明。
+运行项目自己的 lint / typecheck / test 命令（从 package.json scripts、Makefile、CI 配置里找）。有失败先修到过；项目没有某类命令就跳过并在报告里注明。实现者已跑过的那一遍不必重做——先核对它交接的命令与输出（失败过就复跑），只在修完问题后复跑。
 
 ## Step 4：五类检查清单
 

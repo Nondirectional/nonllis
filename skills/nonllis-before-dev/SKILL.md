@@ -50,11 +50,14 @@ description: "Only in projects with a .nonllis/ directory. Loads task context an
 - 用 `acp_delegate` 的 `worker`，`task` 首行写 `Active task: .nonllis/tasks/<name>`
 - 附上 prd.md、design.md（若有）、`.nonllis/spec/index.md` 的**绝对路径**；子代理运行在干净上下文里，自己会读文件，不要粘贴文件内容
 - 告知 worker 禁止 `git commit` / `push` / `merge` / `--amend`，不得嵌套派发子代理
+- **要求 worker 自带校验**：实现完跑项目的 lint / typecheck / test 并报告结果。把校验全甩给 `reviewer`，等于让同一件事付两次上下文成本
 - 需要前置调研时派 `researcher`，要求产物落 `.nonllis/tasks/<name>/research/`
+
+主模型自己实现时同一条适用：**先跑校验，再进 nonllis-check**。
 
 ## 完成标志
 
-本流程完成 = 阅读顺序六步全部读过 + （非平凡任务）变更边界已声明。此时才算准备好写代码；跳过阅读直接动手是违反工作流，不是节省时间。
+本流程完成 = 阅读顺序六步全部读过（`trivial` 档为短路径：prd + 按改动路径命中的 spec 文件）+ （非平凡任务）变更边界已声明。此时才算准备好写代码；跳过阅读直接动手是违反工作流，不是节省时间。
 
 多任务并存时只读当前**本会话**的 active 任务（注入的 `Task:` 行 / `nonllis_task current`；原始文件在 `.nonllis/RUNTIME/sessions/*.json`，读不到再退 `.nonllis/RUNTIME/active-task` 镜像）；不要把别的任务的产物当成约束。
 
