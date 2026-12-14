@@ -33,7 +33,7 @@ const NO_JOURNAL = "(no journal yet)";
 /** 非 git 仓库时 branch / dirty 的占位（design.md §9 错误矩阵最后一行）。 */
 const N_A = "n/a";
 
-/** 目录才认（spec 覆盖层 / 线目录判据）；stat 失败一律按不存在处理，不阻塞注入。 */
+/** 目录才认（spec 层目录 / 成员仓目录判据）；stat 失败一律按不存在处理，不阻塞注入。 */
 function isDirectory(path: string): boolean {
   try {
     return statSync(path).isDirectory();
@@ -207,7 +207,7 @@ export function buildStateSection(input: StateInput): string {
   }
   lines.push(`Status: ${status}`);
   // 未定线会话跟随 active 任务的线（prd R8 / spec/polyrepo.md §state 段）：任务在线目录 →
-  // 每轮声明会话当前线，spec 分层与代码落点由既有契约（shared → lines/<line>）驱动。
+  // 每轮声明会话当前线，spec 分层与代码落点由既有契约（shared 通用规范 + lines/<line> 业务契约）驱动。
   // 有线会话 / 无 active / 平铺任务不出现本行（state 段字节不变）；finish 清指针后自然消失。
   if (ws.line === null && taskName !== null && active !== null && typeof active.line === "string") {
     lines.push(`Line: ${active.line} (from active task)`);
@@ -351,7 +351,9 @@ export function formatRepoLine(
 }
 
 /**
- * `Spec layers:` 行——只列存在的覆盖层，形态 `a → b`（design.md §3.1）。
+ * `Spec layers:` 行——只列存在的层，形态 `a → b`（design.md §3.3）。
+ * 两层是**分工**不是覆盖（`.nonllis/spec/polyrepo-spec-layers.md`）：shared = 与分支无关的规范，
+ * line = 该线业务契约；索引可以两层并存、各列各的，同一份内容不要两层各写一份。
  * 无线 / 线目录不存在 → 不出本行；shared 目录不存在则省略它。只做指针层，不做文件级合并。
  */
 function specLayersLine(ws: Workspace): string | null {

@@ -303,3 +303,55 @@ describe("spec 分层：按改动路径路由的实际效果", () => {
     }
   });
 });
+
+// ---------------------------------------------------------------------------
+// spec 分层按内容性质（任务 12-14-spec-layer-policy）
+// ---------------------------------------------------------------------------
+describe("spec 分层：按内容性质分工，不建跨线交付模型", () => {
+  it("判据是「内容是否依赖某条线的分支」，不是「几条线有」", () => {
+    const judge = readFileSync(join(SPEC_DIR, "polyrepo-spec-layers.md"), "utf8");
+    expect(judge).toContain("是否依赖某条线的分支");
+    // 线 spec 的边界：只写本线为真的事，多条线可各一份副本
+    expect(judge).toContain("不写其他线的落地状态");
+    expect(judge).toContain("各线各一份");
+  });
+
+  // 旧口径的核心命题各不相同（“只有这条线这样”“别的线也该有→shared”“覆盖层”“同相对路径”），
+  // 按文件逐个列出，避免“删掉一个词就漏掉整条命题”的空洞断言。
+  const OLD_WORDING: Array<{ file: string; label: string; forbidden: string[] }> = [
+    {
+      file: "skills/nonllis-update-spec/SKILL.md",
+      label: "落点规则",
+      forbidden: ["覆盖层", "同相对路径", "同步债", "别的线也该有", "客户差异"],
+    },
+    {
+      file: "skills/nonllis-before-dev/SKILL.md",
+      label: "阅读顺序",
+      forbidden: ["覆盖层", "同相对路径", "同步债", "别的线也该有"],
+    },
+    {
+      file: "prompts/nonllis-start.md",
+      label: "start 的 polyrepo 条目",
+      forbidden: ["覆盖层", "同相对路径", "同步债", "别的线也该有"],
+    },
+  ];
+
+  it.each(OLD_WORDING)("$file（$label）不再出现旧口径的判据词", ({ file, forbidden }) => {
+    const text = readFileSync(join(REPO_ROOT, file), "utf8");
+    for (const word of forbidden) {
+      expect(text, `${file} 仍含旧口径词「${word}」`).not.toContain(word);
+    }
+  });
+
+  it("判据只有一句话：手册与判据文件必须同源", () => {
+    for (const file of ["skills/nonllis-update-spec/SKILL.md", ".nonllis/spec/polyrepo-spec-layers.md"]) {
+      expect(readFileSync(join(REPO_ROOT, file), "utf8"), `${file} 丢了判据句`).toContain("是否依赖某条线的分支");
+    }
+  });
+
+  it("polyrepo 契约指向判据文件，且不再写「spec 线覆盖」", () => {
+    const parent = readFileSync(join(SPEC_DIR, "polyrepo.md"), "utf8");
+    expect(parent).toContain("./polyrepo-spec-layers.md");
+    expect(parent).not.toContain("spec 线覆盖");
+  });
+});

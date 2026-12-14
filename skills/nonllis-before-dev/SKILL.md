@@ -19,9 +19,9 @@ description: "Only in projects with a .nonllis/ directory. Loads task context an
 
 1. 读当前任务的 `.nonllis/tasks/<name>/prd.md`：需求与验收标准。这是"做什么"的唯一依据。
 2. 若存在 `.nonllis/tasks/<name>/design.md`：方案、模块边界、契约、取舍。这是"怎么做"的既定结论，不要自行另起方案。
-3. **按改动路径路由 spec，不要全量读。** 列出你要改的文件（已动手的用 `git diff --name-only HEAD`），对照 `.nonllis/spec/index.md` 的「按改动路由」表，**只读命中的那几份**；每份 spec 的 front matter `applies-to` 是精确 glob，表是人读版。零命中时按 index 的「零命中」段兜底。**不要为了保险把全部 spec 读一遍**——那正是路由表要消灭的固定税（本仓 spec 已 1000 行、67KB，全读等于每个任务先付 30 分钟）。
+3. **按改动路径路由 spec，不要全量读。** 列出你要改的文件（已动手的用 `git diff --name-only HEAD`），对照 `.nonllis/spec/index.md` 的「按改动路由」表，**只读命中的那几份**；每份 spec 的 front matter `applies-to` 是精确 glob，表是人读版。零命中时按 index 的「零命中」段兜底。**不要为了保险把全部 spec 读一遍**——那正是路由表要消灭的固定税（本仓 spec 已约 1000 行、71KB，全读等于每个任务先付 30 分钟）。
 4. 命中的 spec 要**读到正文**——index 是指针不是目标，只读 index 等于没读。
-5. 注入里有 `Line:` 行（polyrepo 项目）：再读 `.nonllis/spec/lines/<line>/index.md`（若存在）——它覆盖 `shared/` 与平铺 spec 的同相对路径。任务目录在线下（`.nonllis/tasks/lines/<line>/<name>/`），别去平铺区找。
+5. 注入里有 `Line:` 行（polyrepo 项目）：读注入的 `Spec layers:` 列出的那几层（列了但目录不存在就跳过）——`lines/<line>/index.md` 是本线业务契约，`shared/index.md` 是通用规范（编码规范、思维 guide、平台脚本手册）。两层是**分工**：无先后要求、无优先级，`lines/<line>/` 里没有的契约就是本线没有，不要用别的线的 spec 推断本线行为。平铺的 `spec/*.md` 是 legacy，仍按路由表读，只是新内容不再往那里写。任务目录在线下（`.nonllis/tasks/lines/<line>/<name>/`），别去平铺区找。
 6. 任务目录有 `research/*.md` 时一并读，里面常有前置调研的 file:line 结论。
 
 **纯文档改动的落档**：只碰 `skills/` / `prompts/` / `docs/` / `.nonllis/spec/` 的改动没有可执行面，按 `workflow.md` 的 Task tiers 落 `normal`——`large` 要求跨**可执行**层（含 `extensions/`）。但跨层文档改动**仍然命中 reviewer 阈值**（文档接缝真会漏：T1 漏过 `design.md` §6）。
