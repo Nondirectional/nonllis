@@ -18,6 +18,7 @@ max-lines: 80
 | `extensions/nonllis/index.ts` 的 `makeExecFn`，或任何 git 查询 / 新增 exec 调用点 | [`polyrepo-execfn.md`](./polyrepo-execfn.md)（per-call `cwd` 优先、所有 `exec(` 显式传 `cwd`、改适配器后必走 `test/unit/index.test.ts` 整链路） |
 | `.nonllis/repos.json` 的 schema / 校验文案 / `nonllis_init` 的 `repos` 参数 | [`polyrepo-manifest.md`](./polyrepo-manifest.md) |
 | Workspace 解析 / 注入行形态 / 任务根候选序 / 指针 / doctor 的 `repos:` 段 / journal 跨仓 oid | [`polyrepo.md`](./polyrepo.md)（总览 + 这些章节；manifest 与 ExecFn 已拆出） |
+| 决定一份 spec 放 `shared/` 还是 `lines/<line>/`；改 update-spec / before-dev 的落点规则 | [`polyrepo-spec-layers.md`](./polyrepo-spec-layers.md)（判据 = 内容是否依赖某条线的分支；线 spec 只写本线为真的事，各线可各一份副本，不跨线引用） |
 | checkout 根解析 / 会话指针 / `start` 收养 / `archive`·`journal` 收口守卫 / `nonllis_worktree` 的任何 action | [`worktree.md`](./worktree.md) |
 | 档位推断 / `start` 的 `tier` 写入 / `archive` 的降级校验 / 注入的 `Tier:` 行 / `workflow.md` 的 Task tiers | [`tier.md`](./tier.md) |
 | 提交笔数语义 / `Task:` 归属行 / `wip:` 检查点 / `commit_plan` 核对 / `workflow.md`·finish prompt 的提交段 | [`commit-workflow.md`](./commit-workflow.md) |

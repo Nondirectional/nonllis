@@ -18,7 +18,7 @@ max-lines: 260
 
 把 `Workspace` 从「纪律根 + 一个仓」推广为「纪律根 + **cwd** + **N 个成员仓视图** + **线**」。
 单仓项目 = 没有成员仓视图（`repos` 为 `undefined`）、线为 `undefined` 的退化情形——既有代码路径一字不改。
-polyrepo 模式的**唯一开关**是纪律根下的 `.nonllis/repos.json`：文件缺失即单仓模式（总回滚点），文件存在才启用多仓视图、线推断、spec 线覆盖、任务按线分。
+polyrepo 模式的**唯一开关**是纪律根下的 `.nonllis/repos.json`：文件缺失即单仓模式（总回滚点），文件存在才启用多仓视图、线推断、spec 分层（判据见 [`polyrepo-spec-layers.md`](./polyrepo-spec-layers.md)）、任务按线分。
 
 ## Manifest：`.nonllis/repos.json`
 
@@ -95,7 +95,7 @@ Workflow: package default
 
 - `Line:` 三态：`hy (from cwd)` / `hy (from NONLLIS_LINE)` / `(none — all lines' tasks are operable; starting one adopts its line; set NONLLIS_LINE to pin one)`。未定线是**受支持的形态**（任务根覆盖全部线目录，prd：polyrepo-unbound-line-tasks），不再表述为错误用法；`lines.env` 未配置时括号里不提 `set` 提示。
 - `Repo <id>:` 行的 branch：detached → `detached`；非 git / 查询失败 → `n/a`；`fallback:true` → 行尾追加 ` (main checkout fallback)`。
-- `Spec layers:` 只列**存在**的层：`shared` 目录不存在则省略它；形态 `a → b`，无线时不出现本行。只做指针层，不做文件级合并。
+- `Spec layers:` 只列**存在**的层：`shared` 目录不存在则省略它；形态 `a → b`，无线时不出现本行。只做指针层，不做文件级合并。两层是**分工**不是覆盖（判据见 [`polyrepo-spec-layers.md`](./polyrepo-spec-layers.md)）：shared = 与分支无关的规范，line = 该线业务契约。箭头只表示枚举顺序，不代表优先级或读取顺序；索引文件（`index.md`）可以两层并存、各列各的，同一份内容不要两层各写一份。
 - manifest 非法：不出 `Line:` / `Repo:` 行，改在 state 段出 warning（见下）。
 
 ### state 段（每轮）
@@ -208,8 +208,8 @@ polyrepo 下有两种合法的会话形态，**不存在"错误的那种"**，�
 
 | 形态 | 启动位置 | `ws.line` | 任务根候选序 | spec 分层 | 用途 |
 |---|---|---|---|---|---|
-| 线会话 | `lines/<line>/…` | 字符串 | `[lines/<line>, tasks]` | `shared → lines/<line>` | 专注一条线的实现 |
-| 未定线会话 | 纪律根 | `null` | `[tasks, lines/<l1>, lines/<l2>…]` | 仅 `shared`；start 线任务后 state 段 `Line: <l> (from active task)` 跟随 | 统管所有线的事务（派发、归档、journal） |
+| 线会话 | `lines/<line>/…` | 字符串 | `[lines/<line>, tasks]` | `lines/<line>` 业务契约 + `shared` 通用规范 | 专注一条线的实现 |
+| 未定线会话 | 纪律根 | `null` | `[tasks, lines/<l1>, lines/<l2>…]` | 仅 `shared`（无线即无业务契约）；start 线任务后 state 段 `Line: <l> (from active task)` 跟随 | 统管所有线的事务（派发、归档、journal） |
 
 P0 设计时只考虑了线会话，把"从根目录开会话"当成需要纠正的用法（注入文案 `start the session under lines/<line>/`），导致未定线会话对 `tasks/lines/*` 全盲、用户被告知"换目录重开"。这是**隐式假设**类缺陷：代码没有写下来的前提，被注入文案"实现"成了对用户的指令。
 
