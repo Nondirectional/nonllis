@@ -1,5 +1,5 @@
 /**
- * worktree-config.ts — `.nonllis/worktree.json` 的解析、校验与模板渲染（任务 12-10-worktree-p2 的 design.md §1）。
+ * worktree-config.ts — `.nonllis/worktree.json` 的解析、校验与模板渲染。
  *
  * 纯函数为主：只有 loadWorktreeConfig 读盘，其余都可单测。所有失败返回 `{ ok:false, error }`，
  * 不抛异常——工具层把 error 原样交给模型（与 tasks/journal 的错误风格一致）。

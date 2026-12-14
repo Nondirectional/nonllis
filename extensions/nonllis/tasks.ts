@@ -521,7 +521,7 @@ function stripDatePrefix(slug: string | undefined): string | null {
 }
 
 /**
- * 生成 `MM-DD-slug` 目录名（design.md §2）。
+ * 生成 `MM-DD-slug` 目录名（`docs/design.md §2`）。
  * - slug 参数优先；否则由 title 生成。
  * - 显式 slug 已带 `MM-DD-` 前缀时先剥掉再拼当天日期（`stripDatePrefix`）：slug 是「目录名减去前缀」的语义，
  *   前缀属于工具（取创建日）。否则模型按目录名惯例传 `12-12-foo` 会得到 `12-12-12-12-foo`。
@@ -815,7 +815,7 @@ async function actionStart(
     return { ok: false, error: `Cannot start ${name}: ${read.problem}.` };
   }
 
-  // 档位（prd 12-14-tier-task-flow R4–R7）：start 是权威写入点。
+  // 档位（背景见 `spec/tier.md` §推断）：start 是权威写入点。
   // - 首次 start（planning→in_progress）：推断并存 tier + tier_base（基线）。
   // - 已 in_progress 的收养 / 幂等路径：只在显式传 tier 时动档（升档），不因收养而给旧
   //   task.json 追加字段——R6 要求旧任务不迁移。
@@ -825,7 +825,7 @@ async function actionStart(
   if (!tierRequest.ok) {
     return { ok: false, error: tierRequest.error };
   }
-  // 提交计划（prd 12-14-batch-gates R2–R3）：`prd` 批准时商定的笔数落盘，
+  // 提交计划（背景见 `spec/commit-workflow.md` §预授权）：`prd` 批准时商定的笔数落盘，
   // 收尾时由 archive 核对。已写入的笔数不得改——预授权改了就不再是预授权。
   if (params.commits !== undefined) {
     if (!isValidCommitCount(params.commits)) {
@@ -1024,7 +1024,7 @@ function actionFinish(params: TaskActionParams, ws: Workspace): ActionResult {
  * 单仓只看 checkout 根；polyrepo 逐仓累加（工作提交落在各成员仓，与 journal 跨仓 oid 同口径）。
  * 同一路径出现两次时去重，避免纪律根与成员仓重合导致翻倍。
  *
- * 扫描范围按仓分两种（任务 12-14-polyrepo-archive-scan-all-refs）：
+ * 扫描范围按仓分两种（背景见 `spec/commit-workflow.md` §任务归属）：
  * - **纪律根按 HEAD**（`taskCommitsFor`）：根仓永久 `main`，别的分支不是工作提交的合法落点，
  *   `--all` 会把根仓其他分支上的东西算进来；
  * - **成员仓按全部 ref**（`taskCommitsForAll`）：`ws.repos` 是按会话线算出的「代码落点」视图，
@@ -1114,7 +1114,7 @@ async function actionArchive(
   if (!read.ok) {
     return { ok: false, error: `Cannot archive ${name}: ${read.problem}.` };
   }
-  // 档位不得降级（prd 12-14-tier-task-flow Q3=A）：写入路径已拦降档，这里兜住手改 task.json
+  // 档位不得降级（背景见 `spec/tier.md` §只能升不能降）：写入路径已拦降档，这里兜住手改 task.json
   // 与旧版本遗留。失败时零写盘（在 rename 之前）。
   if (
     read.task.tier !== undefined &&
@@ -1131,7 +1131,7 @@ async function actionArchive(
     };
   }
 
-  // 中间检查点守卫（prd 12-14-wip-checkpoints R4）：未整理的 `wip:` 提交不得进归档历史。
+  // 中间检查点守卫（背景见 `spec/commit-workflow.md` §中间检查点）：未整理的 `wip:` 提交不得进归档历史。
   // 在任何写盘（归档目录 mkdir / rename / task.json / 清指针）之前返回。零写盘。
   // `confirmCommits` **不能**绕过它——那是"接受笔数偏离"，这是"历史里有垃圾提交"，两件事。
   const stats = await taskCommitStats(ws, exec, name);
@@ -1159,7 +1159,7 @@ async function actionArchive(
     };
   }
 
-  // 提交计划核对（prd 12-14-batch-gates R4）：预授权笔数 vs 实际工作提交（排除 wip 检查点）。
+  // 提交计划核对（背景见 `spec/commit-workflow.md` §预授权）：预授权笔数 vs 实际工作提交（排除 wip 检查点）。
   // 失败时零写盘；零匹配（旧任务无 trailer）与查询失败一律跳过，只加一行说明。
   const plannedCommits = read.task.commit_plan?.commits;
   let commitPlanNote: string | null = null;
@@ -1565,7 +1565,7 @@ async function repoStatusLines(
 }
 
 /**
- * `status` —— 多 checkout 体检（prd R7）。
+ * `status` —— 多 checkout 体检（背景见 `spec/worktree.md`）。
  * 四段：checkouts / tasks / pointers / anomalies；每段采集失败降级为 warning 行，整体仍 ok:true。
  * polyrepo（ws.repos !== undefined）额外在 checkouts: 与 tasks: 之间插 repos: 段。
  */

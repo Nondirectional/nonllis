@@ -1,14 +1,14 @@
 /**
  * workspace.ts — 双根解析：checkout 根（离 cwd 最近的 `.nonllis/`）与仓库主工作树根。
  *
- * 设计（任务 12-10-worktree-p0p1 的 design.md §3.1）：
+ * 设计（`docs/design.md §3.1`）：
  * - 主工作树判定用 `git worktree list --porcelain` 的**首条** `worktree <path>`
  *   （git 文档保证 main 在前；与 Trellis `common/git.py main_worktree_root` 同口径）。
  * - 全部失败降级：非 git / code!==0 / 首条路径不存在 → `repoRoot = checkoutRoot`、`isWorktree = false`，
  *   绝不阻塞状态注入（沿用 git.ts 的降级原则）。
  * - 本模块不 import pi：exec 由调用方注入，单测直接喂 porcelain 文本。
  *
- * 任务 12-11-polyrepo-support 起，本模块还负责「纪律根 + cwd + N 个成员仓 + 线」的视图：
+ * 此外，本模块还负责「纪律根 + cwd + N 个成员仓 + 线」的视图：
  *   先跑既有的 resolveWorkspace 拿到根仓双根，再叠加 .nonllis/repos.json 推导 line / repos。
  *   manifest 缺失就是单仓模式（总回滚点）；所有新字段都可选，正是为了让既有的
  *   fallbackWorkspace / resolveWorkspace 返回值和测试里的 wsFor 字面量一个字都不用改。

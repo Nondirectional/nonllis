@@ -1,5 +1,5 @@
 /**
- * repos-config.ts — `.nonllis/repos.json` 的解析与校验（任务 12-11-polyrepo-support）。
+ * repos-config.ts — `.nonllis/repos.json` 的解析与校验。
  *
  * manifest 是 polyrepo 模式的总开关：纪律根下有这个文件就启用多成员仓视图与客户线，
  * 没有就退回单仓模式（既有代码路径一字不改）。本模块是叶模块，只依赖 node:fs /

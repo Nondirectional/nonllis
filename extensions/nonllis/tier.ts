@@ -1,14 +1,14 @@
 /**
  * tier.ts — 任务档位（trivial / normal / large）。
  *
- * 设计（任务 12-14-tier-task-flow，prd 同名）：
+ * 设计：
  * - 档位是**盘上状态**（`task.json` 的 `tier` / `tier_base`），不做会话内推断；否则注入文本
- *   会随会话历史变化，违反 `docs/design.md:274`「文本只由盘上状态决定，同一状态字节一致」。
- * - 自动推断只发生在 `start`，且**只往保守方向推**：拿不准一律 `normal`（prd Q1=A）。
+ *   会随会话历史变化，违反 `docs/design.md §3`「文本只由盘上状态决定，同一状态字节一致」。
+ * - 自动推断只发生在 `start`，且**只往保守方向推**：拿不准一律 `normal`。
  *   「没写 design.md」不是 trivial 的证据（缺少证据 ≠ 证据表明简单），所以 `trivial`
  *   **永不自动推断**，只能显式声明：`create`/`start` 的 `tier` 参数，或 prd 里的一行
  *   `Tier: trivial`（供人写、供扩展读）。
- * - 档位只能升不能降（prd Q3=A）：任务尾段把自己降成 trivial 等于自己省掉 reviewer。
+ * - 档位只能升不能降（背景见 `spec/tier.md` §只能升不能降）：任务尾段把自己降成 trivial 等于自己省掉 reviewer。
  *   `tier_base` 记录 start 定的基线，`archive` 用它兜底校验。
  *
  * 本模块是纯函数，不读盘、不写盘；证据由调用方采集后传入。
@@ -140,7 +140,7 @@ export function resolveTier(input: TierResolutionInput): TierResolution {
       error: [
         `Cannot lower the tier of this task: ${floor} -> ${input.requested}.`,
         `Tiers may only be raised (trivial -> normal -> large).`,
-        `Rationale: lowering at the end of a task silently skips the review it should have had (prd Q3=A).`,
+        `Rationale: lowering at the end of a task silently skips the review it should have had.`,
         `If the scope really shrank, keep the tier and note it in the journal instead.`,
       ].join("\n"),
     };

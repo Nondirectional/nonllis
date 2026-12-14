@@ -80,7 +80,7 @@ function isDirectory(path: string): boolean {
  * ⚠️ 展开顺序是契约：`cwd` 必须放在 `...opts` 之后取 `opts?.cwd ?? cwd`，不能写成
  * `{ ...opts, cwd }`——那会把调用方每次传的目录无条件覆盖掉。polyrepo 的全部
  * 跨仓查询（journal 跨仓 oid、注入 Repo 行、doctor repos 段、start 记录的 branch）
- * 都靠调用方传入成员仓根，覆盖之后一律落到会话 cwd 所在的仓（12-11-fix-exec-cwd-override）。
+ * 都靠调用方传入成员仓根，覆盖之后一律落到会话 cwd 所在的仓。
  * 回落用会话 cwd 而不是交给 pi 自己兜底：pi 的缺省是**扩展加载时**的目录，比工具
  * 调用现场的 ctx.cwd 旧，agent 中途切目录后会退化到旧目录。
  * 每个 action 调用现场构造（cwd 来自 ctx），避免闭包持有过期会话状态。
@@ -182,7 +182,7 @@ export default function nonllisExtension(pi: ExtensionAPI): void {
    * `nonllis_init` 工具（design.md §3.6）：创建 .nonllis/ 骨架 + AGENTS.md 标记块。
    * 执行时以 ctx.cwd 为项目根，不依赖 root（未 init 项目也要能调）。
    * 重复执行是幂等的：已有文件不覆盖，返回 created/skipped 清单。
-   * polyrepo（12-11-polyrepo-p2-init）：可选 repos / lines 参数生成 .nonllis/repos.json；
+   * polyrepo（背景见 `spec/polyrepo-manifest.md`）：可选 repos / lines 参数生成 .nonllis/repos.json；
    * 都省略 = 单仓项目，走既有路径（返回文本逐字节不变）。
    */
   const nonllisInitTool = defineTool({
@@ -225,7 +225,7 @@ export default function nonllisExtension(pi: ExtensionAPI): void {
         };
       }
       // repos 缺省 → 第三参整个不传（undefined）：runInit 用 options?.repos 判断，
-      // 单仓路径与历史逐字节一致（prd R4 零退化）。有 repos 时 lines 直接透传，
+      // 单仓路径与历史逐字节一致（零退化护栏，背景见 `spec/polyrepo.md` §单仓 ↔ polyrepo 行为差异）。有 repos 时 lines 直接透传，
       // 补缺与校验都在 init.ts / repos-config.ts 里做，这里不做任何加工。
       let options: InitOptions | undefined;
       if (params.repos !== undefined) {
@@ -305,7 +305,7 @@ export default function nonllisExtension(pi: ExtensionAPI): void {
   });
 
   /**
-   * `nonllis_worktree` 工具（任务 12-10-worktree-p2 design.md §3）：worktree 的生命周期与体检。
+   * `nonllis_worktree` 工具：worktree 的生命周期与体检。
    * 只在 .nonllis/worktree.json 声明的项目里有用；配置缺失时动作本身返回可读错误，
    * 所以不按配置有无决定注册与否（否则模型连「为什么没有这个工具」都看不到）。
    */
@@ -434,7 +434,7 @@ export default function nonllisExtension(pi: ExtensionAPI): void {
     // 3) 首轮环境段：git 与 journal 查询只发生在这里，失败都降级不阻塞
     if (firstTurn) {
       const exec = makeExecFn(pi.exec, ctx.cwd);
-      // journal 是仓库级状态：worktree 里读到的是分叉副本，统一读主 checkout（prd R5）
+      // journal 是仓库级状态：worktree 里读到的是分叉副本，统一读主 checkout（背景见 `spec/worktree.md`）
       const journalInfo = readJournalInfo(ws.repoRoot);
       // lines.dir / env 从 repos.json 同步读（纯读盘，开销可忽略）；不塞进 Workspace，
       // 让既有字段与 return 保持原样。读失败时 configError 已让 state 段出 warning，

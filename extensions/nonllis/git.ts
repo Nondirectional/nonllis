@@ -13,7 +13,7 @@
  *
  * `cwd` 语义是契约：**它是调用方指定的执行目录（指令，不是建议）**，git.ts 里每条 query
  * 都靠它落到正确的仓——polyrepo 下传的是成员仓根，适配器不得把它覆盖成会话目录
- * （spec/polyrepo.md §ExecFn 适配器契约，task 12-11-fix-exec-cwd-override）。
+ * （背景见 `spec/polyrepo-execfn.md` §ExecFn 适配器契约）。
  */
 export type ExecFn = (
   command: string,
@@ -177,7 +177,7 @@ export async function taskCommitsFor(
 /**
  * 同 `taskCommitsFor`，但扫该仓的**全部 ref**（`--all`：所有本地分支、远端跟踪分支、暂存区等）。
  *
- * 为什么成员仓需要它（任务 12-14-polyrepo-archive-scan-all-refs）：polyrepo 的 `ws.repos` 是按
+ * 为什么成员仓需要它（背景见 `spec/commit-workflow.md` §任务归属）：polyrepo 的 `ws.repos` 是按
  * **会话线**算出的「代码落点」视图——未定线会话（纪律根开会话）拿到的是主检出，而主检出常常是
  * detached 在某个旧提交上，线分支 `DMS/<LINE>/main` 上的实现提交从它的 HEAD 不可达。
  * 于是归档线任务时笔数核对只数到根仓那一笔（误报 mismatch），线分支上没 squash 的 `wip:`

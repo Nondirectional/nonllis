@@ -12,7 +12,7 @@
  *   M7：只有 START 没 END（或 END 在 START 前）视为残缺块，从 START 起整体替换，不留第二个 START。
  * - polyrepo：init 是 manifest（`.nonllis/repos.json`）的**生成器**——校验复用
  *   repos-config.ts 的 validateReposConfig，不另写一套；写盘写的是校验规范化后的
- *   config，不是用户传的原始参数（12-11-polyrepo-p2-init，design.md §0 / §2 / §3）。
+ *   config，不是用户传的原始参数（`docs/design.md §0 / §2 / §3`）。
  * - AGENTS.md 块与盘上 manifest 同源：有参数用本次校验规范化后的 config，无参数读盘上
  *   `.nonllis/repos.json` 的形态——避免幂等重跑把 polyrepo 行降级回单仓块
  *   （已有 polyrepo 块的项目无参重跑，块里 `- Repos:` 行必须还在）。
@@ -31,7 +31,7 @@ export type InitResult =
   | { ok: false; error: string };
 
 /**
- * nonllis_init 的 repos 参数形态（prd.md R1）：比 manifest 允许更省——
+ * nonllis_init 的 repos 参数形态：比 manifest 允许更省——
  * label 可省（校验期回填 id）、lines 整体可省（多仓但无线）、lines 内的 dir / env /
  * repos 及其 path 都可省（补缺规则见 buildManifestInput）。所以它是独立类型，
  * 不直接复用 repos-config.ts 的 ReposConfig（那是校验规范化后的形态，root / label /
@@ -42,7 +42,7 @@ export interface ReposManifestInput {
   lines?: { dir?: string; env?: string; repos?: { id: string; path?: string }[] };
 }
 
-/** runInit 的可选参数：省略 repos = 单仓项目，走既有路径（逐字节不变，prd R4 零退化）。 */
+/** runInit 的可选参数：省略 repos = 单仓项目，走既有路径（逐字节不变）。 */
 export interface InitOptions {
   repos?: ReposManifestInput;
 }
@@ -50,7 +50,7 @@ export interface InitOptions {
 /**
  * AGENTS.md 托管块的起止标记与单仓内容（design.md §3.6，四行正文原样使用）。
  * 单仓块的字符串只此一份：managedBlockContent(undefined) 原样返回它，
- * 保证不传 repos 时 init 的输出与历史逐字节一致（prd R4 零退化护栏）。
+ * 保证不传 repos 时 init 的输出与历史逐字节一致（零退化护栏，背景见 `spec/polyrepo.md` §单仓 ↔ polyrepo 行为差异）。
  */
 const BLOCK_START = "<!-- NONLLIS:START -->";
 const BLOCK_END = "<!-- NONLLIS:END -->";
@@ -115,9 +115,9 @@ export function buildManifestInput(options: ReposManifestInput): unknown {
  * 入参是**已规范化的 ReposConfig**（root / label / lines.dir 都已补齐），不是 init 的原始参数：
  * 块内容必须与盘上 repos.json 同源——调用方要么传本次校验规范化后的 config（显式 init），
  * 要么传 loadReposConfig 读回的盘上 config（无参重跑）。这样「无参重跑已 polyrepo 的项目」
- * 才不会把 `- Repos:` 行降级掉（12-11-polyrepo-p2-init 缺陷修正 F1）。
+ * 才不会把 `- Repos:` 行降级掉。
  * upsert 仍是「找到完整块就整块替换」：polyrepo 行在块内，已有块也会被整块换成新形态，
- * 不需要识别单行（design.md §3 的结论）。
+ * 不需要识别单行（`docs/design.md §3` 的结论）。
  */
 export function managedBlockContent(config?: ReposConfig): string {
   if (config === undefined) return BLOCK_CONTENT;
@@ -132,7 +132,7 @@ export function managedBlockContent(config?: ReposConfig): string {
 }
 
 /**
- * 决定本次写入 AGENTS.md 的块内容：块与盘上 manifest 同源（12-11-polyrepo-p2-init F1）。
+ * 决定本次写入 AGENTS.md 的块内容：块与盘上 manifest 同源。
  * - 有 repos 参数且校验通过 → 用**本次规范化后的 config** 构造块（首次创建与显式重传都走这条）；
  * - 无 repos 参数 → 读盘上 `.nonllis/repos.json`：
  *     - ok → 用盘上 config 构造 polyrepo 块（幂等重跑不降级，`- Repos:` 行保留）；
@@ -166,7 +166,7 @@ function blockForDisk(cwd: string, options?: InitOptions): string {
  *   .nonllis/repos.json                 （仅 polyrepo：传 repos 参数时；写校验规范化后的 config）
  *   AGENTS.md 标记块
  *
- * - options.repos 省略 → 行为与历史上逐字节一致（不创建 repos.json，prd R4 零退化）。
+ * - options.repos 省略 → 行为与历史上逐字节一致（不创建 repos.json）。
  * - AGENTS.md 块与盘上 manifest 同源：有参数用参数（本次校验规范化后的 config），
  *   无参数读 `.nonllis/repos.json` 的形态——幂等重跑不把 polyrepo 行降级掉。
  * 模板从 <packageRoot>/templates/ 读。M6：所有待写内容（模板 + manifest）全部备齐后
@@ -239,7 +239,7 @@ export async function runInit(cwd: string, packageRoot: string, options?: InitOp
   // --- 3) AGENTS.md 标记块：文件不存在则创建（只含块）；块存在则原位替换；块外内容不动 ---
   // 块内容与盘上 manifest 同源（blockForDisk）：有参数用本次规范化 config，无参数读盘——
   // 保证无参幂等重跑不会把 polyrepo 块降级回单仓块；纯单仓路径拿到的仍是与历史逐字节
-  // 相同的单仓块（loadReposConfig missing → undefined → BLOCK_CONTENT，prd R4 零退化）。
+  // 相同的单仓块（loadReposConfig missing → undefined → BLOCK_CONTENT）。
   // 走到这里有参数分支必已校验通过（校验失败在上面的备料阶段就提前返回了）。
   const blockContent = blockForDisk(cwd, options);
   const agentsMdPath = join(cwd, "AGENTS.md");

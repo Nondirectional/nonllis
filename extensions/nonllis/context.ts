@@ -161,7 +161,7 @@ export function buildStateSection(input: StateInput): string {
     }
   }
 
-  // 任务目录不在本 checkout 时标出它实际所在的 checkout（worktree 支持，prd R5）。
+  // 任务目录不在本 checkout 时标出它实际所在的 checkout（背景见 `spec/worktree.md`）。
   // 单仓沿用既有反推；polyrepo 下任务目录恒在纪律根（checkoutRoot）之下，优先看是否落在某成员仓里。
   const taskCheckoutRel =
     taskDirPath === null || taskDirPath.startsWith(ws.checkoutRoot + sep)
@@ -206,7 +206,7 @@ export function buildStateSection(input: StateInput): string {
     );
   }
   lines.push(`Status: ${status}`);
-  // 未定线会话跟随 active 任务的线（prd R8 / spec/polyrepo.md §state 段）：任务在线目录 →
+  // 未定线会话跟随 active 任务的线（`spec/polyrepo.md` §注入契约）：任务在线目录 →
   // 每轮声明会话当前线，spec 分层与代码落点由既有契约（shared 通用规范 + lines/<line> 业务契约）驱动。
   // 有线会话 / 无 active / 平铺任务不出现本行（state 段字节不变）；finish 清指针后自然消失。
   if (ws.line === null && taskName !== null && active !== null && typeof active.line === "string") {
@@ -215,8 +215,8 @@ export function buildStateSection(input: StateInput): string {
   if (taskName !== null && taskTitle !== null) {
     lines.push(`Task: ${taskName} (${taskTitle})${taskWhere ?? ""}`);
   }
-  // 档位行（任务 12-14-tier-task-flow）：只在 task.json 真的带 tier 时出现。
-  // 旧任务不迁移（R6），所以它们的注入字节与改造前逐字节一致。
+  // 档位行（背景见 `spec/tier.md` §注入）：只在 task.json 真的带 tier 时出现。
+  // 旧任务不迁移，所以它们的注入字节与改造前逐字节一致。
   if (taskTier !== undefined) {
     lines.push(`Tier: ${taskTier}`);
   }
@@ -245,7 +245,7 @@ export function buildStateSection(input: StateInput): string {
 }
 
 /**
- * `Others:` 行——其他会话正在做的任务（只读视图，prd R5）。
+ * `Others:` 行——其他会话正在做的任务（只读视图，背景见 `spec/worktree.md`）。
  * 排序键固定（任务名），最多 3 条；任务目录读不到（已归档/已被删）不列入，由 `status` 报 anomaly。
  */
 function buildOthersLine(ws: Workspace, ownTask: string | null): string | null {
@@ -329,7 +329,7 @@ export function formatLine(ws: Workspace, opts?: StartupOpts): string {
     return `Line: ${ws.line} (${source})`;
   }
   // (none)：未定线是受支持的用法——所有线的任务都可操作，start 某条线的任务后
-  // 会话即跟随该线（state 段 `Line: <l> (from active task)` 行，prd R8）。
+  // 会话即跟随该线（state 段 `Line: <l> (from active task)` 行）。
   const tail = opts?.linesEnv !== undefined ? `; set ${opts.linesEnv} to pin one` : "";
   return `Line: (none — all lines' tasks are operable; starting one adopts its line${tail})`;
 }

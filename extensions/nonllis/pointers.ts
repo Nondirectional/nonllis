@@ -1,7 +1,7 @@
 /**
  * pointers.ts — active 任务指针：仓库级（跨 worktree 共享）+ 会话级（多窗口互不覆盖）。
  *
- * 设计（任务 12-10-worktree-p0p1 的 design.md §3.2）：
+ * 设计（`docs/design.md §3.2`）：
  * - 会话文件：`<repoRoot>/.nonllis/RUNTIME/sessions/<sessionKey>.json`（4 字段，checkout 存相对路径）
  * - 镜像文件：`<repoRoot>/.nonllis/RUNTIME/active-task`（旧格式「任务目录名」，无尾随换行）——
  *   单窗口语义与 `prompts/nonllis-start.md` 的既有读法不能退化。

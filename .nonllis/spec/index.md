@@ -24,8 +24,9 @@ max-lines: 80
 | 提交笔数语义 / `Task:` 归属行 / `wip:` 检查点 / `commit_plan` 核对 / `workflow.md`·finish prompt 的提交段 | [`commit-workflow.md`](./commit-workflow.md) |
 | `buildDirName` / `slugify` / `stripDatePrefix` / `nonllis_task` 的 `slug` 参数 schema | [`task-dir.md`](./task-dir.md) |
 | 向用户提决策问题；或改 brainstorm / prompts 的问答措辞 | [`interaction.md`](./interaction.md)（`Q1` / `A` 全 ASCII、推荐项恒居首、**门禁不等于决策**、`Qn` 必须同消息可回溯） |
+| `extensions/` 下的文件头 doc / 导出函数 doc / 行内注释 / 常量注释；或 review 时判断一条注释是否交代了「为什么」 | [`code-comments.md`](./code-comments.md)（注释回答「为什么」不复述「做了什么」；**禁止引用任务工件** `（任务 12-xx-xxx）` / `prd R5`；`docs/design.md §N` 须带 `docs/` 前缀且只引章节不引行号） |
 
-`applies-to` 的精确 glob 列表在各文件 front matter 里；上表是人读版，两者不一致时以 front matter 为准（`docs.test.ts` 会校验上表每个文件都已登记）。
+`applies-to` 的精确 glob 列表在各文件 front matter 里；上表是人读版，两者不一致时以 front matter 为准（`docs.test.ts` 会校验上表每个文件都已登记）。`index.md` / `init.ts` / `pointers.ts` 三文件有精确路由断言，`code-comments.md` 不在它们的 `applies-to` 里——改它们的注释时按需自行读。
 
 **零命中**（纯文档改动、或改的是本表没覆盖的新文件）：读你要改的文件自己，以及 `workflow.md` 的 `### Gates` 与 `### Task tiers`。不要为了"保险"把 9 份 spec 全读一遍——那正是本表要消灭的固定税。
 
@@ -40,6 +41,7 @@ max-lines: 80
 - **改派发规则 / reviewer 阈值时**，这 9 处必须一起看，任一处残留旧口径都算回归：`workflow.md` 的 `### Sub-agent dispatch`、`Phase Index`、`[workflow-state:in_progress]` 块正文（**注入正文比手册段落更有执行力，最容易漏**）；`skills/nonllis-check/SKILL.md`；`skills/nonllis-before-dev/SKILL.md`；`skills/nonllis-update-spec/SKILL.md`；`docs/design.md` §6（逐字副本，有断言）/§7/§8；`prompts/nonllis-finish.md`；`.nonllis/spec/tier.md` 的「各档差异」表；`.nonllis/spec/commit-workflow.md` 的「执行规则」前置。
 - **改 `extensions/` 之后必须 `/reload` 才能自测**：扩展在 pi 启动（或包重装）时实例化一次，**后续逐个文件的编辑不会热更新**。判据：用一个只有新代码才认的参数（如 `commits=99` 应报错）探一下；被静默接受 = 跑的还是旧实例。别把「测试全绿」当成「live 行为已验证」。
 - 改指针 / 注入时：注入稳定性（同一状态重复注入字节一致）与 `status` doctor 的 anomalies 矩阵不能退化；worktree 相关改动 `test/unit/workspace.test.ts`（含真 `git worktree` 端到端）+ `tasks.test.ts` 的「worktree：…」用例要跟着改。
+- 改 `extensions/` 的注释时：注释里不得引用任务工件。自查 `grep -nE '^\s*(//|\*|/\*\*)' extensions/nonllis/*.ts | grep -E 'prd [RQ][0-9]|（任务 |task 12-|12-[0-9]{2}-[a-z]'` 的输出只剩**字面量示例**（`git.ts` 的 `12-11-fix-exec` 前缀判定、`tasks.ts` 的 `12-12-foo`、`worktree-config.ts` 的 `sampleVars`），其余一律改成「背景见 `spec/xxx.md` §章节」或删掉；`docs/design.md` 只引章节、带 `docs/` 前缀。规则见 [`code-comments.md`](./code-comments.md)。
 - 改档位 / 注入段时：`test/unit/tier.test.ts` 与 `context.test.ts` 的三条档位注入用例要跟着改。
 - polyrepo 相关改动：`test/unit/repos-config.test.ts`（校验文案矩阵）与 `workspace` / `context` / `tasks` 的 polyrepo 用例要跟着改；**无 manifest 的回归锚点不能退化**。夹具只用 `test/fixtures/polyrepo.ts`，禁止对真实项目跑 init / worktree。
 - 改 `nonllis_init` 的骨架清单或参数后：`test/unit/init.test.ts` 的既有 9 条 + `polyrepo：repos 参数` 用例都要过；不传 `repos` 时 created/skipped/AGENTS.md 块必须逐字节不变。

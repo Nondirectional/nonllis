@@ -1,5 +1,5 @@
 /**
- * worktree.ts — `nonllis_worktree` 的四个动作（任务 12-10-worktree-p2 的 design.md §3）。
+ * worktree.ts — `nonllis_worktree` 的四个动作。
  *
  * 分工：`.nonllis/worktree.json` 说「worktree 在哪、分支叫什么、谁来创建」，本模块负责
  * 状态迁移（up/merge/down）与体检（status）。项目脚本只出现在 hooks 里，nonllis 不猜项目语义
@@ -115,7 +115,7 @@ async function taskCommitted(exec: ExecFn, checkout: string, task: string): Prom
  * worktree 的未提交改动。任务目录只有**整体未跟踪**时才整块放过（up 刚搬进来的形态：
  * 它随分支走，未提交时必然是 untracked）。一旦任务目录里有任何已被跟踪的文件，
  * 目录里的新增/修改/删除全部算脏——否则 `git worktree remove --force` 会静默丢掉
- * 「已跟踪 task.json + 新增未跟踪 design.md」这种半提交状态（P2 review F1）。
+ * 「已跟踪 task.json + 新增未跟踪 design.md」这种半提交状态。
  */
 async function uncommittedFiles(
   exec: ExecFn,
