@@ -756,3 +756,49 @@ polyrepo 下 archive 的归属扫描把 ws.repos（按会话线算出的代码�
 - 用户在 biohub-platform 侧删掉 .nonllis/workflow.local.md 里「线任务的 archive 必须在 lines/<line>/ 下的会话里做」这条——修复后已失效
 - 用户 /reload 后在 biohub 纪律根会话对 12-14-dms-volume-scan-fact-in-detail 跑 archive，预期 Commit plan: 2/2 (confirmed)
 - task.json.branch 在 detached 检出里 start 会记成 "HEAD"（历史遗留，本任务未处理）
+
+
+## Session 18: spec 分层改按内容性质：shared 只放与分支无关的规范
+<!-- nonllis:session 18 -->
+
+**Date**: 2026-12-14
+**Task**: 12-14-spec-layer-policy
+**Branch**: `main`
+
+### Summary
+
+归置判据从「客户差异 vs 同步债（别的线也该有）」换成「内容是否依赖某条线的分支」，并把「同步债」概念移出 nonllis
+
+### Decisions
+
+- 判据用「分支依赖」而非「几条线有」：后者要求写入时对全部线做判断，在分叉 257/409 提交的仓库里答不准；前者一次 grep 可验证
+- 同步债不属于 nonllis：不定义、不跟踪、不给归宿（spec 分类 / task 字段 / doctor / 注入行都不做），跨线交付由用户自管
+- 多线都有且已分叉的契约 → 各线各一份。不允许跨线引用：引用目标会随 cherry-pick 漂移，副本是显式债、引用是隐式错
+- Spec layers: 行形态与出现条件不动（只改注释）；箭头只表示枚举顺序，不代表优先级或读取顺序——两个 skill 明确「无先后、无优先级」
+- 判据落成独立文件 polyrepo-spec-layers.md 而非塞进 polyrepo.md：后者正好 260/260 行顶到 max-lines，本仓规矩是超限就拆
+- 旧口径守卫用「按文件列禁词表 + 判据句同源断言」而不是复制规范正文：复制必然漂移（docs.test.ts 头注释既有结论）
+- 索引文件可以两层并存、同一份内容不两层各写——评审抓到的自相矛盾（原文写「同一相对路径不应两层各写」与判据文件正面冲突）
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `8a66883` | docs(spec): spec 分层改按内容性质，shared 只放与分支无关的规范 |
+| `c4620d3` | docs(skill): 落点与阅读规则改用分支依赖判据，并加反回归守卫 |
+
+### Testing
+
+- [OK] npm run typecheck（tsc --noEmit，无输出）
+- [OK] npm test：15 files / 448 tests 全绿（docs.test.ts 61 tests，含新增 7 条）
+- [OK] git -C ~/Projects/biohub-platform status --porcelain → 空（未触碰使用方项目）
+- [OK] reviewer 派发（命中跨层阈值，纯文档不升档）：5 条必须修/建议全部修完并复跑
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- biohub-platform 侧搬家由用户自行处理（shared/backend/dms 53 份约 19 000 行按线归位；它的 spec/index.md:15-16 与 spec-writing-conventions.md §3 仍写着「线版覆盖 shared」旧口径，迁移时一并改）
+- context.ts:318,338 的 design.md §3.1 引用是错的（注入段在 §3.3），改动前就存在，未在本任务修
+- .nonllis/spec/polyrepo.md 正好 260/260 行零余量：下次动它必须先腾一行或拆文件

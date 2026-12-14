@@ -8,7 +8,7 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-1.md`
-- **Total Sessions**: 17
+- **Total Sessions**: 18
 - **Last Active**: 2026-12-14
 <!-- @@@/auto:current-status -->
 
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-1.md` | ~758 | Active |
+| `journal-1.md` | ~804 | Active |
 <!-- @@@/auto:active-documents -->
 
 ---
@@ -29,6 +29,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 18 | 2026-12-14 | spec 分层改按内容性质：shared 只放与分支无关的规范 | `8a66883`, `c4620d3` | `main` |
 | 17 | 2026-12-14 | polyrepo 归档扫描覆盖成员仓全部 ref——未定线会话归档线任务不再漏数、wip 守卫不再漏检 | `f46bc18` | `main` |
 | 16 | 2026-12-14 | 压缩 nonllis 开发周期（父任务：路线图与度量） | `719f176` | `main` |
 | 15 | 2026-12-14 | spec 分层加载：路由表 + 体积上限 | `5e77996` | `main` |
