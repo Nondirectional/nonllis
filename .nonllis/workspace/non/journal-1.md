@@ -802,3 +802,46 @@ polyrepo 下 archive 的归属扫描把 ws.repos（按会话线算出的代码�
 - biohub-platform 侧搬家由用户自行处理（shared/backend/dms 53 份约 19 000 行按线归位；它的 spec/index.md:15-16 与 spec-writing-conventions.md §3 仍写着「线版覆盖 shared」旧口径，迁移时一并改）
 - context.ts:318,338 的 design.md §3.1 引用是错的（注入段在 §3.3），改动前就存在，未在本任务修
 - .nonllis/spec/polyrepo.md 正好 260/260 行零余量：下次动它必须先腾一行或拆文件
+
+
+## Session 19: 代码注释规范 spec（参考 biohub-platform）
+<!-- nonllis:session 19 -->
+
+**Date**: 2026-12-14
+**Task**: 12-14-code-comments-spec
+**Branch**: `main`
+
+### Summary
+
+参考 biohub-platform 写出面向 TS 的 code-comments.md（尺度/引用口径/写在哪/良好习惯），applies-to 逐文件列 13 个避开三条精确路由断言；按规范清 extensions/ 约 50 处任务工件引用（纯指针删、承载语义的改写为「背景见 spec」），tier.ts:143 运行时文案一并清；reviewer 修正 3 处（漏网任务名、未验证的 33%、Quality Check 漏加）。
+
+### Decisions
+
+- D1 任务工件引用全面禁止，不留 biohub 的「给一句 task 指引」口子——任务 prd 会压缩、目录会归档，不是稳定引用目标
+- D2 test/ 不进 applies-to（会让 tasks.ts 命中字节占比撞 80%），read-when 写明测试注释同样适用
+- D6 docs/design.md §N 保留但须带 docs/ 前缀、只引章节不引行号（tier.ts 的 :274 已漂为证）
+- D9 reviewer 发现 tier.ts:143 运行时错误文案含 (prd Q3=A)，经用户批准越过「不改字符串字面量」边界一并清
+- D10 M3–M7 里程碑编号 10 处另立任务——init.ts 的 M6/M7 是贯穿全文件的结构编号，重写非删括号
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `eb90e00` | docs(spec): 代码注释规范 code-comments.md——注释回答「为什么」、禁止引用任务工件 |
+
+### Testing
+
+- [OK] npm run typecheck：零错误
+- [OK] npm test：15 files / 451 tests 全绿
+- [OK] docs.test.ts 64/64：含 index/init/pointers 三条精确路由、tasks.ts ≤80%、文档 ≤35%
+- [OK] 四条 grep 验收零输出（任务目录名 / prd R|Q / 行号|F1|review / 非注释行 diff 仅 tier.ts:143 一对）
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- 另立任务：清 .nonllis/spec/ 自身 8 处任务引用（polyrepo.md:15 的「PRD/design 在同名任务目录」归档后即悬空）
+- 另立任务：清 extensions/ 的 M3–M7 里程碑编号 10 处，init.ts 的 M6（备料）/ M7（残缺块）需重写成有意义的名字
+- code-comments.md 149/150 行零余量——下次补充先考虑拆
