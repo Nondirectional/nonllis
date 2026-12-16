@@ -1014,3 +1014,43 @@ nonllis_worktree 接管 worktree 管理：worktree.json 新增 members/slots/env
 ### Status
 
 [OK] **Completed**
+
+
+## Session 24: 将 Pi 和 Codex 子代理派发与模型管理整合进 nonllis
+<!-- nonllis:session 24 -->
+
+**Date**: 2026-12-17
+**Task**: 12-17-delegate-integration
+**Branch**: `main`
+
+### Summary
+
+nonllis 0.2.0 提供共享五角色、双宿主派发、分层模型偏好和可独立复制的安装包。
+
+### Decisions
+
+- Pi 使用独立进程，Codex 使用原生子线程。两端只允许主会话管理任务，评审独立只读。
+- 按字段叠加项目与设备偏好。只在显式安装时迁移校验通过的旧文件。Pi 旧扩展仅提示冲突。
+- 三个独立评审分别复核安装与分发、Pi 运行器和任务工作流。修复了跨会话接管、任务树成员范围、跨角色续跑、较大事件截断、RPC 中止和原子写入等问题。
+- dispatch: worker=3(~12m) reviewer=3(~7m)
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `96f0747` | feat(delegate): 整合 Pi 和 Codex 子代理、模型管理及多设备安装 |
+
+### Testing
+
+- [OK] npm run typecheck、npm run build、npm test 通过，29 个文件共 655 项。独立临时目录离线安装依赖后也通过类型检查与构建。
+- [OK] npm run test:pi 在 Pi 1.9.0 与 1.10.0 通过 354 项自检及 CLI 和 RPC 进程测试。
+- [OK] npm run test:codex -- install、npm run test:codex 和 npm run test:delegate 通过，Codex CLI 0.178.0 使用本地响应服务。
+- [OK] npm run test:install 通过。隔离设备验证旧版保护、偏好互不影响、项目与用户作用域、插件升级、卸载与文件清单。
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- 真实设备仍保留旧版配置。切换前核对 pi list 和安装预览，按 README 分端迁移。

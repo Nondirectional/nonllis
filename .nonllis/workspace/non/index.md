@@ -8,7 +8,7 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-1.md`
-- **Total Sessions**: 23
+- **Total Sessions**: 24
 - **Last Active**: 2026-12-17
 <!-- @@@/auto:current-status -->
 
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-1.md` | ~1016 | Active |
+| `journal-1.md` | ~1056 | Active |
 <!-- @@@/auto:active-documents -->
 
 ---
@@ -29,6 +29,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 24 | 2026-12-17 | 将 Pi 和 Codex 子代理派发与模型管理整合进 nonllis | `96f0747` | `main` |
 | 23 | 2026-12-17 | 让 pi 与 Codex CLI 共享 nonllis 工作流 | `a6e4b0c` | `main` |
 | 22 | 2026-12-16 | nonllis_worktree polyrepo 三缺口：归档定位 / 线分支漂移守卫 / 线检出脏检查 | `fd6e033` | `main` |
 | 21 | 2026-12-16 | nonllis_worktree 接管 worktree 管理：声明式装配 + polyrepo 任务树 + 注入两行 | `f544a22` | `main` |
