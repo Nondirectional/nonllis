@@ -1,0 +1,71 @@
+/** 用空 npm 缓存验证真实 tgz，避免开发机的依赖或源码路径掩盖分发问题。 */
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { expect, it } from "vitest";
+import { releaseFiles } from "../../delegate/release.mjs";
+
+const root = fileURLToPath(new URL("../../", import.meta.url));
+const read = file => readFileSync(file, "utf8");
+const { version } = JSON.parse(read(join(root, "package.json")));
+const archive = join(root, "dist/nonllis-" + version + ".tgz");
+
+it("发布清单包含 CLI 和独立初始化资源", () => {
+  expect(releaseFiles).toEqual(expect.arrayContaining(["dist/cli.mjs", "templates/spec-index.md",
+    "dist/codex/.agents/plugins/marketplace.json", "dist/codex/plugins/nonllis/.mcp.json"]));
+});
+
+it.skipIf(!existsSync(archive))("离线全局安装，从项目目录调用，升级后仍能读取全局值", ({ onTestFinished }) => {
+  const home = mkdtempSync(join(tmpdir(), "npm cli-"));
+  onTestFinished(() => rmSync(home, { recursive: true, force: true }));
+  const prefix = join(home, "global");
+  const cwd = join(home, "project");
+  mkdirSync(cwd);
+  const env = { HOME: home, USERPROFILE: home, PATH: process.env.PATH, npm_config_cache: join(home, "cache") };
+  function run(bin, args, status = 0) {
+    const r = spawnSync(bin, args, { cwd, env, timeout: 15000, encoding: "utf8", input: "" });
+    expect(r.status, String(r.error ?? "") + r.stdout + r.stderr).toBe(status);
+    return r.stdout;
+  }
+  const install = () => run("npm", ["install", "--offline", "-g", "--prefix", prefix, archive]);
+  install();
+  const bin = join(prefix, "bin/nonllis");
+  const pkg = join(prefix, "lib/node_modules/nonllis");
+  expect(run(bin, ["--version"]).trim()).toBe(version);
+  expect(run(bin, ["--help"])).toContain("submodel");
+  for (const path of releaseFiles) expect(existsSync(join(pkg, path)), path).toBe(true);
+  for (const path of [".nonllis", "node_modules", "test", ".openidea"]) expect(existsSync(join(pkg, path))).toBe(false);
+  run(bin, ["init", "--project", "."], 1);
+  expect(existsSync(join(cwd, ".nonllis"))).toBe(false);
+  expect(run(bin, ["init"])).toContain("创建");
+  expect(run(bin, ["init"])).toContain("跳过");
+  run(process.execPath, [join(pkg, "codex/delegate/cli.mjs"), "install"]);
+  const files = [".nonllis/agents.json", ".pi/agents/reviewer.md", ".codex/acp-delegate.json",
+    ".agents/skills/submodel/scripts/submodel.mjs"];
+  for (const file of files) {
+    mkdirSync(join(cwd, file, ".."), { recursive: true });
+    writeFileSync(join(cwd, file), "invalid project data");
+  }
+  for (const host of ["pi", "codex"]) {
+    const cmd = ["submodel", host];
+    const set = [...cmd, "set", "reviewer", host + "/local", "high"];
+    run(bin, [...set, "--project", "."], 1);
+    const key = host === "pi" ? "PI_CODING_AGENT_DIR" : "CODEX_HOME";
+    for (const dir of [pkg, join(cwd, "." + host), join(cwd, "tools"), join(cwd, "nested/tools")]) {
+      env[key] = dir;
+      run(bin, set, 1);
+    }
+    delete env[key];
+    run(bin, [...set, "--dry-run"]);
+    expect(run(bin, cmd)).not.toContain(host + "/local");
+    run(bin, set);
+    expect(run(bin, cmd)).toContain(host + "/local");
+    expect(run(bin, cmd)).not.toContain((host === "pi" ? "codex" : "pi") + "/local");
+    run(bin, [...cmd, "reset", "reviewer", "thinking"]);
+  }
+  install();
+  for (const host of ["pi", "codex"]) expect(run(bin, ["submodel", host, "list"])).toContain(host + "/local");
+  for (const file of files) expect(read(join(cwd, file))).toBe("invalid project data");
+}, 45000);

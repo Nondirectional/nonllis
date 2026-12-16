@@ -2,44 +2,74 @@
 
 在 Pi 和 Codex CLI 之间共享任务、工程规范、工作树、日志和五个子代理角色。在没有 `.nonllis/` 的目录也能调研、评审或管理模型。已有项目无需重新初始化，切换窗口时显式选择要接续的任务。
 
-## 安装到新设备
+## 快速上手
 
-需要 Node.js 20+、Git 和要使用的宿主。已在 macOS 上用 Pi 1.9.0、1.10.0 和 Codex CLI 0.178.0 验证。只使用 Codex 时无需安装 Pi，反之亦然。
-
-从源码构建一次，分发 `dist/nonllis.tar.gz` 即可。构建需要 npm 和 tar。
+需要 Node.js 20+、npm、Git 和所选宿主。只使用 Codex 时无需安装 Pi，反之亦然。将构建好的本地 npm 包复制到目标设备，下面以 0.2.0 为例，文件名按实际版本替换。
 
 ```sh
-npm ci
-npm run build
+npm install -g --offline ./nonllis-0.2.0.tgz
+nonllis --version
+nonllis install codex --dry-run
+nonllis install codex
+nonllis doctor codex
 ```
 
-在目标设备解压到固定目录。以下命令按两端同装示例，单独安装可将 `all` 换成 `pi` 或 `codex`。
+重启 Codex，在 `/hooks` 中审阅并信任需要的 Hook，再打开新会话。安装器不代为授权。Pi 用户运行 `nonllis install pi` 后重启 Pi。两端同装用 `nonllis install all`。
+
+在要初始化的项目根目录执行以下命令，无需启动宿主。
 
 ```sh
-tar -xzf nonllis.tar.gz
-cd nonllis
-node install.mjs all --dry-run
-node install.mjs all
-node install.mjs doctor all
+nonllis init
 ```
 
-保留解压目录，宿主会引用这里的 Pi 包和 Codex 本地 marketplace。分发包无需再运行 npm。也可以直接在已构建的源码根目录执行相同的安装命令。重开宿主。在 Codex 的 `/hooks` 中检查并信任需要的 Hook，然后打开新会话。安装器不代为授权。
+该命令在**当前目录**创建 `.nonllis/`，列出新建和跳过的文件，并更新 `AGENTS.md` 中的受管块。再次执行会补齐缺失内容，保留已有任务、规范、日志和多仓清单。新建多仓清单继续使用 `nonllis_init` 的 `repos` 参数，见 [多仓接入](docs/polyrepo-rollout.md)。
 
-| 目标 | 命令 |
-|---|---|
-| 只安装一个宿主 | `node install.mjs pi` 或 `node install.mjs codex` |
-| 检查当前安装和角色文件 | `node install.mjs doctor codex` 或 `node install.mjs doctor pi` |
-| 原路径换入新分发物后更新 | `node install.mjs update all` |
-| 只移除指定宿主 | `node install.mjs uninstall codex` 或 `node install.mjs uninstall pi` |
-| 仅为可信项目生成 Codex 角色和模型脚本 | `node install.mjs codex --project /path/to/project` |
-| 检查或移除项目生成物 | `node install.mjs doctor --project /path/to/project` 或 `node install.mjs uninstall --project /path/to/project` |
+## 配置全局子代理模型
 
-所有操作可加 `--dry-run`。`update` 只更新已安装项。Pi 直接加载固定位置的新源码，重启生效。遇到独立版 Codex 资源时，需要先预览并显式安装迁移。同装时先预检两端。宿主包管理器分步写入，如遇中途失败，用 `doctor` 分别核实，再对未完成的宿主重试。项目模式只管理 Codex 角色和 Skill，工作流插件仍在用户级安装。
+```sh
+nonllis submodel codex
+nonllis submodel pi
+```
+
+在终端中用方向键和回车选择角色及操作，输入模型 ID 或选择思考等级，预览后确认，Esc 取消。非交互运行时只列出全局配置。命令只做格式校验，模型是否可用由宿主确认。脚本可以显式指定操作。
+
+```sh
+nonllis submodel codex list
+nonllis submodel codex set reviewer gpt-6.2-sol high --dry-run
+nonllis submodel codex set reviewer gpt-6.2-sol high
+nonllis submodel pi set worker provider/model-id medium
+nonllis submodel pi thinking all high
+nonllis submodel codex reset reviewer thinking
+nonllis submodel pi reset worker
+```
+
+两端都支持 `list`、`set`、`thinking` 和 `reset`。请把示例 ID 换成本机可用模型。省略等级会保留原值。`reset` 可指定 `model` 或 `thinking`，省略时清除两项。修改可加 `--dry-run` 预览。
+
+**CLI 只管理当前用户的全局偏好**，不接受 `--project`。Codex 更新 `$CODEX_HOME/acp-delegate.json` 和受管角色（默认 `~/.codex`），新开会话生效。Pi 更新 `$PI_CODING_AGENT_DIR/agents/` 中的角色（默认 `~/.pi/agent/agents/`），下次派发生效。自定义用户目录请使用绝对路径。已有项目覆盖仍可能影响实际派发，详见[模型偏好](#模型偏好)。
+
+## 安装管理与升级
+
+| 操作 | 示例 |
+| --- | --- |
+| 安装集成 | `nonllis install codex` |
+| 检查注册和角色文件 | `nonllis doctor pi` |
+| 刷新已安装的集成 | `nonllis update all` |
+| 移除集成，保留偏好和项目 | `nonllis uninstall codex` |
+
+四个命令都需要明确指定 `codex`、`pi` 或 `all`，都支持 `--dry-run`。双端操作先预检两端。执行中途失败时，用 `doctor` 分别检查，再重试未完成的部分。
+
+- 升级 CLI 时，先在原 npm 全局前缀下安装新版 tgz，再执行 `nonllis update all` 和 `nonllis doctor all`。单端安装请将 `all` 换成对应宿主。update 只刷新已有集成，不下载新版 CLI。
+- 宿主会引用全局包里的 Pi 扩展和 Codex marketplace。移除 CLI 前，先运行 `nonllis uninstall all` 或卸载使用的单个宿主集成，再执行 `npm uninstall -g nonllis`。
+- 从旧解压目录切换时，先从原目录运行 `node install.mjs uninstall <宿主>` 解除旧注册，再使用新命令安装。检测到其他来源时不会自动接管。
+
+## 构建与旧入口
+
+从源码构建需要 npm 和 tar。运行 `npm ci`、`npm run build`，分发 `dist/nonllis-<版本>.tgz` 即可，无需发布到注册表。另保留 `dist/nonllis.tar.gz`，可解压到固定目录后使用 `node install.mjs codex`、`node install.mjs pi` 或 `node install.mjs all`。使用旧脚本的设备需保留解压目录。旧版项目级角色和 Skill 仍由原脚本的 `--project` 模式维护。
 
 ## 从独立扩展迁移
 
 - **Pi**　先运行 `pi list`。旧 `pi-acp-delegate` 与集成版使用同名工具，不能同时加载。确认切换后，使用 `pi remove <旧包来源>` 移除旧注册。若已从其他来源安装 nonllis，选择更新原来源或先移除其注册再安装新来源。安装器检测到冲突时会报告来源并停止。保留自定义角色和旧版本，方便回退。
-- **Codex**　安装前运行 `node install.mjs codex --dry-run`。可接管校验通过的 `codex-acp-delegate` v0.2 生成物并保留偏好。手改文件需先移到受管目录之外，核实差异后再装。若 `nonllis-local` 指向其他路径，先从原目录管理或按下文的手动卸载步骤移除旧来源。
+- **Codex**　安装前运行 `nonllis install codex --dry-run`。可接管校验通过的 `codex-acp-delegate` v0.2 生成物并保留偏好。手改文件需先移到受管目录之外，核实差异后再装。若 `nonllis-local` 指向其他路径，先从原目录管理或按下文的手动卸载步骤移除旧来源。
 - **回退**　先按项目、后按宿主卸载集成版。卸载保留项目任务、非托管文件和模型偏好。需要回到独立版时，在原位置重新安装原版 nonllis 和对应的旧 delegate 包。不要混用两个版本的卸载脚本。
 
 ## 子代理协作

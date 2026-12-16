@@ -15,7 +15,7 @@ max-lines: 80
 
 | 你要改什么 | 必读 |
 |---|---|
-| 共享角色、两端派发、模型设置、安装和打包 | [`delegation.md`](./delegation.md) |
+| 独立 CLI、共享角色、两端派发、模型设置、安装和打包 | [`delegation.md`](./delegation.md) |
 | `codex/`、`test/codex/`、共享 `runtime.ts` 和 `tools.ts` | [`codex-cli.md`](./codex-cli.md)（线程身份、Hook 与 MCP 的目录和轮次校验、构建与真实 CLI 回归） |
 | `extensions/nonllis/index.ts` 的 `makeExecFn`，或任何 git 查询 / 新增 exec 调用点 | [`polyrepo-execfn.md`](./polyrepo-execfn.md)（per-call `cwd` 优先、所有 `exec(` 显式传 `cwd`、改适配器后必走 `test/unit/index.test.ts` 整链路） |
 | `.nonllis/repos.json` 的 schema / 校验文案 / `nonllis_init` 的 `repos` 参数 | [`polyrepo-manifest.md`](./polyrepo-manifest.md) |

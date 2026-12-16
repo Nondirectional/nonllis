@@ -34,6 +34,46 @@ function machine(name) {
 }
 
 try {
+  // 全局安装包需能在实际宿主中注册。重装同一前缀后，两个宿主的路径应保持有效。
+  const global = machine("npm global");
+  const prefix = join(global.home, "prefix");
+  const version = JSON.parse(read(join(global.root, "package.json"))).version;
+  const tgz = fileURLToPath(new URL("../dist/nonllis-" + version + ".tgz", import.meta.url));
+  const setup = () => global.run("npm", ["install", "-g", "--offline", "--prefix", prefix, tgz]);
+  const cli = (...args) => global.run(join(prefix, "bin/nonllis"), args);
+  setup();
+  cli("install", "all", "--dry-run");
+  assert(!existsSync(global.pi) && !existsSync(global.cfg));
+  cli("install", "codex");
+  cli("install", "pi");
+  cli("install", "all");
+  cli("doctor", "all");
+  cli("submodel", "codex", "set", "worker", "global-test");
+  cli("submodel", "pi", "set", "worker", "local/global-test");
+  setup();
+  cli("update", "all");
+  for (const host of ["pi", "codex"]) {
+    cli("doctor", host);
+    assert.match(cli("submodel", host, "list").stdout, /global-test/);
+  }
+  const probe = global.run("pi", ["--mode", "rpc", "--no-session"], '{"type":"get_commands","id":"probe"}\n');
+  assert.doesNotMatch(probe.stderr, /Extension package|Failed to load|conflicts with/i);
+  assert.match(probe.stdout, /submodel/);
+  cli("uninstall", "all");
+  assert.match(read(join(global.cfg, "acp-delegate.json")), /global-test/);
+  assert.match(read(join(global.pi, "agents/worker.md")), /local\/global-test/);
+  console.log("✓ 离线全局安装、双端注册、升级与移除");
+  // 故障发生在两端预检通过、Pi 已经执行之后，不能把本次操作笼统地报告为未写入。
+  const partial = machine("partial");
+  const tools = join(partial.home, "bin");
+  mkdirSync(tools);
+  writeFileSync(join(tools, "pi"), '#!/bin/sh\necho pi-ok\n', { mode: 0o755 });
+  writeFileSync(join(tools, "codex"), '#!/bin/sh\n[ "$1" = "--version" ] || exit 42\necho codex-ok\n', { mode: 0o755 });
+  partial.env.PATH = tools + ":" + partial.env.PATH;
+  const failure = partial.install(["all"], false);
+  assert.match(failure.stderr, /已完成步骤[\s\S]*pi install[\s\S]*nonllis doctor pi[\s\S]*nonllis doctor codex/);
+  console.log("✓ 部分安装失败报告成功步骤与两端恢复命令");
+
   const a = machine("machine a");
   const b = machine("machine b");
   // 用同一个打包程序在隔离副本中重建，验证不会夹带额外文件或读取符号链接。

@@ -214,7 +214,7 @@ function changeOptions(roles, options, overrides, args) {
 }
 
 // 偏好和角色内容必须一起更新，发生写入错误时逆序恢复已写入的文件。
-function applyChanges(changes) {
+export function applyChanges(changes) {
   const done = [];
   try {
     for (const file of changes) {
@@ -307,6 +307,28 @@ function submodel(bundle, roles, state, args, dryRun) {
 function roleFiles(bundle, roles, options, remove) {
   return bundle.roles.map((role, index) => plan(roles[index],
     render(role, bundle.conduct, options[role.name]), remove));
+}
+
+// CLI 固定使用用户层，不能从当前目录推断项目。预览会调整内存中的偏好，
+// 所以每次使用新对象，并在确认时比较打开菜单前的文件内容。
+export function codexModels(bundle, home) {
+  function snapshot() {
+    checkDirectories(home, ['.', 'agents']);
+    const roles = bundle.roles.map(role => target(join(home, 'agents', 'acp_' + role.name + '.toml')));
+    return { roles, state: settings(bundle, home, null, home) };
+  }
+  const initial = snapshot();
+  return {
+    levels: efforts,
+    list() { submodel(bundle, initial.roles, initial.state, [], false); },
+    change(args, dryRun) {
+      const { roles, state } = snapshot();
+      if (state.before !== initial.state.before || roles.some((role, i) => role.before !== initial.roles[i].before)) {
+        throw new Error('全局偏好或角色已改变，请重新运行 nonllis submodel codex');
+      }
+      submodel(bundle, roles, state, args, dryRun);
+    },
+  };
 }
 
 function main(bundle, scope) {

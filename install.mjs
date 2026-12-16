@@ -129,11 +129,22 @@ function main() {
     }
   }
   if (errors.length) throw new Error(errors.join("\n"));
+  const done = [];
   for (const [bin, args] of plan) {
     console.log("→", bin, ...args);
     if (values["dry-run"]) continue;
-    if (bin === "codex") mkdirSync(codexHome, { recursive: true });
-    console.log(run(bin, args));
+    try {
+      if (bin === "codex") mkdirSync(codexHome, { recursive: true });
+      console.log(run(bin, args));
+      done.push([bin, ...args].join(" "));
+    } catch (error) {
+      const targets = host === "all" ? ["pi", "codex"] : [host];
+      const checks = targets.map(target => values.project
+        ? "node install.mjs doctor --project " + JSON.stringify(values.project)
+        : "nonllis doctor " + target);
+      throw new Error([error.message, "已完成步骤", ...(done.length ? done : ["无"]),
+        "请检查宿主状态，再重试未完成的操作", ...checks].join("\n"));
+    }
   }
   if (values["dry-run"]) console.log("仅预览，未执行安装或卸载。");
   else if (plan.length) console.log("请重新启动宿主。首次使用 Codex 或 Hook 有变化时，请在 /hooks 中审阅。");

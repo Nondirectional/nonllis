@@ -25,13 +25,14 @@
     "test:install": "node test/install.mjs",
     "test:pi": "node test/pi/test.mjs",
     "test:delegate": "python3 test/codex/delegate-smoke.py",
-    "build": "npm run build:codex && node delegate/build.mjs"
+    "build": "npm run build:codex && node cli/build.mjs && node delegate/build.mjs && node cli/pack.mjs"
   },
   "devDependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
     "esbuild": "^0.28.2",
     "typescript": "^5.7",
     "typebox": "^1.4.9",
-    "vitest": "^3"
+    "vitest": "^3",
+    "yaml": "2.9.0"
   }
 }

@@ -1,0 +1,44 @@
+/** 入口在 dist/ 下，资源始终以真实包根为准，独立于 npm 的 bin 链接。 */
+import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { join, resolve, sep } from "node:path";
+import { fileURLToPath } from "node:url";
+import { parseCommand } from "./args.ts";
+import { modelHome } from "./home.ts";
+import { initialize } from "./init.ts";
+import { menu } from "./menu.ts";
+import { piModels } from "./pi.ts";
+import { applyChanges, codexModels } from "../codex/delegate/installer.mjs";
+import { loadBundle } from "../codex/delegate/source.mjs";
+
+const root = fileURLToPath(new URL("../", import.meta.url));
+
+async function main(cmd) {
+  switch (cmd.kind) {
+    case "help": return console.log(cmd.usage);
+    case "version": return console.log(JSON.parse(readFileSync(join(root, "package.json"), "utf8")).version);
+    case "init": return initialize(process.cwd(), root);
+    case "manage":
+      return execFileSync(process.execPath, [join(root, "install.mjs"), ...cmd.params], {
+        cwd: process.cwd(), stdio: "inherit",
+      });
+    case "models": {
+      const home = modelHome(cmd.host);
+      if (home === resolve(root) || home.startsWith(resolve(root) + sep)) {
+        throw new Error("全局配置目录不能位于发行包内");
+      }
+      const models = cmd.host === "pi" ? piModels(root, home, applyChanges) : codexModels(loadBundle(), home);
+      console.log("仅管理用户全局偏好，项目覆盖仍可能影响派发。仅校验格式，请在宿主确认模型可用性。");
+      if (!cmd.args.length && process.stdin.isTTY && process.stdout.isTTY) return menu(models, cmd.host);
+      if (!cmd.args.length || cmd.args[0] === "list") return models.list();
+      return models.change(cmd.args, cmd.dryRun);
+    }
+  }
+}
+
+try {
+  await main(parseCommand(process.argv.slice(2)));
+} catch (error) {
+  if (error.status === undefined) console.error(error.message, "\n用法请见 nonllis --help");
+  process.exitCode = 1;
+}

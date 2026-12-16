@@ -1,0 +1,51 @@
+/** 仅允许已声明的参数进入适配器，避免旧脚本的项目模式或默认 all 被隐式触发。 */
+import { parseArgs } from "node:util";
+import { roleNames } from "../delegate/models.mjs";
+
+const manage = ["install", "doctor", "update", "uninstall"];
+const usage = `nonllis install|doctor|update|uninstall <codex|pi|all> [--dry-run]
+nonllis init                                 初始化当前目录
+nonllis submodel <codex|pi>                  交互配置全局偏好，非终端只列出
+nonllis submodel <codex|pi> list
+nonllis submodel <codex|pi> set <角色> <模型 ID> [等级] [--dry-run]
+nonllis submodel <codex|pi> thinking <角色|all> <等级> [--dry-run]
+nonllis submodel <codex|pi> reset <角色> [model|thinking] [--dry-run]
+
+角色为 ${roleNames.join("、")}。Pi 模型使用 provider/id 格式。
+submodel 只管理当前用户的全局设置，已有项目覆盖仍可能影响派发。
+update 刷新已安装的宿主集成。升级 CLI 请先全局安装新版 tgz。
+nonllis --help | --version`;
+
+export function parseCommand(argv: string[]) {
+  const { positionals, values } = parseArgs({
+    args: argv, allowPositionals: true, options: {
+      help: { type: "boolean", short: "h" }, version: { type: "boolean", short: "v" },
+      "dry-run": { type: "boolean" },
+    },
+  });
+  const [command, host, ...args] = positionals;
+  const dryRun = !!values["dry-run"];
+  if (values.help || !argv.length) return { kind: "help", usage } as const;
+  if (values.version && argv.length === 1) return { kind: "version" } as const;
+  if (!values.version && command === "init" && positionals.length === 1 && !dryRun) {
+    return { kind: "init" } as const;
+  }
+  if (!values.version && manage.includes(command) && ["pi", "codex", "all"].includes(host) && !args.length) {
+    const params = command === "install" ? [host] : [command, host];
+    if (dryRun) params.push("--dry-run");
+    return { kind: "manage", params } as const;
+  }
+  if (!values.version && command === "submodel" && (host === "codex" || host === "pi")) {
+    const [action, role, field] = args;
+    const single = roleNames.includes(role);
+    const valid = !args.length || (action === "list" && args.length === 1)
+      || (single && action === "set" && [3, 4].includes(args.length))
+      || (action === "thinking" && (single || role === "all") && args.length === 3)
+      || (single && action === "reset" && (args.length === 2 ||
+        (args.length === 3 && ["model", "thinking"].includes(field))));
+    if (valid && (!dryRun || args.length >= 2) && args.every(arg => arg.trim().length && !arg.startsWith("--"))) {
+      return { kind: "models", host, args, dryRun } as const;
+    }
+  }
+  throw new Error("参数无效。\n" + usage);
+}

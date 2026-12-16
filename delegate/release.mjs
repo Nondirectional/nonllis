@@ -10,11 +10,11 @@ const plugin = "dist/codex/plugins/nonllis";
 export const templates = files("templates", "prd spec-index workspace-index workspace-journal", ".md");
 
 export const releaseFiles = [
-  "install.mjs", "package.json", "LICENSE", "README.md", "workflow.md",
+  "dist/cli.mjs", "install.mjs", "package.json", "LICENSE", "README.md", "workflow.md",
   "agents/_shared/subagent-conduct.md", ...roleNames.map(name => "agents/" + name + ".md"),
   "delegate/models.mjs", "delegate/context.ts",
   "extensions/delegate/LICENSE",
-  ...files("extensions/delegate", "agents config events fleet index notify runner submodel", ".ts"),
+  ...files("extensions/delegate", "agents config events fleet index model-edit notify runner submodel", ".ts"),
   ...files("extensions/nonllis", "atomic commit-plan context git index init journal pointers provision repos-config " +
     "runtime spec-routing task-name tasks tier tools workflow workspace worktree-config worktree", ".ts"),
   ...files("prompts", commands, ".md").map(path => path.replace("prompts/", "prompts/nonllis-")),

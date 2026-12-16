@@ -71,7 +71,11 @@ def smoke(project, coexist=False):
         else:
             run("node", CLI, "install")
             helper = home / ".agents/skills/submodel/scripts/submodel.mjs"
-            run("node", helper, "set", "reviewer", "gpt-6.2-sol", "high")
+            nonllis = ROOT / "dist/cli.mjs"
+            if nonllis.exists():
+                run("node", nonllis, "submodel", "codex", "set", "reviewer", "gpt-6.2-sol", "high")
+            else:
+                run("node", helper, "set", "reviewer", "gpt-6.2-sol", "high")
         target = cwd / ".codex" if project else codex
         roles = {p.stem: tomllib.loads(p.read_text(encoding="utf8")) for p in (target / "agents").glob("acp_*.toml")}
         assert len(roles) == 5

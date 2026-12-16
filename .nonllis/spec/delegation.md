@@ -2,6 +2,14 @@
 applies-to:
   - agents
   - delegate
+  - cli
+  - package.json
+  - test/unit/cli-args.test.ts
+  - test/unit/cli-codex.test.mjs
+  - test/unit/cli-init.test.ts
+  - test/unit/cli-menu.test.ts
+  - test/unit/cli-package.test.mjs
+  - test/unit/cli-pi.test.mjs
   - extensions/delegate
   - codex/delegate
   - install.mjs
@@ -40,6 +48,20 @@ execFileSync(bin, args, { cwd: root });
 execFileSync(bin, args, { cwd: root, env: { ...process.env, CODEX_HOME: codexHome, PI_CODING_AGENT_DIR: piHome } });
 ```
 
+## 独立 CLI
+
+- `nonllis init` 将调用目录和包根分别传给 `runInit`。npm 的 bin 可以是链接，资源路径从实际入口计算。
+- `nonllis submodel codex|pi` 仅操作当前用户层。拒绝 `--project`。预览、确认和读回均使用相同作用域，不调用项目脚本。已有项目覆盖只在宿主派发时生效。无操作参数时仅在输入和输出均为终端时进入菜单，管道中只读。
+- 宿主管理命令要求明确给出 codex、pi 或 all。适配旧安装脚本时只传校验过的参数，防止缺参触发旧版默认的双端操作。
+- `npm run build` 同时交付离线 tgz 和旧压缩包。CLI 不依赖宿主 SDK。ESM 打包时保留 Codex 资源模块的原始文件位置，并为 YAML 的 CommonJS 依赖提供 createRequire。仅检查构建成功无法发现运行期加载错误。
+
+```ts
+// 错误。项目里的同名角色会被选为编辑目标。
+const roles = discoverAgents(process.cwd());
+// 正确。独立入口只给 Pi 适配器传入包根和已校验的用户目录。
+const models = piModels(root, modelHome("pi"), applyChanges);
+```
+
 ## 安装与失败处理
 
 | 情形 | 处理 |
@@ -53,6 +75,6 @@ execFileSync(bin, args, { cwd: root, env: { ...process.env, CODEX_HOME: codexHom
 ## 回归
 
 - `npm run typecheck && npm test` 检查跨宿主角色、路由、偏好、回滚和单仓、工作树、客户线。
-- `npm run build && npm run test:install` 在两个临时用户目录检查发行物、重装、冲突、更新和卸载。
+- `npm run build && npm test -- cli- && npm run test:install` 在空缓存、临时 npm 前缀和隔离用户目录检查发行物、重装、冲突、更新和卸载。
 - `npm run test:pi` 覆盖 Pi 生命周期和真实进程。`npm run test:delegate` 检查真实 Codex 的角色和两个短名 Skill。
 - 插件、Hook 与 MCP 按 [Codex CLI 契约](./codex-cli.md) 运行真实宿主测试。测试只使用隔离目录和本地模拟服务。

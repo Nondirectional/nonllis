@@ -9,5 +9,5 @@
     "skipLibCheck": true,
     "types": ["node"]
   },
-  "include": ["delegate/**/*.ts", "codex/**/*.ts", "extensions/**/*.ts", "test/**/*.ts"]
+  "include": ["cli/**/*.ts", "delegate/**/*.ts", "codex/**/*.ts", "extensions/**/*.ts", "test/**/*.ts"]
 }

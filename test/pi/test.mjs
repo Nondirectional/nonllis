@@ -95,7 +95,7 @@ async function smoke(jiti) {
   const provider = {
     baseUrl: "http://127.0.0.1:" + server.address().port + "/v1",
     api: "openai-completions", apiKey: "offline",
-    models: ["ok", "denied", "retry", "pause", "parent", "rpc-abort", "rpc-success", "length"].map(id => ({ id })),
+    models: ["ok", "cli-global", "denied", "retry", "pause", "parent", "rpc-abort", "rpc-success", "length"].map(id => ({ id, reasoning: id === "cli-global" })),
   };
   writeFileSync(join(cwd, "marker.txt"), "RESUME_MARKER");
   writeFileSync(join(agentDir, "models.json"), JSON.stringify({ providers: { local: provider } }));
@@ -238,6 +238,14 @@ async function smoke(jiti) {
     assert.equal(sent.length, 0);
     console.log("Pi 失败、连续错误看门狗、硬时限与 settle 通知去重通过");
 
+    const nonllis = join(root, "dist/cli.mjs");
+    if (existsSync(nonllis)) {
+      await promisify(execFile)(process.execPath, [nonllis, "submodel", "pi", "set", "worker", "local/cli-global", "low"], { cwd });
+      await check(await launch("ok", { model: undefined }), "completed", /本地成功 cli-global/);
+      assert.equal(requests.at(-1).model, "cli-global");
+      assert.equal(requests.at(-1).reasoning_effort, "low");
+      console.log("Pi 全局 CLI 模型设置在下次派发生效");
+    }
     mkdirSync(join(cwd, ".nonllis"));
     writeFileSync(join(cwd, ".nonllis/agents.json"), JSON.stringify({
       worker: { model: "local/denied", pi: { model: "local/ok" } },
