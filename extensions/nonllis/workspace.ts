@@ -116,6 +116,8 @@ export interface RepoView {
   id: string;
   /** manifest 的 label，缺省回填 id。 */
   label: string;
+  /** manifest 里的 path 相对纪律根的 posix 路径（= config.root + path 规范化；任务树 Code root 拼接用）。 */
+  path: string;
   /** 成员仓根的绝对路径（canonicalPath 之后）。 */
   root: string;
   /** 相对纪律根的 posix 路径，注入与错误文案用。 */
@@ -292,26 +294,30 @@ export function repoViewsFor(
   return config.repos.map((repo) => {
     const mainRoot = canonicalPath(resolve(rootCanonical, config.root, repo.path));
     const rel = relativeCheckout(rootCanonical, mainRoot);
+    // manifest path 相对 config.root；Code root 拼接要的是相对纪律根的路径（含 config.root 前缀），
+    // 所以单独算一份——有线时 rel 会变成线检出的相对路径，不能拿它当成员仓的 manifest path 用。
+    const manifestPath = relativeCheckout(rootCanonical, mainRoot);
 
     if (line === null || config.lines === undefined) {
-      return { id: repo.id, label: repo.label, root: mainRoot, rel, fallback: false };
+      return { id: repo.id, label: repo.label, path: manifestPath, root: mainRoot, rel, fallback: false };
     }
 
     const lineRepo = config.lines.repos.find((item) => item.id === repo.id);
     if (lineRepo === undefined) {
       // 这条线本来就不含该仓：主检出是正常落点，不算回退。
-      return { id: repo.id, label: repo.label, root: mainRoot, rel, fallback: false };
+      return { id: repo.id, label: repo.label, path: manifestPath, root: mainRoot, rel, fallback: false };
     }
 
     const lineRootRaw = resolve(rootCanonical, config.lines.dir, line, lineRepo.path);
     if (!isDirectory(lineRootRaw)) {
       // 线检出目录缺失：回退主检出，让注入能标 (main checkout fallback)。
-      return { id: repo.id, label: repo.label, root: mainRoot, rel, fallback: true };
+      return { id: repo.id, label: repo.label, path: manifestPath, root: mainRoot, rel, fallback: true };
     }
     const lineRoot = canonicalPath(lineRootRaw);
     return {
       id: repo.id,
       label: repo.label,
+      path: manifestPath,
       root: lineRoot,
       rel: relativeCheckout(rootCanonical, lineRoot),
       fallback: false,

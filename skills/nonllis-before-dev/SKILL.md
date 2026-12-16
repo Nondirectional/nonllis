@@ -17,9 +17,9 @@ description: "Only in projects with a .nonllis/ directory. Loads task context an
 
 先看注入的 `Tier:` 行（缺失即 `normal`）。`trivial` 走短路径：只做第 1 步与第 3 步命中的文件，不写变更边界声明。
 
-1. 读当前任务的 `.nonllis/tasks/<name>/prd.md`：需求与验收标准。这是"做什么"的唯一依据。
+1. 读当前任务的 `.nonllis/tasks/<name>/prd.md`：需求与验收标准。这是"做什么"的唯一依据。任务根不在本会话 checkout 时（注入 `Task:` 行带 `(in worktree …)`，或注入有 `Code root:` 行）：单仓从 `<Code root>` 所在 checkout 的 `.nonllis/tasks/<name>/` 读，polyrepo 任务目录恒在纪律根——都用绝对路径。
 2. 若存在 `.nonllis/tasks/<name>/design.md`：方案、模块边界、契约、取舍。这是"怎么做"的既定结论，不要自行另起方案。
-3. **按改动路径路由 spec，不要全量读。** 列出你要改的文件（已动手的用 `git diff --name-only HEAD`），对照 `.nonllis/spec/index.md` 的「按改动路由」表，**只读命中的那几份**；每份 spec 的 front matter `applies-to` 是精确 glob，表是人读版。零命中时按 index 的「零命中」段兜底。**不要为了保险把全部 spec 读一遍**——那正是路由表要消灭的固定税（本仓 spec 已约 1000 行、71KB，全读等于每个任务先付 30 分钟）。
+3. **按改动路径路由 spec，不要全量读。** 列出你要改的文件（已动手的用 `git diff --name-only HEAD`），对照 `.nonllis/spec/index.md` 的「按改动路由」表，**只读命中的那几份**；每份 spec 的 front matter `applies-to` 是精确 glob，表是人读版。零命中时按 index 的「零命中」段兜底。**不要为了保险把全部 spec 读一遍**——那正是路由表要消灭的固定税（本仓 spec 已约 1000 行、71KB，全读等于每个任务先付 30 分钟）。**单仓（无 `Line:` 行）且注入有 `Code root:` 行时**，spec 是分支作用域、权威副本在任务根 checkout：index 与命中的 spec 都从 `<Code root>/.nonllis/spec/...` 读，不要用相对 cwd 的 `.nonllis/spec/...`（那是主 checkout 的副本）；polyrepo 的 spec 恒在纪律根，不受 `Code root:` 影响。
 4. 命中的 spec 要**读到正文**——index 是指针不是目标，只读 index 等于没读。
 5. 注入里有 `Line:` 行（polyrepo 项目）：读注入的 `Spec layers:` 列出的那几层（列了但目录不存在就跳过）——`lines/<line>/index.md` 是本线业务契约，`shared/index.md` 是通用规范（编码规范、思维 guide、平台脚本手册）。两层是**分工**：无先后要求、无优先级，`lines/<line>/` 里没有的契约就是本线没有，不要用别的线的 spec 推断本线行为。平铺的 `spec/*.md` 是 legacy，仍按路由表读，只是新内容不再往那里写。任务目录在线下（`.nonllis/tasks/lines/<line>/<name>/`），别去平铺区找。
 6. 任务目录有 `research/*.md` 时一并读，里面常有前置调研的 file:line 结论。
@@ -63,11 +63,11 @@ description: "Only in projects with a .nonllis/ directory. Loads task context an
 
 多任务并存时只读当前**本会话**的 active 任务（注入的 `Task:` 行 / `nonllis_task current`；原始文件在 `.nonllis/RUNTIME/sessions/*.json`，读不到再退 `.nonllis/RUNTIME/active-task` 镜像）；不要把别的任务的产物当成约束。
 
-在 worktree 里工作时（注入的 `Checkout:` 行不是 `main`）：本 checkout 只做实现与提交，`archive` / `journal` 会被工具拒绝——那是仓库级动作，回到主 checkout 执行。
+任务根在 worktree（注入的 `Task:` 行带 `(in worktree …)`，或 `Code root:` 行与 `Checkout:` 行不一致）：实现与提交在任务根所在 checkout；若本会话 cwd 就在 worktree 里（`Checkout:` 不是 `main`），`archive` / `journal` 会被工具拒绝——那是仓库级动作，回主 checkout 执行。主仓会话持有 worktree 任务时（`Checkout: main` + `Code root:` 行）：文件操作一律用 `Code root` 下的绝对路径、git 用 `git -C <Code root>`。
 
-在 polyrepo 项目里（注入的 `Repo <id>:` 行存在）：注入的 `Repo <id>:` 行告诉你每个成员仓的分支与脏文件；`(main checkout fallback)` 表示这条线的检出目录不存在，此刻看到的是主检出——动手前先向用户确认是不是漏了 `line.sh add`。任务目录恒在纪律根，不随成员仓分支流转；派发 worker 时在 task 首行 `Active task:` 之后再加一行 `Code root: <纪律根>/lines/<line>/<repoId>`（按你要改的仓选）；行带 `(main checkout fallback)` 时线目录不存在，`Code root` 改用主检出路径 `<纪律根>/<manifest 里该仓的 path>`。
+在 polyrepo 项目里（注入的 `Repo <id>:` 行存在）：注入的 `Repo <id>:` 行告诉你每个成员仓的分支与脏文件；`(main checkout fallback)` 表示这条线的检出目录不存在，此刻看到的是主检出——动手前先向用户确认是不是漏了 `line.sh add`。任务目录恒在纪律根，不随成员仓分支流转；注入有 `Code root:` 行（任务树已绑定 `task.json.worktree_path`）时直接按行里的成员仓绝对路径派发（task 里写 `Code root: <要改的那个仓的绝对路径>`）；没有该行时按旧规则推：`Code root: <纪律根>/lines/<line>/<repoId>`，行带 `(main checkout fallback)` 时改用主检出路径 `<纪律根>/<manifest 里该仓的 path>`。
 
-项目有 `.nonllis/worktree.json` 时，worktree 的建/合/拆不要手工做：开工前 `nonllis_worktree up`（它会把任务目录搬进新 worktree 并清掉本会话指针），收口时在主 checkout `nonllis_worktree merge`，拆掉时 `nonllis_worktree down`。只读诊断用 `nonllis_worktree status`（配置/装配问题）与 `nonllis_task status`（任务与指针问题），两者回答的问题不同。
+项目有 `.nonllis/worktree.json` 时，worktree 的建/合/拆不要手工做：开工前 `nonllis_worktree up`（它会把任务目录搬进新 worktree，并把本会话指针指向那里——不用新开会话，直接 `nonllis_task start` 确认，已 `in_progress` 时幂等返回），收口时在主 checkout `nonllis_worktree merge`，拆掉时 `nonllis_worktree down`。只读诊断用 `nonllis_worktree status`（配置/装配问题）与 `nonllis_task status`（任务与指针问题），两者回答的问题不同。
 
 `up` 之前别把新任务目录提交到基线分支（提交了它就会随 worktree 出现第二份，`up` 会拒绝）；任务目录在任务分支上首次提交。任务目录里的改动：只有整体未跟踪时才被当作「正常」，一旦有文件被跟踪，目录内的新增/修改都算脏，`merge`/`down` 会拦。
 

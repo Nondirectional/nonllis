@@ -470,9 +470,21 @@ describe("polyrepo：Workspace", () => {
       };
       const views: RepoView[] = repoViewsFor(root, config, null);
       expect(views).toEqual([
-        { id: "backend", label: "后端", root: resolve(root, "backend"), rel: "backend", fallback: false },
-        { id: "frontend", label: "前端", root: resolve(root, "frontend"), rel: "frontend", fallback: false },
+        { id: "backend", label: "后端", path: "backend", root: resolve(root, "backend"), rel: "backend", fallback: false },
+        { id: "frontend", label: "前端", path: "frontend", root: resolve(root, "frontend"), rel: "frontend", fallback: false },
       ]);
+    });
+
+    it("config.root 非 '.'：path 是相对纪律根的路径（含 root 前缀）", () => {
+      const root = fakeRoot();
+      mkdirSync(join(root, "packages", "backend"), { recursive: true });
+      const config: ReposConfig = {
+        root: "packages",
+        repos: [{ id: "backend", path: "backend", label: "后端" }],
+      };
+      const views = repoViewsFor(root, config, null);
+      expect(views[0].path).toBe("packages/backend");
+      expect(views[0].root).toBe(resolve(root, "packages", "backend"));
     });
 
     it("有线且线目录存在：根在线目录下，fallback 全 false", () => {
@@ -505,7 +517,7 @@ describe("polyrepo：Workspace", () => {
         lines: linesCfg("lines", undefined, ["backend"]),
       };
       expect(repoViewsFor(root, config, "yt")).toEqual([
-        { id: "backend", label: "后端", root: resolve(root, "backend"), rel: "backend", fallback: true },
+        { id: "backend", label: "后端", path: "backend", root: resolve(root, "backend"), rel: "backend", fallback: true },
       ]);
     });
 
@@ -525,6 +537,7 @@ describe("polyrepo：Workspace", () => {
       expect(views[1]).toEqual({
         id: "frontend",
         label: "前端",
+        path: "frontend",
         root: resolve(root, "frontend"),
         rel: "frontend",
         fallback: false,

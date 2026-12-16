@@ -43,13 +43,33 @@ max-lines: 160
 - `archive` 清掉所有指向该任务的会话文件与镜像；`finish` 只清本会话；不自动删别人的指针。
 - 边界：worktree 会话的 stale 清理会往 `<repoRoot>/.nonllis/RUNTIME/` 写自己的墓碑（只写自己的 key，不改别人的）——这是「仓库级 RUNTIME + 会话级分片」的预期行为，不是越界写主 checkout 的工作树。
 
+## 任务根 vs 代码根
+
+pi 的会话 cwd 在构造时定死、没有 setter（`newSession` / `fork` 也不接受目标 cwd）——**会话 = cwd**。nonllis 不试图切 cwd，而是把「任务根」（任务目录/工件在哪）与「代码根」（实现代码在哪）分开表达：
+
+| 概念 | 来源 | 单仓 worktree（non-erp） | polyrepo 任务树（biohub） |
+|---|---|---|---|
+| 会话 cwd | pi，不可变 | 主 checkout | `lines/<line>/` |
+| 任务根 | 指针 `checkout` | worktree（`up` 后指针指过去） | 纪律根 `.nonllis/tasks/lines/<line>/`（不动） |
+| 代码根 | 注入 `Code root:` 行 | 任务根所在 checkout 的绝对路径 | `task.json.worktree_path` + 成员仓 path |
+
+- `up` 成功**不再清本会话指针**：改为 `writeOwnPointer(..., checkoutOverride = 相对 repoRoot 的 worktree 路径)`。`readActiveTask` 按 `own.checkout` 找到 worktree 里的任务目录，主仓会话继续持有任务；新开会话降为可选项。
+- 注入：任务根 ≠ 会话 checkout（单仓），或 `task.json.worktree_path` 非空且可信（polyrepo：相对、无 `..`、无反斜杠）时，`Task:` 行后、`Tier:` 行前加一行 `Code root:`：
+  - 单仓：`Code root: <任务根 checkout 绝对路径>`
+  - polyrepo：`Code root: backend=<纪律根>/<worktree_path>/<path>, frontend=…`（manifest 顺序）
+  - 两者都不成立时不出本行（注入字节不变）。
+- `start`（幂等 / 收养路径）在任务根 ≠ 会话 checkout 时返回文本同样带 `Code root:` 与一句绝对路径纪律说明（文件工具用绝对路径、git 用 `git -C <Code root>`）；不拦（pi 无法机器拦截内置工具落点）。
+- spec 是分支作用域：单仓下任务在 worktree 时 spec 的权威副本在任务根 checkout，读/写用 `<Code root>/.nonllis/spec/...`；polyrepo 的 spec 恒在纪律根，不随任务树移动。
+
 ## 错误矩阵
 
 | 场景 | 结果 |
 |---|---|
 | worktree 里 `archive` / `journal` | `ok:false` + 主 checkout 绝对路径 + 下一步；**零写盘** |
 | `archive` 时任务目录只在某个 linked worktree | `ok:false`，要求 `git merge --no-ff <branch>` 后重试；不自动搬副本 |
-| `start` 遇到已 `in_progress` 但本会话无指针 | **收养**：写指针，返回 `Adopted <name>`，不覆写 `task.json.branch` |
+| `start` 遇到已 `in_progress` 但本会话无指针 | **收养**：写指针，返回 `Adopted <name>`，不覆写 `task.json.branch`；任务根在别的 checkout 时文本带 `Code root:` 与绝对路径纪律 |
+| 主仓会话持有 worktree 任务（`up` 后常态） | 指针 `checkout` 指向 worktree，注入 `Task: (in worktree <rel>)` + `Code root: <绝对路径>`；`start` 幂等返回也带 `Code root:` |
+| polyrepo task.json 带 `worktree_path` | 注入 `Code root: <id>=<纪律根>/<worktree_path>/<path>, …`；绝对路径 / 含 `..` → 不出本行 |
 | 同一任务已被别的会话持有 | 收养成功 + `Note: also active in session <key8>` |
 | 指针目标目录在两个 checkout 都找不到 | 判 stale，清本会话指针，注入 `Stale pointer cleared`；若该任务被别的会话认领，只注入 `Stale pointer ignored: …`、不动共享镜像 |
 | 注入里的任务目录在别的 checkout | `Task:` 行追加 `(in worktree <rel>)`；在主 checkout 则写 `(in the main checkout)` |
@@ -79,7 +99,7 @@ max-lines: 160
 | `root` | 渲染后必须落在 repoRoot **之外**；绝对路径、未知占位符、空值都在校验期拒绝 |
 | `create:"hook"` | 必须有 `hooks.up`；hook 成功且 `git worktree list` 核验通过后，nonllis 才搬任务目录（顺序不可反） |
 | hook 执行 | argv 数组、不经 shell、cwd = 主 checkout、默认 timeout 600s（上限 3600）；输出各截尾 4KB；**不注入环境变量**（`pi.exec` 无 `env`，需要就用 `bash -c`） |
-| `up` | rename 任务目录（**不复制**）→ 写 `task.json.branch`（原值为空/`main`/同值时）→ 清本会话指针（任务已不在本 checkout）；拒绝 base 上已提交同名目录、非法分支名、非空路径（`force` 只清空目录，文件直接拒） |
+| `up` | rename 任务目录（**不复制**）→ 写 `task.json.branch`（原值为空/`main`/同值时）→ 本会话指针改指 worktree（checkout = 相对 repoRoot 的 worktree 路径，不再清空）；拒绝 base 上已提交同名目录、非法分支名、非空路径（`force` 只清空目录，文件直接拒） |
 | `merge` | 合流后核验任务目录回到主 checkout：缺则首行报 anomaly 且**不写指针**（写一条指向不存在目录的指针等于制造 stale）；任务目录只在 worktree 且未提交 → 合流前就拒绝 |
 | `down` | 主仓已归档 → worktree 副本的 `in_progress` 视为过期视图，放行；只报告分支现状，**不删分支**（删分支是项目脚本的保险丝）；拒绝 in_progress / 脏 / 未提交任务目录（`force` 放行）；未注册残留用 `force` 清目录 |
 | 「脏」的口径 | 任务目录**整体未跟踪**时整块忽略（up 刚搬进来的形态）；一旦目录里有任何已跟踪文件，目录内的新增/修改/删除**全部算脏**——否则 `remove --force` 会静默丢掉「已跟踪 task.json + 新增 design.md」这种半提交状态 |
@@ -111,12 +131,13 @@ await runJournal({ … }, mainWs, exec);
 ```ts
 // Wrong：手工把任务目录从主仓 mv 进 worktree（non-erp 旧 workflow 的临时对策）
 //   → 两边 task.json 分叉，靠人记住谁是最新
-// Correct：在 worktree 里 start（收养）即可，指针按 checkout 记账
-await runTaskAction({ action: "start", name }, wtWs, packageRoot, exec); // → Adopted
+// Correct：`up` 后本会话指针已指向 worktree 的任务根（不清空）；在主仓会话里 start 收养，
+// 按注入的 Code root 用绝对路径改代码（`git -C <Code root>` 做 git）
+await runTaskAction({ action: "start", name }, mainWs, packageRoot, exec); // → Started / Adopted + Code root
 ```
 
 ## 相关文件
 
 - 实现：`extensions/nonllis/workspace.ts`、`pointers.ts`、`tasks.ts`（`readActiveTask` / `locateTaskDir` / `actionStatus`）、`worktree.ts`、`worktree-config.ts`
 - 设计：`docs/design.md` §2（RUNTIME 作用域）、§3.1–3.3、§3.5（action 表）、§3.7（`nonllis_worktree`）、§5.5（hook 契约）、§9（错误矩阵）
-- 注入表现：`context.ts` 的 `Checkout:` / `Others:` 行
+- 注入表现：`context.ts` 的 `Checkout:` / `Others:` / `Code root:` 行

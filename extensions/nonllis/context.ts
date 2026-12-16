@@ -14,7 +14,7 @@
  */
 
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { dirname, join, sep } from "node:path";
+import { dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { readAllPointers } from "./pointers.ts";
 import { readActiveTask, readTaskJson, TASKS_DIR, taskDir } from "./tasks.ts";
 import type { Tier } from "./tier.ts";
@@ -81,6 +81,58 @@ export function buildWarning(lines: string[]): string {
   return ["[nonllis-warning]", ...lines].join("\n");
 }
 
+/**
+ * polyrepo 任务树的 `worktree_path` 是否可信：非空、相对、无 `..` 段、无反斜杠。
+ * task.json 是盘上文件，路径会拼进注入给模型的绝对路径——不信任其中的绝对路径与穿越段。
+ */
+function safeWorktreePath(value: unknown): string | null {
+  if (typeof value !== "string") {
+    return null;
+  }
+  const trimmed = value.trim();
+  if (trimmed === "" || isAbsolute(trimmed) || trimmed.includes("\\")) {
+    return null;
+  }
+  // 控制字符（含换行）不得进入注入行：否则盘上文件能伪造出新的注入行。
+  if (/[\u0000-\u001f]/.test(trimmed)) {
+    return null;
+  }
+  if (trimmed.split("/").some((part) => part === "..")) {
+    return null;
+  }
+  return trimmed;
+}
+
+/**
+ * `Code root:` 行（`spec/worktree.md` §任务根与代码根）：告诉模型代码实际在哪。
+ * - 单仓：任务目录不在会话 checkout 之下时，给出任务根所在 checkout 的绝对路径
+ *   （主仓会话里的 worktree 任务，或 worktree 会话里的主仓任务）；
+ * - polyrepo：task.json 的 `worktree_path`（任务树脚本写的相对纪律根路径）可信时，
+ *   按 manifest 顺序列出每个成员仓的代码根；
+ * - 任务就在会话 cwd 所在 checkout 且无 worktree_path 时返回 null（注入字节不变）。
+ */
+function buildCodeRootLine(
+  ws: Workspace,
+  taskDirPath: string | null,
+  taskCheckoutRel: string | null,
+  worktreePath: string | null,
+): string | null {
+  if (taskDirPath === null) {
+    return null;
+  }
+  if (ws.repos !== undefined) {
+    if (worktreePath === null) {
+      return null;
+    }
+    const roots = ws.repos.map((repo) => `${repo.id}=${resolve(ws.checkoutRoot, worktreePath, repo.path)}`);
+    return `Code root: ${roots.join(", ")}`;
+  }
+  if (taskCheckoutRel === null) {
+    return null;
+  }
+  return `Code root: ${join(ws.repoRoot, taskCheckoutRel)}`;
+}
+
 // ---------------------------------------------------------------------------
 // nonllis_state（每轮）
 // ---------------------------------------------------------------------------
@@ -134,6 +186,7 @@ export function buildStateSection(input: StateInput): string {
   let taskTitle: string | null = null;
   let taskDirPath: string | null = null;
   let taskTier: Tier | undefined;
+  let taskWorktreePath: string | null = null;
   if (active === null || active.stale || active.dir === null) {
     status = "no_task";
   } else {
@@ -149,6 +202,8 @@ export function buildStateSection(input: StateInput): string {
     taskTitle = read.task.title;
     taskDirPath = active.dir;
     taskTier = read.task.tier;
+    // polyrepo 任务树绑定（任务树脚本写进 task.json）：只信可信的相对路径，见 safeWorktreePath
+    taskWorktreePath = safeWorktreePath(read.task.extra?.worktree_path);
   }
 
   // Artifacts：任务目录实际存在的产物文件/目录（任务目录可能在别的 checkout）
@@ -214,6 +269,12 @@ export function buildStateSection(input: StateInput): string {
   }
   if (taskName !== null && taskTitle !== null) {
     lines.push(`Task: ${taskName} (${taskTitle})${taskWhere ?? ""}`);
+  }
+  // Code root 行（`spec/worktree.md` §任务根与代码根）：任务根 ≠ 会话 cwd 所在 checkout、
+  // 或 polyrepo 任务树绑定存在时，告诉模型代码在哪；两者都不成立时不出本行（注入字节不变）。
+  const codeRootLine = buildCodeRootLine(ws, taskDirPath, taskCheckoutRel, taskWorktreePath);
+  if (codeRootLine !== null) {
+    lines.push(codeRootLine);
   }
   // 档位行（背景见 `spec/tier.md` §注入）：只在 task.json 真的带 tier 时出现。
   // 旧任务不迁移，所以它们的注入字节与改造前逐字节一致。

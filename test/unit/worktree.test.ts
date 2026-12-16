@@ -22,7 +22,7 @@ import {
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { runWorktreeAction, type WorktreeParams } from "../../extensions/nonllis/worktree.ts";
-import { readTaskJson, writeTaskJson, type ActionResult, type TaskJson } from "../../extensions/nonllis/tasks.ts";
+import { readActiveTask, readTaskJson, runTaskAction, writeTaskJson, type ActionResult, type TaskJson } from "../../extensions/nonllis/tasks.ts";
 import { readOwnPointer } from "../../extensions/nonllis/pointers.ts";
 import { fallbackWorkspace, resolveWorkspace, type Workspace } from "../../extensions/nonllis/workspace.ts";
 import type { ExecFn } from "../../extensions/nonllis/git.ts";
@@ -202,7 +202,7 @@ async function upAndCommit(repo: Repo, name = "12-10-demo"): Promise<string> {
 }
 
 describe.skipIf(!GIT_AVAILABLE)("nonllis_worktree up", () => {
-  it("默认模式：建 worktree/分支、任务目录搬走、task.json.branch 更新、本会话指针清空", async () => {
+  it("默认模式：建 worktree/分支、任务目录搬走、task.json.branch 更新、本会话指针指向 worktree", async () => {
     const repo = makeRepo();
     writeConfig(repo.main, DEFAULT_CONFIG);
     makeTask(repo.main, "12-10-demo");
@@ -211,7 +211,8 @@ describe.skipIf(!GIT_AVAILABLE)("nonllis_worktree up", () => {
     const wt = expectedWorktree(repo, "demo");
 
     expect(text).toContain(`Worktree: ${wt}`);
-    expect(text).toContain(`cd ${wt}`);
+    expect(text).toContain(`Code root: ${wt}`);
+    expect(text).toContain("opening a separate session is optional");
     expect(text).toContain("task.json updated");
     expect(existsSync(join(wt, ".nonllis/tasks/12-10-demo/task.json"))).toBe(true);
     expect(existsSync(join(repo.main, ".nonllis/tasks/12-10-demo"))).toBe(false);
@@ -223,8 +224,34 @@ describe.skipIf(!GIT_AVAILABLE)("nonllis_worktree up", () => {
     const read = readTaskJson(join(wt, ".nonllis/tasks/12-10-demo/task.json"));
     expect(read.ok && read.task.branch).toBe("feat/demo");
 
-    // 任务已不在本 checkout：指针被写成墓碑（task=null），而不是留着一条 stale 记录
-    expect(readOwnPointer(wsFor(repo.main))?.task ?? null).toBeNull();
+    // 任务根随分支进了 worktree：本会话指针改为指向它（checkout 相对 repoRoot），不是清空
+    const own = readOwnPointer(wsFor(repo.main));
+    expect(own?.task).toBe("12-10-demo");
+    expect(own?.checkout).toBe("../repo-wt/demo");
+    // readActiveTask 按指针的 checkout 找到 worktree 里的任务目录，不是 stale
+    const active = readActiveTask(wsFor(repo.main));
+    expect(active?.stale).toBe(false);
+    expect(active?.dir).toBe(join(wt, ".nonllis", "tasks", "12-10-demo"));
+  });
+
+  it("planning 任务 up 后主仓会话 start（普通路径）→ 不覆盖 task.json.branch、文本带 Code root", async () => {
+    const repo = makeRepo();
+    writeConfig(repo.main, DEFAULT_CONFIG);
+    makeTask(repo.main, "12-10-demo", { status: "planning" });
+    okText(await runWorktreeAction({ action: "up", task: "12-10-demo" }, wsFor(repo.main), repo.exec));
+    const wt = expectedWorktree(repo, "demo");
+    const afterUp = readTaskJson(join(wt, ".nonllis/tasks/12-10-demo/task.json"));
+    expect(afterUp.ok && afterUp.task.branch).toBe("feat/demo");
+
+    const text = okText(
+      await runTaskAction({ action: "start", name: "12-10-demo" }, wsFor(repo.main), join(repo.main, "pkg"), repo.exec),
+    );
+    expect(text).toContain("Started 12-10-demo");
+    expect(text).toContain(`Code root: ${wt}`);
+    // task.json.branch 仍是 worktree 分支（不能被主 checkout 的 main 覆盖）
+    const after = readTaskJson(join(wt, ".nonllis/tasks/12-10-demo/task.json"));
+    expect(after.ok && after.task.branch).toBe("feat/demo");
+    expect(after.ok && after.task.status).toBe("in_progress");
   });
 
   it("hook 模式：项目脚本建 worktree，nonllis 核验后才搬任务目录", async () => {
@@ -533,6 +560,18 @@ describe.skipIf(!GIT_AVAILABLE)("nonllis_worktree down", () => {
     expect(error).toContain("uncommitted changes");
     expect(treeHash(join(wt, ".nonllis"))).toBe(beforeWt);
     expect(existsSync(wt)).toBe(true);
+  });
+  it("down：本会话指针正指向被拆 worktree 时清掉（不留 stale 噪音）", async () => {
+    const repo = makeRepo();
+    writeConfig(repo.main, DEFAULT_CONFIG);
+    makeTask(repo.main, "12-10-demo");
+    okText(await runWorktreeAction({ action: "up", task: "12-10-demo" }, wsFor(repo.main), repo.exec));
+    const wt = expectedWorktree(repo, "demo");
+    expect(readOwnPointer(wsFor(repo.main))?.task).toBe("12-10-demo");
+
+    okText(await runWorktreeAction({ action: "down", task: "12-10-demo", force: true }, wsFor(repo.main), repo.exec));
+    expect(existsSync(wt)).toBe(false);
+    expect(readOwnPointer(wsFor(repo.main))?.task ?? null).toBeNull();
   });
 });
 

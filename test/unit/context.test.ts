@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import {
   buildStartupSection,
   buildStateSection,
@@ -392,6 +392,25 @@ describe("worktree：startup 与 state 注入（R5）", () => {
     });
     expect(text).toContain("Task: 12-10-w (W) (in worktree ../");
     expect(text).toContain("Status: in_progress");
+    // Code root 行：任务根在 worktree 时给出绝对路径，紧跟 Task 行
+    const rows = text.split("\n");
+    const taskIdx = rows.findIndex((l) => l.startsWith("Task:"));
+    expect(rows[taskIdx + 1]).toBe(`Code root: ${wt}`);
+  });
+
+  it("state：任务就在会话 checkout → 不出 Code root 行（注入字节不变）", () => {
+    const root = makeRoot();
+    cleanedDirs.push(root);
+    writeTask(root, "12-10-here", "H", "in_progress");
+    writeSessionPointer(root, "s1", "12-10-here");
+
+    const workflow = resolveWorkflow(root, makePackageRoot(), STATUSES);
+    const text = buildStateSection({
+      ws: { checkoutRoot: root, repoRoot: root, isWorktree: false, sessionKey: "s1" },
+      workflow,
+    });
+    expect(text).toContain("Task: 12-10-here (H)");
+    expect(text).not.toContain("Code root:");
   });
 });
 
@@ -748,6 +767,48 @@ describe.skipIf(spawnSync("git", ["--version"]).status !== 0)("polyrepo：注入
     writeFileSync(join(dir, "task.json"), `${JSON.stringify(raw)}\n`, "utf8");
     const text2 = buildStateSection({ ws: polyWs(fx, { line: "hy", lineSource: "cwd" }), workflow });
     expect(text2).toContain("Others: 12-10-other (planning, main, yt)");
+  });
+
+  it("state 段：task.json.worktree_path → Code root 行按成员仓列出（不可信路径不出现）", () => {
+    const tmp = mkdtempSync(join(tmpdir(), "nonllis-test-polyctx-"));
+    cleanedDirs.push(tmp);
+    const fx = makePolyrepo(tmp);
+    const workflow = resolveWorkflow(fx.platform, polyPackageRoot(), STATUSES);
+    const name = "12-11-wt";
+    const dir = join(fx.platform, ".nonllis", "tasks", "lines", "hy", name);
+    writePolyTask(fx, dir, name, "in_progress");
+    writePolyPointer(fx, "s1", name);
+    const file = join(dir, "task.json");
+    const raw = JSON.parse(readFileSync(file, "utf8"));
+    raw.worktree_path = "lines/hy/wt/foo";
+    writeFileSync(file, `${JSON.stringify(raw)}\n`, "utf8");
+
+    const text = buildStateSection({ ws: polyWs(fx), workflow });
+    expect(text).toContain(
+      `Code root: backend=${resolve(fx.platform, "lines/hy/wt/foo/backend")}, frontend=${resolve(fx.platform, "lines/hy/wt/foo/frontend")}`,
+    );
+    const rows = text.split("\n");
+    const taskIdx = rows.findIndex((l) => l.startsWith("Task:"));
+    expect(rows[taskIdx + 1].startsWith("Code root:")).toBe(true);
+
+    // 绝对路径 / 含 .. 的 worktree_path 不可信 → 不出现 Code root 行
+    raw.worktree_path = "../evil";
+    writeFileSync(file, `${JSON.stringify(raw)}\n`, "utf8");
+    expect(buildStateSection({ ws: polyWs(fx), workflow })).not.toContain("Code root:");
+
+    raw.worktree_path = "/etc";
+    writeFileSync(file, `${JSON.stringify(raw)}\n`, "utf8");
+    expect(buildStateSection({ ws: polyWs(fx), workflow })).not.toContain("Code root:");
+
+    // 含控制字符（换行注入）→ 不可信
+    raw.worktree_path = "lines/hy/wt/foo\nStatus: no_task";
+    writeFileSync(file, `${JSON.stringify(raw)}\n`, "utf8");
+    expect(buildStateSection({ ws: polyWs(fx), workflow })).not.toContain("Code root:");
+
+    // 无 worktree_path → 不出现（既有注入字节不变）
+    delete raw.worktree_path;
+    writeFileSync(file, `${JSON.stringify(raw)}\n`, "utf8");
+    expect(buildStateSection({ ws: polyWs(fx), workflow })).not.toContain("Code root:");
   });
 
   it("注入稳定性：同一 fixture 连续两次 startup / state 字节一致", () => {

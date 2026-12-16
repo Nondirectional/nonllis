@@ -21,6 +21,7 @@ import {
   taskRootsFor,
   validatePrd,
   writePointer,
+  writeTaskJson,
   type TaskActionParams,
   type TaskJson,
 } from "../../extensions/nonllis/tasks.ts";
@@ -193,6 +194,66 @@ describe("nonllis_task full lifecycle", () => {
     const started = await runTaskAction({ action: "start", name }, s.root, s.packageRoot, gitExec);
     expect(started.ok).toBe(true);
     expect(readTask(s.root, name).branch).toBe("feat-x");
+  });
+});
+
+describe("task.json 未知顶层键透传", () => {
+  it("start / finish / archive 写盘后，项目脚本字段（worktree_path / meta.twt）原样保留", async () => {
+    const s = makeRoot();
+    cleanedDirs.push(s.root, s.packageRoot);
+    const created = await runTaskAction({ action: "create", title: "demo" }, s.root, s.packageRoot, notGitExec);
+    expect(created.ok).toBe(true);
+    const name = readActiveTask(s.root)!.name;
+    fillPrd(s.root, name);
+
+    // 模拟任务树脚本（twt.sh）向 task.json 写入的绑定字段
+    const file = taskJsonFile(s.root, name);
+    const original = JSON.parse(readFileSync(file, "utf8"));
+    original.worktree_path = "lines/hy/wt/demo";
+    original.base_branch = "DMS/HY/main";
+    original.meta = { twt: { line: "hy", backend_base: "DMS/HY/main", frontend_base: "dev/stand-alone-obio" } };
+    writeFileSync(file, `${JSON.stringify(original, null, 2)}\n`, "utf8");
+
+    const started = await runTaskAction({ action: "start", name }, s.root, s.packageRoot, notGitExec);
+    expect(started.ok).toBe(true);
+    const afterStart = JSON.parse(readFileSync(file, "utf8"));
+    expect(afterStart.worktree_path).toBe("lines/hy/wt/demo");
+    expect(afterStart.base_branch).toBe("DMS/HY/main");
+    expect(afterStart.meta).toEqual({ twt: { line: "hy", backend_base: "DMS/HY/main", frontend_base: "dev/stand-alone-obio" } });
+    // 已知字段在前，额外键按原键顺序跟在后面
+    expect(Object.keys(afterStart)).toEqual([
+      "name", "title", "status", "created_at", "completed_at", "branch", "parent", "notes",
+      "tier", "tier_base",
+      "worktree_path", "base_branch", "meta",
+    ]);
+
+    const finished = await runTaskAction({ action: "finish", name }, s.root, s.packageRoot, notGitExec);
+    expect(finished.ok).toBe(true);
+
+    const archived = await runTaskAction({ action: "archive", name }, s.root, s.packageRoot, notGitExec);
+    expect(archived.ok).toBe(true);
+    const month = `${new Date().getFullYear()}-${name.slice(0, 2)}`;
+    const archivedFile = join(s.root, ".nonllis", "tasks", "archive", month, name, "task.json");
+    const afterArchive = JSON.parse(readFileSync(archivedFile, "utf8"));
+    expect(afterArchive.worktree_path).toBe("lines/hy/wt/demo");
+    expect(afterArchive.meta.twt.line).toBe("hy");
+  });
+
+  it("无额外键：read → write 往返字节与原文一致（旧 task.json 不迁移）", async () => {
+    const s = makeRoot();
+    cleanedDirs.push(s.root, s.packageRoot);
+    const created = await runTaskAction({ action: "create", title: "demo" }, s.root, s.packageRoot, notGitExec);
+    expect(created.ok).toBe(true);
+    const name = readActiveTask(s.root)!.name;
+    const file = taskJsonFile(s.root, name);
+    const before = readFileSync(file, "utf8");
+    const read = readTaskJson(file);
+    expect(read.ok).toBe(true);
+    if (!read.ok) return;
+    expect(read.task.extra).toBeUndefined();
+    const out = join(s.root, "roundtrip.json");
+    writeTaskJson(out, read.task);
+    expect(readFileSync(out, "utf8")).toBe(before);
   });
 });
 
@@ -736,6 +797,76 @@ describe("worktree：start 收养（R3）", () => {
     expect(readTaskJson(join(wt, ".nonllis", "tasks", name, "task.json")).ok).toBe(true);
     const inWt = readTaskJson(join(wt, ".nonllis", "tasks", name, "task.json"));
     expect(inWt.ok && inWt.task.branch).toBe("main");
+  });
+
+  it("主仓会话收养 worktree 任务（无指针）→ Adopted 文本带 Code root 与绝对路径纪律说明", async () => {
+    const repo = makeWorktreeRepo({ worktrees: 1 });
+    const [wt] = repo.wts;
+    const name = await createStartedTask(repo, repo.main, "s-main", "t", "adopt-in-main");
+    // 模拟 up：任务目录搬进 worktree（main 侧删除）
+    copyTask(repo.main, wt, name);
+    rmSync(join(repo.main, ".nonllis", "tasks", name), { recursive: true, force: true });
+
+    // 新会话（无本会话指针）在主仓收养：located.checkout 指向 worktree ≠ 本会话 checkout
+    const mainWs = await workspaceOf(repo, repo.main, "s-main2");
+    const adopted = await runTaskActionRaw({ action: "start", name }, mainWs, packageRootOf(repo.main), repo.exec);
+    expect(adopted.ok).toBe(true);
+    if (adopted.ok) {
+      expect(adopted.text).toContain(`Adopted ${name}`);
+      expect(adopted.text).toContain(`Code root: ${wt}`);
+      expect(adopted.text).toContain("use absolute paths under Code root");
+      expect(adopted.text).not.toContain("start a session");
+    }
+  });
+
+  it("up 之后主仓会话 start → 幂等 Started 文本也带 Code root（指针已指向 worktree）", async () => {
+    const repo = makeWorktreeRepo({ worktrees: 1 });
+    const [wt] = repo.wts;
+    const name = await createStartedTask(repo, repo.main, "s-main", "t", "idem-in-main");
+    copyTask(repo.main, wt, name);
+    rmSync(join(repo.main, ".nonllis", "tasks", name), { recursive: true, force: true });
+    // 模拟 up 后的本会话指针：指向 worktree 里的任务根
+    const pointerDir = join(repo.main, ".nonllis", "RUNTIME", "sessions");
+    mkdirSync(pointerDir, { recursive: true });
+    writeFileSync(
+      join(pointerDir, "s-main.json"),
+      JSON.stringify({
+        task: name,
+        checkout: relativeCheckout(repo.main, wt),
+        branch: "feat/wt",
+        updated_at: "2026-12-10T00:00:00.000Z",
+      }) + "\n",
+      "utf8",
+    );
+    const mainWs = await workspaceOf(repo, repo.main, "s-main");
+    const result = await runTaskActionRaw({ action: "start", name }, mainWs, packageRootOf(repo.main), repo.exec);
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.text).toContain("already active in this session");
+      expect(result.text).toContain(`Code root: ${wt}`);
+    }
+  });
+
+  it("收养写盘也保留 task.json 未知字段（extra 透传）", async () => {
+    const repo = makeWorktreeRepo({ worktrees: 1 });
+    const [wt] = repo.wts;
+    const name = await createStartedTask(repo, repo.main, "s-main", "t", "extra-adopt");
+    copyTask(repo.main, wt, name);
+    rmSync(join(repo.main, ".nonllis", "tasks", name), { recursive: true, force: true });
+    const file = join(wt, ".nonllis", "tasks", name, "task.json");
+    const raw = JSON.parse(readFileSync(file, "utf8"));
+    raw.worktree_path = "lines/hy/wt/x";
+    raw.meta = { twt: { line: "hy" } };
+    writeFileSync(file, `${JSON.stringify(raw, null, 2)}\n`, "utf8");
+
+    // 新会话主仓收养 + 显式升档（触发 task.json 写盘）
+    const mainWs = await workspaceOf(repo, repo.main, "s-main2");
+    const adopted = await runTaskActionRaw({ action: "start", name, tier: "large" }, mainWs, packageRootOf(repo.main), repo.exec);
+    expect(adopted.ok).toBe(true);
+    const after = JSON.parse(readFileSync(file, "utf8"));
+    expect(after.worktree_path).toBe("lines/hy/wt/x");
+    expect(after.meta.twt.line).toBe("hy");
+    expect(after.tier).toBe("large");
   });
 
   it("同一任务已被别的会话持有 → 收养成功 + Note 指出对方会话", async () => {

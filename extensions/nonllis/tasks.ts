@@ -95,7 +95,30 @@ export interface TaskJson {
    * 缺省时不校验，归档行为与引入本模块前逐字节一致。见 commit-plan.ts。
    */
   commit_plan?: CommitPlan;
+  /**
+   * task.json 里 nonllis 不认识的顶层键（原键名、原顺序、原值）。
+   * 项目脚本（如任务树脚本写 worktree_path / meta）的字段：读时收集、写时原样写回，
+   * 否则 nonllis 的一次写盘（start 收养 / finish / archive）会把它们抹掉。
+   * 无额外键时不设本字段，旧 task.json 写盘字节不变。
+   */
+  extra?: Record<string, unknown>;
 }
+
+/** task.json 的已知顶层键；readTaskJson 收集 extra 时排除，写盘顺序由 writeTaskJson 固定。 */
+const KNOWN_TASK_KEYS = new Set([
+  "name",
+  "title",
+  "status",
+  "created_at",
+  "completed_at",
+  "branch",
+  "parent",
+  "notes",
+  "line",
+  "tier",
+  "tier_base",
+  "commit_plan",
+]);
 
 /** 七个 action。 */
 export type TaskAction = "create" | "start" | "finish" | "archive" | "list" | "current" | "status";
@@ -123,7 +146,7 @@ export function writeTaskJson(file: string, task: TaskJson): void {
   // 用显式字面量重建对象，保证字段顺序与 design.md §2 一致（JSON.stringify 保留插入顺序）
   // line 是可选字段：单仓（line===undefined）时一个字节都不多写，保证既有 task.json 不变；
   // polyrepo 有线时它排在 notes 之后，写盘顺序稳定。
-  const ordered = {
+  const ordered: Record<string, unknown> = {
     name: task.name,
     title: task.title,
     status: task.status,
@@ -139,6 +162,16 @@ export function writeTaskJson(file: string, task: TaskJson): void {
     ...(task.tier_base !== undefined ? { tier_base: task.tier_base } : {}),
     ...(task.commit_plan !== undefined ? { commit_plan: task.commit_plan } : {}),
   };
+  // 未知顶层键（项目脚本的字段）按原键名原顺序写回；已知字段永远在它们之前。
+  // 不与已知键冲突：readTaskJson 收集时已排除，这里再兜一层防手搓 TaskJson 覆盖固定字段。
+  if (task.extra !== undefined) {
+    for (const [key, value] of Object.entries(task.extra)) {
+      if (!Object.hasOwn(ordered, key)) {
+        // defineProperty 而非赋值：key 为 `__proto__` 时赋值会走原型 setter、该键静默丢失。
+        Object.defineProperty(ordered, key, { value, enumerable: true, writable: true, configurable: true });
+      }
+    }
+  }
   writeFileAtomic(file, `${JSON.stringify(ordered, null, 2)}\n`);
 }
 
@@ -167,6 +200,19 @@ export function readTaskJson(file: string): ReadResult {
   if (status !== "planning" && status !== "in_progress" && status !== "completed") {
     return { ok: false, problem: `${file}: unknown status ${JSON.stringify(status)}` };
   }
+  // 未知顶层键原样收集（按文件里的键顺序）：项目脚本写在 task.json 的字段不能被读一次就丢，
+  // 下次 writeTaskJson 要原样写回。空时不设 extra，保持无额外键的 task 对象形状不变。
+  // 注：JS 对象会把整数型键按数值升序提前（无法保序）；实际字段名不会是整数。
+  const extra: Record<string, unknown> = {};
+  let hasExtra = false;
+  for (const key of Object.keys(obj)) {
+    if (KNOWN_TASK_KEYS.has(key)) {
+      continue;
+    }
+    // defineProperty 而非赋值：key 为 `__proto__` 时赋值会走原型 setter、该键静默丢失。
+    Object.defineProperty(extra, key, { value: obj[key], enumerable: true, writable: true, configurable: true });
+    hasExtra = true;
+  }
   return {
     ok: true,
     task: {
@@ -186,6 +232,7 @@ export function readTaskJson(file: string): ReadResult {
       tier_base: isTier(obj.tier_base) ? obj.tier_base : undefined,
       // 提交计划：非法值（笔数不是 1..10 的整数）视为缺失 → 归档不做核对，不报错。
       commit_plan: parseCommitPlan(obj.commit_plan) ?? undefined,
+      ...(hasExtra ? { extra } : {}),
     },
   };
 }
@@ -784,6 +831,22 @@ function pointerLineOf(ws: Workspace, task: TaskJson): string | null {
   return ws.line ?? (typeof task.line === "string" ? task.line : null);
 }
 
+/**
+ * 任务根不在本会话 checkout 时的 Code root 提示（收养 / 幂等路径共用）。
+ * 返回空数组（同一 checkout）或两行：绝对路径 + 绝对路径纪律说明。
+ * 不拦（pi 会话的 cwd 不可变，内置工具落点无法由扩展拦截）——可见性 + archive 的提交核对是约束。
+ */
+function codeRootNotes(ws: Workspace, locatedCheckout: string): string[] {
+  if (locatedCheckout === checkoutRelPath(ws)) {
+    return [];
+  }
+  const codeRoot = join(ws.repoRoot, locatedCheckout);
+  return [
+    `Code root: ${codeRoot}`,
+    `Note: this session's cwd is ${ws.checkoutRoot}; use absolute paths under Code root for file tools and \`git -C ${codeRoot}\` for git. Opening a separate session there is optional.`,
+  ];
+}
+
 async function actionStart(
   params: TaskActionParams,
   ws: Workspace,
@@ -891,9 +954,16 @@ async function actionStart(
       writeTaskJson(join(dir, "task.json"), read.task);
     }
     const tierNote = read.task.tier === undefined ? "" : `\nTier: ${read.task.tier}${tierChanged ? " (updated)" : ""}`;
+    // 指针已持有任务但任务根在别的 checkout（up 之后的常态）：同样给出 Code root 提示。
+    const codeRoot = codeRootNotes(ws, located.checkout);
     return {
       ok: true,
-      text: `Started ${name}\nStatus: in_progress (already active in this session; pointer unchanged)\nBranch: ${read.task.branch ?? "n/a"}${tierNote}`,
+      text: [
+        `Started ${name}`,
+        "Status: in_progress (already active in this session; pointer unchanged)",
+        `Branch: ${read.task.branch ?? "n/a"}${tierNote}`,
+        ...codeRoot,
+      ].join("\n"),
     };
   }
   // 收养：任务已 in_progress 但本会话没有指针（典型场景：主仓 start 过，worktree 里首次进入）
@@ -917,6 +987,8 @@ async function actionStart(
     if (read.task.branch !== null && branchName !== null && read.task.branch !== branchName) {
       notes.push(`Branch note: task.json records ${read.task.branch}, this checkout is on ${branchName}.`);
     }
+    // 任务根在别的 checkout（worktree）：本会话 cwd 不变，告诉模型代码根在哪 + 绝对路径纪律。
+    notes.push(...codeRootNotes(ws, located.checkout));
     const others = readAllPointers(ws.repoRoot).filter(
       (entry) => entry.key !== ws.sessionKey && entry.pointer.task === name,
     );
@@ -960,9 +1032,14 @@ async function actionStart(
 
   // branch 记录：polyrepo 取第一个成员仓的分支；单仓沿用 checkout 根。
   // 非 git 仓库为 null（错误矩阵最后一行），不阻塞 start。
-  const branchName = ws.repos !== undefined
+  const ownBranch = ws.repos !== undefined
     ? await branch(exec, ws.repos[0].root)
     : await branch(exec, ws.checkoutRoot);
+  // 任务根在别的 checkout（worktree）时用 worktree 自己的分支（locateTaskDir 从 git worktree list 拿到）：
+  // 不能拿本会话 checkout（通常 main）的分支覆盖 task.json.branch——up 已写好，覆盖会让 status/merge 报不一致。
+  const branchName = located.checkout !== checkoutRelPath(ws)
+    ? located.branch ?? read.task.branch ?? ownBranch
+    : ownBranch;
   read.task.status = "in_progress";
   read.task.branch = branchName;
   writeTaskJson(join(dir, "task.json"), read.task);
@@ -974,6 +1051,8 @@ async function actionStart(
 
   // polyrepo 返回文本追加每仓一行分支（按 manifest 顺序）；单仓文本一字不改。
   const extra = ws.repos !== undefined ? await repoBranchLines(ws, exec) : [];
+  // 任务根在别的 checkout（worktree）时同样给出 Code root 与绝对路径纪律（与收养 / 幂等路径一致）。
+  const codeRoot = codeRootNotes(ws, located.checkout);
   return {
     ok: true,
     text: [
@@ -982,6 +1061,7 @@ async function actionStart(
       `Branch: ${branchName ?? "n/a (not a git repo)"}`,
       ...(read.task.tier !== undefined ? [`Tier: ${read.task.tier}`] : []),
       ...extra,
+      ...codeRoot,
     ].join("\n"),
   };
 }

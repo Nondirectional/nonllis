@@ -22,8 +22,7 @@ polyrepo 模式的**唯一开关**是纪律根下的 `.nonllis/repos.json`：文
 
 ## Manifest：`.nonllis/repos.json`
 
-> 已拆到 [`polyrepo-manifest.md`](./polyrepo-manifest.md)：schema、校验错误文案表（逐字契约）、读盘入口 `loadReposConfig`、启用方式（手写 / `nonllis_init` 的 `repos` 参数）。
-> 改动 `repos-config.ts` / `init.ts` / `.nonllis/repos.json` 时读那份文件；本文件其余章节引用 manifest 时只提字段名，不重复规则。
+> 已拆到 [`polyrepo-manifest.md`](./polyrepo-manifest.md)：schema、校验错误文案表（逐字契约）、读盘入口 `loadReposConfig`、启用方式（手写 / `nonllis_init` 的 `repos` 参数）。改动 `repos-config.ts` / `init.ts` / `.nonllis/repos.json` 时读那份文件；本文件其余章节引用 manifest 时只提字段名，不重复规则。
 
 ## Workspace 新字段
 
@@ -31,6 +30,7 @@ polyrepo 模式的**唯一开关**是纪律根下的 `.nonllis/repos.json`：文
 interface RepoView {
   id: string;          // manifest 里的 id
   label: string;       // manifest 的 label，缺省 = id
+  path: string;        // manifest 的 path 相对纪律根（config.root + path 规范化；任务树 Code root 拼接用）
   root: string;        // 绝对路径（canonicalPath 之后）
   rel: string;         // 相对纪律根的 posix 路径（注入与错误文案用）
   fallback: boolean;   // true = 线检出目录不存在，回退到了主检出
@@ -100,7 +100,7 @@ Workflow: package default
 
 ### state 段（每轮）
 
-- `Task:` 行的 `(in worktree X)` / `(in the main checkout)` 判定改为：任务目录在 `ws.repos` 任一根之下 → `(in <repoId>)`；否则沿用既有 checkout 判定。单仓（`repos` undefined）逻辑不变。
+- `Task:` 行的 `(in worktree X)` / `(in the main checkout)` 判定改为：任务目录在 `ws.repos` 任一根之下 → `(in <repoId>)`；否则沿用既有 checkout 判定。单仓（`repos` undefined）逻辑不变。`Code root:` 行：`task.json.worktree_path` 非空且可信（相对、无 `..`、无反斜杠/控制字符）时，在 `Task:` 之后输出 `Code root: <id>=<纪律根>/<worktree_path>/<成员仓 path>, …`（按 manifest 顺序）；无该字段 / 不可信 → 不出本行（注入字节不变）。单仓的 Code root 行见 `worktree.md` §任务根 vs 代码根。
 - `Others:` 行形态 `12-10-x (in_progress, main, hy)`：线标签来自该任务 `task.json.line`，不是本会话的线；任务无 `line` 字段时不加标签。任务在别的仓时 `(in_progress, backend)`。
 - 未定线会话（`line === null`）的 active 任务带线（`ActiveTask.line` 是字符串）→ `Status:` 之后、`Task:` 之前加一行 `Line: <line> (from active task)`——**会话身份跟随 active 任务**（prd：polyrepo-unbound-line-tasks R8）。有线会话 / 无 active / 平铺任务不出现本行（state 段字节不变）；finish 清指针后行自然消失，不引入回退语义。
 - manifest 非法 → state 段整段替换为：

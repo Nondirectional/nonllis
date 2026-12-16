@@ -49,7 +49,7 @@ git diff --name-only HEAD
 
 ## Step 2：读任务产物与规范
 
-按序读 `prd.md` → `design.md`（若有）→ `.nonllis/spec/index.md` 的 **Quality Check** 段及其指向的规范文件。index 是指针不是目标，要读到具体文件。
+按序读 `prd.md` → `design.md`（若有）→ `.nonllis/spec/index.md` 的 **Quality Check** 段及其指向的规范文件。index 是指针不是目标，要读到具体文件。注入有 `Code root:` 行时：单仓从 `<Code root>/.nonllis/tasks/<name>/` 读任务产物、从 `<Code root>/.nonllis/spec/...` 读 spec；polyrepo 任务产物与 spec 恒在纪律根。
 
 ## Step 3：跑项目自身的校验
 

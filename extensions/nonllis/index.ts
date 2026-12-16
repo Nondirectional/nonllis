@@ -314,7 +314,7 @@ export default function nonllisExtension(pi: ExtensionAPI): void {
     label: "nonllis worktree",
     description: [
       "Manage the task worktrees declared by .nonllis/worktree.json (path/branch templates + optional up/merge/down hooks).",
-      "Actions: up (create the worktree and branch, move the task dir into it, clear this session's pointer;",
+      "Actions: up (create the worktree and branch, move the task dir into it, point this session's pointer at the task in the worktree;",
       "needs hooks.up when create is \"hook\"), merge (merge the task branch into the main checkout, then point this session at the task),",
       "down (retire the worktree; refuses in_progress tasks, dirty worktrees and uncommitted task dirs unless force; never deletes the branch),",
       "status (config, worktrees, checks, anomalies).",
@@ -323,7 +323,7 @@ export default function nonllisExtension(pi: ExtensionAPI): void {
     promptSnippet: "Create/merge/tear down task worktrees",
     promptGuidelines: [
       "Use nonllis_worktree only when the project has .nonllis/worktree.json; otherwise use git directly.",
-      "Use nonllis_worktree up before starting a task that needs its own worktree, then start a session in the new worktree and run nonllis_task start there.",
+      "Use nonllis_worktree up before starting a task that needs its own worktree; this session keeps the task (the pointer moves to the worktree) — run nonllis_task start here to confirm it (idempotent when already in_progress), and edit files via the injected Code root. Opening a separate session in the worktree is optional.",
       "Run archive and journal in the main checkout after nonllis_worktree merge.",
     ],
     parameters: Type.Object({

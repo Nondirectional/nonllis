@@ -238,6 +238,7 @@ Stale pointer cleared: <name>     ← 仅当本轮清掉了失效指针
 Stale pointer ignored: <name> (its task directory lives in another checkout)  ← 镜像指向别的 checkout 的活任务时
 Status: no_task | planning | in_progress
 Task: <name> (<title>) [(in worktree <rel> | in the main checkout)]  ← no_task 时省略；任务目录在别的 checkout 时带括号注
+Code root: <绝对路径 | id=<abs>, …>   ← 任务根 ≠ 会话 checkout（单仓）或 task.json.worktree_path（polyrepo）时；紧跟 Task 行
 Others: <task> (<status>, <checkout>), …     ← 其他会话的活任务，按任务名排序，最多 3 条 +N more；无则省略
 Artifacts: prd.md, design.md, research   ← 任务目录实际存在的产物（research 为目录）
 Next: <一行下一步>               ← 来自 workflow.md 面包屑块首行
@@ -305,7 +306,7 @@ parameters: Type.Object({
 | action | 行为 | 返回 `content[0].text` |
 |---|---|---|
 | `create` | 生成 `MM-DD-slug`；目录已存在 → 错误；写 task.json(status=planning) + prd.md 模板；写本会话指针 + 镜像。polyrepo 有线时落 `tasks/lines/<line>/` | `Created .nonllis/tasks/<name>`（有线时 `tasks/lines/<line>/<name>`）+ 下一步提示（brainstorm） |
-| `start` | 校验 prd 非空壳 → status=in_progress、branch；**档位**（首次 start 推断或采纳显式 `tier`，写 `tier` + `tier_base`；已 in_progress 时只在显式传 `tier` 时升档，且不因收养而给旧 task.json 追加字段）；**提交预授权**（`commits=<n>` → `commit_plan`，已记录的笔数不可改）；写本会话指针。**收养**：status 已 `in_progress` 但本会话无指针 → 只写指针，返回 `Adopted <name>`（不覆写 task.json.branch；branch 不一致给 `Branch note:`；别人也持有 → `Note: also active in session <key8>`） | `Started <name>` / `Adopted <name>`（档位已知时加 `Tier:` 行） |
+| `start` | 校验 prd 非空壳 → status=in_progress、branch（任务根在别的 checkout 时取 worktree 自己的分支，不拿本会话 checkout 的分支覆盖 `task.json.branch`）；**档位**（首次 start 推断或采纳显式 `tier`，写 `tier` + `tier_base`；已 in_progress 时只在显式传 `tier` 时升档，且不因收养而给旧 task.json 追加字段）；**提交预授权**（`commits=<n>` → `commit_plan`，已记录的笔数不可改）；写本会话指针。**收养**：status 已 `in_progress` 但本会话无指针 → 只写指针，返回 `Adopted <name>`（不覆写 task.json.branch；branch 不一致给 `Branch note:`；别人也持有 → `Note: also active in session <key8>`）。任务根在别的 checkout 时，普通 / 收养 / 幂等三条路径的返回文本都带 `Code root:` 行与绝对路径纪律说明 | `Started <name>` / `Adopted <name>`（档位已知时加 `Tier:` 行） |
 | `finish` | 清本会话指针（写墓碑，防回退到镜像）；仅当指向 name 或省略 name | `Finished <name>` |
 | `archive` | **只在主 checkout**（`isWorktree` → 拒绝：给当前分支、主 checkout 路径，并用 `git ls-files` 区分「任务目录已提交/未提交」两种条件行）；**档位降级 → 拒绝且零写盘**；**未 squash 的 `wip:` 检查点 → 拒绝且零写盘**（要求 `git reset --soft` + 重新提交，禁用 `--amend`）；**`commit_plan` 与带 `Task: <name>` 的工作提交笔数核对**（`wip:` subject 不计入；不符 → 拒绝且零写盘，要求 `confirmCommits=true`；零匹配/查询失败 → 跳过并报告）；status=completed、completed_at；移入 `archive/YYYY-MM/`；清所有指向它的会话指针。目录只在某个 worktree → 提示先合流，不搬副本 | `Archived <name> → archive/YYYY-MM/<name>` |
 | `list` | 扫本 checkout `tasks/`，按 created_at 倒序；标 `*`（本会话）/`(session <key8>)`；有 linked worktree 时追加 `Worktrees:` 段 | 每行 `<name>  <status>  <title>` |
@@ -348,9 +349,9 @@ parameters: Type.Object({
 
 | action | 前置 | 行为 | 拒绝条件（全部零写盘） |
 |---|---|---|---|
-| `up` | 主 checkout | 建 worktree（`create:"nonllis"` 自己 `git worktree add -b`；`create:"hook"` 跑 `hooks.up` 后核验 `git worktree list`）→ **rename** 任务目录进 worktree → 写 `task.json.branch` → 清本会话指针 | 在 worktree 内；路径已注册；分支已存在；分支名过不了 `git check-ref-format`；任务目录不在本 checkout；任务目录已在别的 worktree；base 上已提交同名任务目录；目标路径非空（`force` 只放行空目录；是普通文件直接拒绝） |
+| `up` | 主 checkout | 建 worktree（`create:"nonllis"` 自己 `git worktree add -b`；`create:"hook"` 跑 `hooks.up` 后核验 `git worktree list`）→ **rename** 任务目录进 worktree → 写 `task.json.branch` → 本会话指针改指 worktree 的任务根（checkout = 相对 repoRoot 的 worktree 路径，不再清空） | 在 worktree 内；路径已注册；分支已存在；分支名过不了 `git check-ref-format`；任务目录不在本 checkout；任务目录已在别的 worktree；base 上已提交同名任务目录；目标路径非空（`force` 只放行空目录；是普通文件直接拒绝） |
 | `merge` | 主 checkout | `hooks.merge` 或 `git merge --no-ff --no-edit <branch>` → 核验任务目录回到主 checkout（缺则首行报 anomaly，**不写指针**）→ 目录在时把本会话指针指向该任务 | 在 worktree 内；无该 worktree；注册了但目录不在盘上；task 非 `in_progress`；worktree 有未提交改动（`allow_dirty` 放行）；任务目录只在 worktree 且未提交到分支；主 checkout 处于合并中间态（`MERGE_HEAD`） |
-| `down` | 主 checkout | `hooks.down` 或 `git worktree remove --force` + `prune` → 核验目录消失 → 报告分支是否还在（**nonllis 不删分支**）。主仓已归档时视 worktree 副本的 `in_progress` 为过期视图，照常放行 | 在 worktree 内；task `in_progress`（`force` 放行；已归档不算）；worktree 有未提交改动（`force`；任务目录**整体未跟踪**时才忽略，一旦目录里有跟踪文件，新增/修改/删除全算脏）；任务目录在 worktree 里未提交（`force`）；未注册残留（`force` 清目录） |
+| `down` | 主 checkout | `hooks.down` 或 `git worktree remove --force` + `prune` → 核验目录消失 → 报告分支是否还在（**nonllis 不删分支**）；本会话指针正指向被拆 worktree 时清掉。主仓已归档时视 worktree 副本的 `in_progress` 为过期视图，照常放行 | 在 worktree 内；task `in_progress`（`force` 放行；已归档不算）；worktree 有未提交改动（`force`；任务目录**整体未跟踪**时才忽略，一旦目录里有跟踪文件，新增/修改/删除全算脏）；任务目录在 worktree 里未提交（`force`）；未注册残留（`force` 清目录） |
 | `status` | 任意 checkout（只读） | `config:` / `worktrees:` / `checks:` / `anomalies:` 四段：配置摘要、每个 worktree 的分支/脏文件/持有任务；checks 含分支与 `task.json` 一致性、未提交任务目录、**hook 命令是否可执行**、同内容双副本（合流后未拆除）；anomalies 含路径缺失、未注册路径、内容不同的双副本、worktree 内的会话指针 | — |
 
 **配置**（`worktree-config.ts`，校验错误文案即契约）：
@@ -475,8 +476,8 @@ parameters: Type.Object({
 3. Persist everything — research, decisions, and lessons go into task files or `spec/`; conversations get compacted, files don't.
 4. One task at a time — finish or archive the active task before starting another.
 5. Capture learnings — run `nonllis-update-spec` before the work commit, so the deposits travel with the code.
-6. Repo-level actions live in the main checkout — in a git worktree you implement and commit only; `archive` and `journal` are refused there by the tools. Check the injected `Checkout:` line to know where you are.
-7. Worktree lifecycle is a tool, not a ritual — when `.nonllis/worktree.json` exists, `nonllis_worktree up|merge|down` owns branch/worktree creation, the task-dir move and teardown. Never copy a task directory between checkouts by hand; `nonllis_worktree status` explains a half-built state. Keep a new task dir uncommitted until `up` has moved it — committing it on the base branch makes `up` refuse (the new worktree would get a second copy).
+6. Repo-level actions live in the main checkout — in a git worktree you implement and commit only; `archive` and `journal` are refused there by the tools. Check the injected `Checkout:` line to know where you are. The task root and the code root are separate: when the injected `Code root:` line appears (a worktree task held by a main-checkout session, or a polyrepo task tree via `task.json.worktree_path`), use absolute paths under it for file tools and `git -C <Code root>` for git — the session cwd never changes.
+7. Worktree lifecycle is a tool, not a ritual — when `.nonllis/worktree.json` exists, `nonllis_worktree up|merge|down` owns branch/worktree creation, the task-dir move and teardown. `up` keeps this session's pointer and points it at the task in the worktree (no new session needed — `nonllis_task start` confirms it, idempotent when already in_progress); read specs and edit files through the injected `Code root:`. Never copy a task directory between checkouts by hand; `nonllis_worktree status` explains a half-built state. Keep a new task dir uncommitted until `up` has moved it — committing it on the base branch makes `up` refuse (the new worktree would get a second copy).
 
 ## Phase Index
 
@@ -538,7 +539,7 @@ Implementation allowed. Branch on the injected `Tier:` line (missing = `normal`)
 - `trivial`: no design.md, no independent reviewer dispatch. Implement, run the project's full lint/typecheck/test yourself, then review the diff line by line and record that review in the journal.
 - `normal`: dispatch worker via acp_delegate with the Active task prefix and file paths; whoever implements runs the checks, and `reviewer` goes out only on a threshold hit (see Sub-agent dispatch) — otherwise self-check and record it in the journal. Load nonllis-before-dev before editing code yourself and nonllis-check after.
 - `large`: as `normal`, plus ship slice by slice per `## Plan`, verifying each slice before moving on.
-Tiers may only be raised, never lowered. When done: load nonllis-update-spec, then execute the plan pre-authorized at prd approval (commit 1: implementation + task artifacts + spec deposits, body carrying `Task: <name>`), and run /nonllis-finish, which archives, journals and makes the close-out commit. Do NOT ask for a second approval — the gate already happened. In a worktree, finish means: commit the work here, then merge into the main checkout (`nonllis_worktree merge` when worktree.json exists, else `git merge --no-ff`), then archive + journal + close-out commit there — the tools refuse archive/journal here.
+Tiers may only be raised, never lowered. When done: load nonllis-update-spec, then execute the plan pre-authorized at prd approval (commit 1: implementation + task artifacts + spec deposits, body carrying `Task: <name>`), and run /nonllis-finish, which archives, journals and makes the close-out commit. Do NOT ask for a second approval — the gate already happened. Finish means: commit the work on the task branch, then merge into the main checkout (`nonllis_worktree merge` when worktree.json exists, else `git merge --no-ff`), then archive + journal + close-out commit there — the tools refuse archive/journal in a worktree checkout. When the session runs in the main checkout while the task lives in a worktree, `merge` brings the task dir back and the pointer follows; edit files via the injected `Code root:` in the meantime.
 [/workflow-state:in_progress]
 ```
 

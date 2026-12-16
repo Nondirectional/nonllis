@@ -558,9 +558,13 @@ async function actionUp(
     branchLine = `Branch: ${plan.branch} (task.json still says ${read.task.branch}; left untouched)`;
   }
 
-  // --- 本会话指针：任务已不在本 checkout，留着只会下一轮变成 stale 噪音 ---
-  clearOwnPointer(ws, name);
-  reports.push("This session's pointer was cleared — the task now lives in the worktree.");
+  // --- 本会话指针：改为指向 worktree 里的任务根，不清空 ---
+  // 会话 cwd 固定在主 checkout（pi 会话的 cwd 不可变），任务根却随分支进了 worktree；
+  // 指针的 checkout 字段就是「任务根在哪」的权威来源——留着它，主仓会话继续持有任务，
+  // readActiveTask 按指针找到 worktree 里的目录，注入随之显示 Task: (in worktree …) 与 Code root。
+  const checkoutRel = relativeCheckout(ws.repoRoot, plan.path);
+  writeOwnPointer(ws, name, plan.branch, checkoutRel);
+  reports.push(`This session's pointer now points at the task in the worktree (${checkoutRel}).`);
 
   return {
     ok: true,
@@ -569,7 +573,9 @@ async function actionUp(
       `Worktree: ${plan.path}`,
       branchLine,
       ...reports,
-      `Next: cd ${plan.path} && start a session there, then nonllis_task start (it adopts the task).`,
+      `Code root: ${plan.path}`,
+      `Note: this session's cwd stays in the main checkout — use absolute paths under the Code root for file tools and \`git -C ${plan.path}\` for git.`,
+      `Next: nonllis_task start confirms the task in this session (idempotent when already in_progress); opening a separate session is optional (cd ${plan.path} && pi).`,
     ].join("\n"),
   };
 }
@@ -854,6 +860,20 @@ async function actionDown(
       ? `Branch: ${entry.branch ?? plan.branch} still exists (not deleted by nonllis)`
       : `Branch: ${entry.branch ?? plan.branch} no longer exists`,
   );
+
+  // 本会话指针若正指向被拆掉的 worktree（up 后直接 down force 放弃任务）→ 清掉，
+  // 否则下一轮注入会出 "Stale pointer cleared"、status 报 pointer target missing 的噪音。
+  const own = readOwnPointer(ws);
+  if (
+    own !== null &&
+    own.task === name &&
+    own.checkout !== null &&
+    own.checkout !== "." &&
+    canonicalPath(join(ws.repoRoot, own.checkout)) === canonicalPath(plan.path)
+  ) {
+    clearOwnPointer(ws, name);
+    reports.push("This session's pointer pointed at the removed worktree and was cleared.");
+  }
 
   return {
     ok: true,
