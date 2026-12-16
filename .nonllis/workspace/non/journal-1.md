@@ -978,3 +978,39 @@ nonllis_worktree 接管 worktree 管理：worktree.json 新增 members/slots/env
 
 - biohub-platform 另开任务：新增 `.nonllis/worktree.json`（members [backend, frontend] + root/branch 模板 + steps.up = frontend pnpm install）、删 `scripts/twt.sh`、改 workflow.local.md 三处 / task-worktree-parallel.md spec / AGENTS.md、清遗留任务树 `lines/yt/wt/dms-destroy-audit-merged-per-batch`
 - 冒烟验证（biohub hy 线）：create → start → up → 改一行提交 → merge → archive + journal → down
+
+
+## Session 23: 让 pi 与 Codex CLI 共享 nonllis 工作流
+<!-- nonllis:session 23 -->
+
+**Date**: 2026-12-17
+**Task**: 12-16-codex-cli
+**Branch**: `main`
+
+### Summary
+
+交付本地 Codex 插件，复用 pi 的四个工具和工作流，支持显式接续同一任务及既有项目免迁移使用。
+
+### Decisions
+
+- 两端共享工具、注入和任务定位逻辑。Codex 通过 Hook 与 MCP 独立核验线程、轮次、目录和客户线，保留纯 pi 的共享镜像行为。
+- Codex 技能采用带插件命名空间的入口。构建只接收客户线变量名，发行配置沿用宿主审批策略。
+- 同名任务归属不明时拒写。归档与工作树清理绑定实际任务，保留其他线指针和清理脚本写入的扩展字段。
+- dispatch: worker=3(~5m36s,~5m36s,~8m11s) reviewer=4(~5m54s,~6m48s,~4m13s,~1m50s)
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `a6e4b0c` | feat(codex): 让 pi 与 Codex CLI 共享 nonllis 工作流 |
+
+### Testing
+
+- [OK] npm run typecheck、npm test 通过，24 个文件共 599 项。git diff --check 及独立评审复验通过。
+- [OK] Node 20.19.5 与 24.11.1 构建并验证 Codex CLI 0.172.0。以隔离 HOME、临时仓及回环模拟模型服务测试安装、技能加载、恢复、自动压缩、分叉、归档日志和卸载。
+- [OK] 干净副本离线 npm ci、自定义 CUSTOMER_LINE 构建及 CLI 完整流程通过。另验 pi RPC 注册、卸载后 pi 扩展读回日志、临时 Git worktree 与多仓夹具。
+- [OK] 归档核对提交计划 1/1。未使用真实外部模型或交互式 TUI，未修改用户全局配置。
+
+### Status
+
+[OK] **Completed**
