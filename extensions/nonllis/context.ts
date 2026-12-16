@@ -135,6 +135,8 @@ export interface WorktreeEnvInput {
 }
 
 export interface StateInput {
+  /** 未核对当前轮次的宿主只能观察 stale，不能在注入时清理指针。 */
+  readOnly?: boolean;
   /** 一次会话的工作区视图（checkout 根 + 主 checkout 根 + sessionKey）。 */
   ws: Workspace;
   /** 已解析的 workflow（来自 resolveWorkflow）。 */
@@ -193,9 +195,10 @@ export function buildStateSection(input: StateInput): string {
     ]);
   }
 
-  const active = readActiveTask(ws);
+  const active = readActiveTask(ws, { readOnly: input.readOnly });
+  if (active?.conflict) return buildWarning([active.conflict]);
 
-  // 指针 stale：readActiveTask 已删掉指针，这里把这件事说给模型听（design.md §9），
+  // 只读模式保留失效指针，避免 Hook 在工具核对目录和客户线之前改变项目，
   // 状态按 no_task 继续，不算损坏
   const staleCleared = active !== null && active.stale ? active.name : null;
   // 指针失效但任务其实活在别的 checkout（worktree）→ 只在本 checkout 视为无任务，不谎称已清理
@@ -276,7 +279,7 @@ export function buildStateSection(input: StateInput): string {
   }
   if (staleCleared !== null) {
     lines.push(
-      staleShared
+      input.readOnly ? `Stale pointer ignored: ${staleCleared} (read-only snapshot)` : staleShared
         ? `Stale pointer ignored: ${staleCleared} (its task directory lives in another checkout)`
         : `Stale pointer cleared: ${staleCleared}`,
     );

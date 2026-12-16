@@ -1,0 +1,52 @@
+/** 独立于 pi 的 stdio 服务。连接可复用，每次调用都从协议元数据重新确定线程和工作区。 */
+import { Server } from "@modelcontextprotocol/sdk/server/index.js";
+import { CallToolRequestSchema, ListToolsRequestSchema, type Tool } from "@modelcontextprotocol/sdk/types.js";
+import type { TSchema } from "typebox";
+import { Value } from "typebox/value";
+import { executeTool, toolDefinitions } from "../extensions/nonllis/tools.ts";
+import { bind, checkInit, mcpTurn, recordTurn, verifyTurn, type Host } from "./session.ts";
+
+// MCP 会直接收到未经 pi schema 校验的 JSON。所有层级都拒绝协议未声明的参数。
+function closedSchema(schema: object): Tool["inputSchema"] {
+  return JSON.parse(JSON.stringify(schema), (_key, value) => {
+    if (value?.type === "object") value.additionalProperties = false;
+    return value;
+  });
+}
+
+const tools: Tool[] = toolDefinitions.map(({ name, description, inputSchema }) => ({
+  name, description: name === "nonllis_init" ? "Initialize nonllis in this Codex working directory. Existing files are preserved. Pass repos and optional lines for polyrepo." : description,
+  inputSchema: closedSchema(inputSchema),
+}));
+
+export function createServer(host: Host) {
+  const server = new Server({ name: "nonllis", version: "0.1.0" }, { capabilities: { tools: {} } });
+  server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools }));
+  server.setRequestHandler(CallToolRequestSchema, async ({ params }, { signal }) => {
+    try {
+      const { name, arguments: args = {} } = params;
+      const tool = tools.find((item) => item.name === name);
+      if (!tool || !Value.Check(tool.inputSchema as TSchema, args)) {
+        throw new Error(`Unknown tool or invalid arguments for ${name}. Check the input schema.`);
+      }
+      const turn = mcpTurn(params._meta);
+      const bound = await bind(host.cwd, turn.key, host.env);
+      verifyTurn(host.dataDir, turn, bound);
+      if (!bound.ws && name !== "nonllis_init") throw new Error("No .nonllis directory. Run nonllis_init first.");
+      if (name === "nonllis_init") await checkInit(bound, turn.key, args, host.env);
+      signal.throwIfAborted();
+      const result = await executeTool(name, args, { ...bound, packageRoot: host.packageRoot, signal });
+      if (!result.ok) throw new Error(result.error);
+      if (name === "nonllis_init") {
+        const after = await bind(host.cwd, turn.key, host.env);
+        verifyTurn(host.dataDir, turn, bound);
+        recordTurn(host.dataDir, turn, after);
+      }
+      const text = name === "nonllis_init" ? result.text.replace(/^The extension activates .*$/m, "Codex will refresh the project state on the next prompt.") : result.text;
+      return { content: [{ type: "text", text }] };
+    } catch (error) {
+      return { isError: true, content: [{ type: "text", text: error instanceof Error ? error.message : String(error) }] };
+    }
+  });
+  return server;
+}

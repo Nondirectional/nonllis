@@ -409,3 +409,59 @@ describe.skipIf(!GIT_AVAILABLE)("polyrepo 任务树", () => {
     expect(await err(await runWorktreeAction({ action: "up", task: "12-16-x" }, ws, fx.exec))).toContain("repos.json is missing");
   });
 });
+
+describe.skipIf(!GIT_AVAILABLE)("客户线共享任务名", () => {
+  it("另一条线归档不能放行本线进行中的 down，跨线归档也不能作为拆树目标", async () => {
+    const scene = await setup();
+    const { ws, fx } = scene;
+    const name = await createTask(scene);
+    await ok(await runWorktreeAction({ action: "up", task: name }, ws, fx.exec));
+    const dot = join(fx.platform, ".nonllis");
+    const archived = join(dot, "tasks/archive/2026-12", name);
+    mkdirSync(archived, { recursive: true });
+    writeFileSync(join(archived, "task.json"), JSON.stringify({ name, title: "yt", line: "yt", status: "completed" }));
+    const before = treeHash(dot);
+    expect(await err(await runWorktreeAction({ action: "down", task: name }, ws, fx.exec))).toContain("in_progress");
+    expect(treeHash(dot)).toEqual(before);
+    expect(existsSync(scene.camp("demo"))).toBe(true);
+    rmSync(archived, { recursive: true });
+    renameSync(scene.taskDir(name), archived);
+    const other = { ...ws, line: "yt" };
+    const after = treeHash(dot);
+    await err(await runWorktreeAction({ action: "down", task: name, force: true }, other, fx.exec));
+    expect(treeHash(dot)).toEqual(after);
+    expect(existsSync(scene.camp("demo"))).toBe(true);
+  });
+
+  it("同名的其他任务树状态不能注入、覆盖或删除", async () => {
+    const scene = await setup();
+    const { fx, ws } = scene;
+    const name = await createTask(scene);
+    const { writeWorktreeState } = await import("../../extensions/nonllis/provision.ts");
+    const { collectInjectionExtras } = await import("../../extensions/nonllis/runtime.ts");
+    writeWorktreeState(ws.repoRoot, { task: name, slug: "demo", path: "lines/yt/wt/demo", branch: "wt/yt/demo", project: "other" });
+    const dot = join(fx.platform, ".nonllis");
+    const before = treeHash(dot);
+    expect((await collectInjectionExtras(ws, fx.exec)).worktreeEnv).toBeUndefined();
+    for (const action of ["up", "down"] as const) {
+      await err(await runWorktreeAction({ action, task: name, force: true }, ws, fx.exec));
+      expect(treeHash(dot)).toEqual(before);
+    }
+  });
+});
+
+it.skipIf(!GIT_AVAILABLE)("解绑保留 steps.down 写入的扩展字段", async () => {
+  const scene = await setup();
+  const name = await createTask(scene);
+  const file = join(scene.taskDir(name), "task.json");
+  const script = join(scene.fx.platform, "cleanup.cjs");
+  writeFileSync(script, `const fs = require('node:fs'); const file = process.argv[2];
+    const data = JSON.parse(fs.readFileSync(file)); data.meta = { cleaned: true }; fs.writeFileSync(file, JSON.stringify(data));`);
+  const step = { name: "cleanup", command: [process.execPath, script, file], timeout_seconds: 10 };
+  writeFileSync(join(scene.fx.platform, ".nonllis/worktree.json"), JSON.stringify({ ...POLY_CONFIG, steps: { down: [step] } }));
+  await ok(await runWorktreeAction({ action: "up", task: name }, scene.ws, scene.fx.exec));
+  await ok(await runWorktreeAction({ action: "down", task: name, force: true }, scene.ws, scene.fx.exec));
+  const task = JSON.parse(readFileSync(file, "utf8"));
+  expect(task.meta).toEqual({ cleaned: true });
+  expect(task.worktree_path).toBeUndefined();
+});

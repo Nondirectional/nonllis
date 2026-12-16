@@ -3,7 +3,7 @@ applies-to:
   - extensions/nonllis/task-name.ts
   - test/unit/tasks.test.ts
   - extensions/nonllis/tasks.ts
-  - extensions/nonllis/index.ts
+  - extensions/nonllis/tools.ts
 read-when: 改动 buildDirName / slugify / stripDatePrefix，或 nonllis_task 的 slug 参数 schema
 max-lines: 120
 ---
@@ -47,7 +47,7 @@ max-lines: 120
 
 两层防线缺一不可：
 
-1. **契约层**：`index.ts` 的 `slug` 参数描述写明「不含日期，`MM-DD-` 前缀由工具自动加」。让模型第一次就传对。
+1. **契约层**：`tools.ts` 的 `slug` 参数描述写明「不含日期，`MM-DD-` 前缀由工具自动加」。让模型第一次就传对。
 2. **代码层**：`stripDatePrefix` 对显式 slug 剥前缀。模型传错也不产出畸形目录。
 
 只做 1 = 换个模型/换个措辞就可能复发；只做 2 = 模型每次都在传「错」的值，靠兜底掩盖。
@@ -84,7 +84,7 @@ nonllis 的工具是给模型调用的，**凡是代码会自动补全/包装的
 
 ## 相关文件
 
-- 实现：`extensions/nonllis/tasks.ts`（`slugify` / `stripDatePrefix` / `buildDirName`）、`extensions/nonllis/index.ts`（`nonllis_task` 参数 schema）
+- 实现：`extensions/nonllis/tasks.ts`（`slugify` / `stripDatePrefix` / `buildDirName`）、`extensions/nonllis/tools.ts`（`nonllis_task` 参数 schema）
 - 反推 slug（worktree 用，单层、不循环）：`extensions/nonllis/worktree-config.ts` `DATE_PREFIX_RE` / `slugForTask`——语义是「任务名恒只有一个前缀」，**不要**与 `stripDatePrefix` 合并成一个正则
 - 测试：`test/unit/tasks.test.ts` "nonllis_task create specifics"
 - 设计：`docs/design.md` §2 目录名规则、§3.5 action 表

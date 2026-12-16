@@ -1,6 +1,8 @@
 ---
 applies-to:
   - extensions/nonllis/index.ts
+  - extensions/nonllis/runtime.ts
+  - codex/session.ts
   - test/unit/index.test.ts
   - extensions/nonllis/git.ts
   - extensions/nonllis/workspace.ts
@@ -16,7 +18,7 @@ max-lines: 120
 > 从 `polyrepo.md` 拆出（任务 12-14-spec-layering）。它是所有跨仓 git 查询的单一注入点，被 `git.ts` / `workspace.ts` / `tasks.ts` / `worktree.ts` / `journal.ts` 共用，所以单独成文件——不这么做，改 `git.ts` 的人得读完 300 行 polyrepo 才能找到这 20 行。
 
 ## ExecFn 适配器契约（index.ts `makeExecFn`）
-task 12-11-fix-exec-cwd-override 的教训。上面「逐仓尝试」与注入 `Repo:` 行、doctor `repos:` 段、`start` 记录的 branch 全部依赖同一件事：**`exec` 真的在调用方指定的目录里跑**。整个扩展只有 `index.ts` 的 `makeExecFn` 一处把 `pi.exec` 包成 `ExecFn`，它是所有跨仓查询的单一注入点，语义是：
+task 12-11-fix-exec-cwd-override 的教训。上面「逐仓尝试」与注入 `Repo:` 行、doctor `repos:` 段、`start` 记录的 branch 全部依赖同一件事：**`exec` 真的在调用方指定的目录里跑**。pi 在 `index.ts` 的 `makeExecFn` 包装 `pi.exec`，Codex 在 `codex/session.ts` 的 `makeExec` 包装 Node `execFile`。两端遵守同一契约。
 
 - **per-call `cwd` 优先**：调用方传了 `opts.cwd` 就用它的，这是指令不是建议；
 - 没传才回落到**会话 cwd**（`ctx.cwd`）。不要交给 pi 自己兜底——pi 的缺省是**扩展加载时**的目录，比工具调用现场的 `ctx.cwd` 旧；

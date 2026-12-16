@@ -69,6 +69,8 @@ max-lines: 200
 - 删：`down` 成功后（含「worktree 已不在、顺手清」的幂等路径）。
 - 注入行（state 段，`Code root:` 之后、`Tier:` 之前）：`Worktree env: slot=2 ports=pg:5434,api:8082 project=erp-wt-foo env=deploy/.env`——字段固定顺序，缺省跳过，全空不出行（无数据时注入字节不变）。
 
+polyrepo 的状态文件在所有客户线之间共享文件名，读取前须核对 `task` 与 `task.json.worktree_path`。绑定不符时跳过环境注入，拒绝覆盖、合流和清理。`planPoly` 解析唯一目标后沿用同一份任务和路径。`down` 只有在该目标本身已归档时才可按归档处理，其他线的同名归档不能跳过 `in_progress` 守卫。`force` 不跳过归属核对。`steps.down` 执行后须重读目标文件并复核绑定，保留项目脚本追加的字段。
+
 ## `Specs to read:` 行
 
 - 采集时机：每轮 `before_agent_start`，**有活动任务才做**。
@@ -138,5 +140,5 @@ non-erp 的 `wt_up.py`（775 行）里与项目无关的部分——算端口、
 
 ## 相关文件
 
-- 实现：`provision.ts`（slot / env / steps / 状态文件）、`spec-routing.ts`（front matter / 匹配 / 采集）、`worktree-config.ts`（schema）、`worktree.ts`（编排 + polyrepo）、`context.ts` + `index.ts`（注入）
+- 实现：`provision.ts`（slot / env / steps / 状态文件）、`spec-routing.ts`（front matter / 匹配 / 采集）、`worktree-config.ts`（schema）、`worktree.ts`（编排 + polyrepo）、`context.ts` + `runtime.ts`（注入）
 - 母文件：[`worktree.md`](./worktree.md)（checkout 根 / 指针 / hook 契约）

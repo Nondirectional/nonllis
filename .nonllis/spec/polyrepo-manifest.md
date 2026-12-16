@@ -58,6 +58,8 @@ max-lines: 200
 | `lines.dir` 规范化后落在纪律根之外 | 必须落在纪律根之内 | `repos.json: "lines.dir" must resolve inside the discipline root` |
 | `lines.repos[<i>].path` 落在线目录之外 | 必须落在 `<lines.dir>/<line>` 之内 | `repos.json: lines.repos[<i>].path must resolve inside the line directory` |
 
+父目录和子路径必须从同一个规范根解析。macOS 的 `/var` 可经符号链接指向 `/private/var`。用 `isInside(base, resolve(base, path))`，混用原始路径和 `realpath` 会把合法成员仓误判为越界。回归见 `test/unit/repos-config.test.ts`。
+
 所有相对路径字段拒绝反斜杠（归入既有两类错误，不另设文案）；`lines.dir` 在校验期规范化为 posix 相对路径。
 
 读盘入口 `loadReposConfig(disciplineRoot): ReposConfigResult`，与 `loadWorktreeConfig` 同形。缺文件时 `missing:true`，文案 `no .nonllis/repos.json in <disciplineRoot> (single-repo mode)`；JSON 损坏文案 `repos.json is not valid JSON: <msg>`。**解析失败不抛异常**，由调用方降级：注入里出 `[nonllis-warning]`，工具返回 `{ok:false, error}`。

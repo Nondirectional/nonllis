@@ -15,6 +15,7 @@ max-lines: 80
 
 | 你要改什么 | 必读 |
 |---|---|
+| `codex/`、`test/codex/`、共享 `runtime.ts` 和 `tools.ts` | [`codex-cli.md`](./codex-cli.md)（线程身份、Hook 与 MCP 的目录和轮次校验、构建与真实 CLI 回归） |
 | `extensions/nonllis/index.ts` 的 `makeExecFn`，或任何 git 查询 / 新增 exec 调用点 | [`polyrepo-execfn.md`](./polyrepo-execfn.md)（per-call `cwd` 优先、所有 `exec(` 显式传 `cwd`、改适配器后必走 `test/unit/index.test.ts` 整链路） |
 | `.nonllis/repos.json` 的 schema / 校验文案 / `nonllis_init` 的 `repos` 参数 | [`polyrepo-manifest.md`](./polyrepo-manifest.md) |
 | Workspace 解析 / 注入行形态 / 任务根候选序 / 指针 / doctor 的 `repos:` 段 / journal 跨仓 oid | [`polyrepo.md`](./polyrepo.md)（总览 + 这些章节；manifest 与 ExecFn 已拆出） |

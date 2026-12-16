@@ -253,10 +253,9 @@ describe("spec 分层：按改动路径路由的实际效果", () => {
     });
   });
 
-  it("只改 index.ts → 命中 execfn 与 task-dir（它同时承载 makeExecFn 与工具 schema）", () => {
-    // index.ts 有两个身份：exec 适配器 + nonllis_task 的参数 schema（slug 的描述在 task-dir.md 约束）。
-    // 路由到两份是对的；若将来只想改 makeExecFn，读 execfn 那份就够——task-dir 由你按 read-when 自行判断。
-    expect(routeSpecs(["extensions/nonllis/index.ts"])).toEqual(["polyrepo-execfn.md", "task-dir.md"]);
+  it("pi 入口保留执行器，共享工具模块承载 slug 参数契约", () => {
+    expect(routeSpecs(["extensions/nonllis/index.ts"])).toEqual(["polyrepo-execfn.md"]);
+    expect(routeSpecs(["extensions/nonllis/tools.ts"])).toEqual(["codex-cli.md", "task-dir.md"]);
   });
 
   it("只改 init.ts 的 repos 参数 → 只命中 polyrepo-manifest", () => {

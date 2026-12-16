@@ -109,8 +109,9 @@ export function validateReposConfig(
     return { ok: false, error: 'repos.json: "root" must be a non-empty relative path' };
   }
   const root = rootValue;
+  // macOS 的 /var 与 /private/var 可指向同一目录。父子路径必须从同一规范根解析。
   const base = canonicalRoot(disciplineRoot);
-  if (!isInside(base, resolve(disciplineRoot, root))) {
+  if (!isInside(base, resolve(base, root))) {
     return { ok: false, error: 'repos.json: "root" must resolve inside the discipline root' };
   }
 
@@ -133,7 +134,7 @@ export function validateReposConfig(
     declaredIds.add(id);
 
     const path = row.path;
-    if (!isNonEmptyRelative(path) || !isInside(base, resolve(disciplineRoot, root, path))) {
+    if (!isNonEmptyRelative(path) || !isInside(base, resolve(base, root, path))) {
       return { ok: false, error: `repos.json: repos[${i}].path must resolve inside the discipline root` };
     }
 
@@ -153,13 +154,13 @@ export function validateReposConfig(
       return { ok: false, error: 'repos.json: "lines.dir" must be a non-empty relative path' };
     }
     // lines.dir 也必须落在纪律根之内，否则线容器本身跑到外面，线内检出会脱离纪律根。
-    if (!isInside(base, resolve(disciplineRoot, linesObj.dir))) {
+    if (!isInside(base, resolve(base, linesObj.dir))) {
       return { ok: false, error: 'repos.json: "lines.dir" must resolve inside the discipline root' };
     }
     // 运行期不再容错（resolveLine 的 cwd 分支不做 ./ 与尾斜杠归一），靠校验期规范化：
     // relative 会消掉 './' 与尾 '/'，再统一成 posix 分隔符写回 config.lines.dir。
     // 上面已通过 isInside，所以结果绝不会是绝对路径。
-    const dir = relative(disciplineRoot, resolve(disciplineRoot, linesObj.dir)).split("\\").join("/");
+    const dir = relative(base, resolve(base, linesObj.dir)).split("\\").join("/");
 
     // env 可选：非字符串就忽略，不进规范化对象。
     const env = typeof linesObj.env === "string" ? linesObj.env : undefined;
@@ -184,8 +185,8 @@ export function validateReposConfig(
       }
       // 基准是每个可能的线目录 <lines.dir>/<line>，所以用占位线名 "x" 代替真实线：
       // 要求 <lines.dir>/x/<path> 仍落在 <lines.dir>/x（线目录）之内，挡住 ../backend 逃出线目录。
-      const linesBase = resolve(disciplineRoot, linesObj.dir, "x");
-      if (!isInside(linesBase, resolve(disciplineRoot, linesObj.dir, "x", path))) {
+      const linesBase = resolve(base, linesObj.dir, "x");
+      if (!isInside(linesBase, resolve(base, linesObj.dir, "x", path))) {
         return { ok: false, error: `repos.json: lines.repos[${i}].path must resolve inside the line directory` };
       }
       linesRepos.push({ id, path });

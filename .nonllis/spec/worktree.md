@@ -39,8 +39,10 @@ max-lines: 160
 
 - `checkout` 是**相对 `repoRoot`** 的路径（主 checkout 为 `"."`；worktree 通常形如 `../<repo>-wt/<slug>`，`..` 是正常值）。读取时只拒绝绝对路径与反斜杠，其余原样使用。
 - 读取链：本会话文件 → `active-task` 镜像 →（worktree 时）本 checkout 镜像。
+- Codex 使用 `cx-` 加线程 ID 的完整 SHA-256 小写十六进制摘要，pi 沿用原键。镜像指向其他会话持有的任务时，若读取方或任一持有者为 Codex，按无任务处理，须显式指定名称接管。纯 pi 与无持有者的旧镜像保持原有行为。见 [Codex CLI](./codex-cli.md)。
 - `task: null` 是**墓碑**：本会话已清空，禁止再回退到镜像（否则 `finish` 后会继承别的会话刚写的任务）。
-- `archive` 清掉所有指向该任务的会话文件与镜像；`finish` 只清本会话；不自动删别人的指针。
+- `archive` 清掉指向该任务的会话文件与镜像，保留其他客户线仍有同名活动目录的会话文件。`finish` 只清本会话。
+- Codex Hook 的只读快照不会写墓碑或删除镜像。失效指针清理由工作区校验通过的工具调用处理。
 - 边界：worktree 会话的 stale 清理会往 `<repoRoot>/.nonllis/RUNTIME/` 写自己的墓碑（只写自己的 key，不改别人的）——这是「仓库级 RUNTIME + 会话级分片」的预期行为，不是越界写主 checkout 的工作树。
 
 ## 任务根 vs 代码根

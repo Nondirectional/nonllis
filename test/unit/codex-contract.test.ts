@@ -1,0 +1,354 @@
+/**
+ * 共享层契约测试：tools.ts 的参数 schema / 执行入口，runtime.ts 的注入渲染，
+ * 以及 pi 适配层与共享层同源（description、参数、注入文本、初始化结果）。
+ */
+
+import { afterEach, describe, expect, it } from "vitest";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import nonllisExtension, {
+  collectInjectionExtras,
+  findRoot,
+  makeExecFn,
+} from "../../extensions/nonllis/index.ts";
+import { findRoot as runtimeFindRoot, renderStartup, renderState } from "../../extensions/nonllis/runtime.ts";
+import { executeTool, toolDefinitions, toolParameters } from "../../extensions/nonllis/tools.ts";
+import type { ExecFn } from "../../extensions/nonllis/git.ts";
+import { fallbackWorkspace, resolvePolyWorkspace, sanitizeSessionKey } from "../../extensions/nonllis/workspace.ts";
+
+const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
+
+const cleanedDirs: string[] = [];
+afterEach(() => {
+  while (cleanedDirs.length > 0) {
+    rmSync(cleanedDirs.pop()!, { recursive: true, force: true });
+  }
+});
+
+/** 建一个临时目录（真实路径，避免 macOS /tmp 符号链接造成路径比较差异）。 */
+function makeTempDir(prefix: string): string {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), prefix)));
+  cleanedDirs.push(dir);
+  return dir;
+}
+
+/** 所有 git 查询失败的 exec：非 git 目录下验证降级路径（不抛、返回占位）。 */
+const failingExec: ExecFn = async () => ({
+  stdout: "",
+  stderr: "not a git repository",
+  code: 1,
+  killed: false,
+});
+
+/** 最小 mock pi：收集注册的工具与事件 handler，exec 接到给定执行器。 */
+function makeMockPi(exec: ExecFn = failingExec): {
+  pi: ExtensionAPI;
+  tools: any[];
+  handlers: Record<string, any>;
+} {
+  const tools: any[] = [];
+  const handlers: Record<string, any> = {};
+  const pi = {
+    on: (event: string, handler: any) => {
+      handlers[event] = handler;
+    },
+    registerTool: (tool: any) => tools.push(tool),
+    registerCommand: () => {},
+    registerFlag: () => {},
+    registerShortcut: () => {},
+    exec: (command: string, args: string[], opts?: { cwd?: string; timeout?: number; signal?: AbortSignal }) =>
+      exec(command, args, opts),
+  } as unknown as ExtensionAPI;
+  return { pi, tools, handlers };
+}
+
+/** 写一份最小 journal 骨架（journal-1.md + index.md），供 journal 工具链路使用。 */
+function writeJournalSkeleton(root: string): void {
+  const dir = join(root, ".nonllis", "workspace", "non");
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(
+    join(dir, "journal-1.md"),
+    "# Journal - non (Part 1)\n\n> AI development session journal\n> Started: 2026-12-11\n\n---\n\n",
+    "utf8",
+  );
+  writeFileSync(
+    join(dir, "index.md"),
+    [
+      "# Workspace Index - non", "", "> Journal tracking for AI development sessions.", "", "---", "",
+      "## Current Status", "", "<!-- @@@auto:current-status -->",
+      "- **Active File**: `journal-1.md`", "- **Total Sessions**: 0", "- **Last Active**: -",
+      "<!-- @@@/auto:current-status -->", "", "---", "", "## Active Documents", "",
+      "<!-- @@@auto:active-documents -->", "| File | Lines | Status |", "|------|-------|--------|",
+      "| `journal-1.md` | ~7 | Active |", "<!-- @@@/auto:active-documents -->", "", "---", "",
+      "## Session History", "", "<!-- @@@auto:session-history -->",
+      "| # | Date | Title | Commits | Branch |", "|---|------|-------|---------|--------|",
+      "<!-- @@@/auto:session-history -->", "", "---", "", "## Notes", "",
+      "- Sessions are appended to journal files", "",
+    ].join("\n"),
+    "utf8",
+  );
+}
+
+describe("工具定义与 pi 注册（参数枚举与必填项一致性）", () => {
+  it("toolDefinitions 是四个纯 JSON Schema 定义", () => {
+    expect(toolDefinitions.map((item) => item.name).sort()).toEqual([
+      "nonllis_init",
+      "nonllis_journal",
+      "nonllis_task",
+      "nonllis_worktree",
+    ]);
+    for (const definition of toolDefinitions) {
+      expect(definition.description.length).toBeGreaterThan(0);
+      // inputSchema 必须是可 JSON 序列化的纯对象（MCP 协议要求）
+      expect(JSON.parse(JSON.stringify(definition.inputSchema))).toEqual(definition.inputSchema);
+    }
+
+    const byName = new Map(toolDefinitions.map((item) => [item.name, item.inputSchema as any]));
+    const task = byName.get("nonllis_task")!;
+    expect(task.type).toBe("object");
+    expect(task.required).toEqual(["action"]);
+    expect(task.properties.action).toEqual({
+      type: "string",
+      enum: ["create", "start", "finish", "archive", "list", "current", "status"],
+    });
+    expect(task.properties.tier.anyOf).toEqual([
+      { const: "trivial", type: "string" },
+      { const: "normal", type: "string" },
+      { const: "large", type: "string" },
+    ]);
+
+    const journal = byName.get("nonllis_journal")!;
+    expect(journal.required).toEqual(["title", "summary"]);
+
+    const worktree = byName.get("nonllis_worktree")!;
+    expect(worktree.required).toEqual(["action"]);
+    expect(worktree.properties.action).toEqual({
+      type: "string",
+      enum: ["up", "merge", "down", "status"],
+    });
+
+    const init = byName.get("nonllis_init")!;
+    expect(init.type).toBe("object");
+    expect(init.required).toBeUndefined();
+    expect(Object.keys(init.properties).sort()).toEqual(["lines", "repos"]);
+  });
+
+  it("pi 注册的工具 description / parameters 与 toolDefinitions 同源", async () => {
+    const dir = makeTempDir("nonllis-codex-contract-reg-");
+    mkdirSync(join(dir, ".nonllis"), { recursive: true });
+    const { pi, tools, handlers } = makeMockPi();
+    nonllisExtension(pi);
+    await handlers["session_start"](
+      {},
+      { cwd: dir, sessionManager: { getSessionId: () => "sess-reg" } },
+    );
+    expect(tools.map((tool) => tool.name).sort()).toEqual([
+      "nonllis_init",
+      "nonllis_journal",
+      "nonllis_task",
+      "nonllis_worktree",
+    ]);
+    for (const definition of toolDefinitions) {
+      const tool = tools.find((item) => item.name === definition.name);
+      expect(tool, definition.name).toBeDefined();
+      expect(tool.description).toBe(definition.description);
+      expect(JSON.parse(JSON.stringify(tool.parameters))).toEqual(definition.inputSchema);
+    }
+    // 参数 schema 导出与 toolDefinitions 指向同一对象
+    for (const definition of toolDefinitions) {
+      expect((toolParameters as Record<string, unknown>)[definition.name]).toBe(definition.inputSchema);
+    }
+  });
+});
+
+describe("executeTool 分发与拒绝条件", () => {
+  it("nonllis_init 在未初始化目录可用，且与 pi 工具结果逐字一致", async () => {
+    const directDir = makeTempDir("nonllis-codex-contract-init-");
+    const direct = await executeTool("nonllis_init", {}, {
+      ws: null,
+      cwd: directDir,
+      exec: failingExec,
+      packageRoot: REPO_ROOT,
+    });
+    expect(direct.ok).toBe(true);
+    if (!direct.ok) return;
+    expect(direct.text).toContain("AGENTS.md: created");
+    expect(direct.text).toContain("no /reload needed.");
+    expect(direct.text).not.toContain("Repos:");
+    expect(existsSync(join(directDir, ".nonllis", "spec", "index.md"))).toBe(true);
+
+    const piDir = makeTempDir("nonllis-codex-contract-init-pi-");
+    const { pi, tools, handlers } = makeMockPi();
+    nonllisExtension(pi);
+    await handlers["session_start"]({}, { cwd: piDir });
+    const initTool = tools.find((tool) => tool.name === "nonllis_init");
+    expect(initTool).toBeDefined();
+    const piResult = await initTool.execute(
+      "call-1",
+      {},
+      new AbortController().signal,
+      undefined,
+      { cwd: piDir },
+    );
+    expect(piResult.isError).toBeUndefined();
+    expect(piResult.content[0].text).toBe(direct.text);
+  });
+
+  it("nonllis_init 的 lines 依赖 repos：参数层拒绝且零写盘", async () => {
+    const dir = makeTempDir("nonllis-codex-contract-lines-");
+    const result = await executeTool("nonllis_init", { lines: { dir: "lines" } }, {
+      ws: null,
+      cwd: dir,
+      exec: failingExec,
+      packageRoot: REPO_ROOT,
+    });
+    expect(result).toEqual({
+      ok: false,
+      error: "`lines` requires `repos` — declare the member repos first.",
+    });
+    expect(existsSync(join(dir, ".nonllis"))).toBe(false);
+  });
+
+  it("ws 为 null 时三个项目工具都返回未初始化错误", async () => {
+    const dir = makeTempDir("nonllis-codex-contract-guard-");
+    for (const name of ["nonllis_task", "nonllis_journal", "nonllis_worktree"]) {
+      const result = await executeTool(name, { action: "list" }, {
+        ws: null,
+        cwd: dir,
+        exec: failingExec,
+        packageRoot: REPO_ROOT,
+      });
+      expect(result, name).toEqual({
+        ok: false,
+        error: "nonllis is not active in this project (no .nonllis/ directory).",
+      });
+    }
+  });
+
+  it("nonllis_task / nonllis_journal / nonllis_worktree 经共享入口调用既有业务逻辑", async () => {
+    const taskDir = makeTempDir("nonllis-codex-contract-task-");
+    const taskResult = await executeTool(
+      "nonllis_task",
+      { action: "create", title: "共享工具", tier: "normal" },
+      {
+        ws: fallbackWorkspace(taskDir, "sess-a"),
+        cwd: taskDir,
+        exec: failingExec,
+        packageRoot: REPO_ROOT,
+      },
+    );
+    expect(taskResult.ok).toBe(true);
+    if (taskResult.ok) {
+      const match = /^Created \.nonllis\/tasks\/([^\n]+)$/m.exec(taskResult.text);
+      expect(match).not.toBeNull();
+      const created = JSON.parse(
+        readFileSync(join(taskDir, ".nonllis", "tasks", match![1], "task.json"), "utf8"),
+      );
+      expect(created.title).toBe("共享工具");
+      expect(created.tier).toBe("normal");
+    }
+
+    const journalDir = makeTempDir("nonllis-codex-contract-journal-");
+    writeJournalSkeleton(journalDir);
+    const journalResult = await executeTool(
+      "nonllis_journal",
+      { title: "记录", summary: "摘要", task: undefined },
+      {
+        ws: fallbackWorkspace(journalDir, "sess-b"),
+        cwd: journalDir,
+        exec: failingExec,
+        packageRoot: REPO_ROOT,
+      },
+    );
+    expect(journalResult.ok).toBe(true);
+    if (journalResult.ok) {
+      expect(journalResult.text).toContain("Recorded session 1");
+    }
+
+    const worktreeDir = makeTempDir("nonllis-codex-contract-wt-");
+    const baseWs = fallbackWorkspace(worktreeDir, "sess-c");
+    const worktreeResult = await executeTool(
+      "nonllis_worktree",
+      { action: "up" },
+      {
+        ws: { ...baseWs, isWorktree: true },
+        cwd: worktreeDir,
+        exec: failingExec,
+        packageRoot: REPO_ROOT,
+      },
+    );
+    expect(worktreeResult).toEqual({
+      ok: false,
+      error: `up must run in the main checkout: ${baseWs.repoRoot}`,
+    });
+
+    const unknown = await executeTool("nonllis_unknown", {}, {
+      ws: null,
+      cwd: taskDir,
+      exec: failingExec,
+      packageRoot: REPO_ROOT,
+    });
+    expect(unknown.ok).toBe(false);
+  });
+});
+
+describe("runtime 共享注入与 pi 适配同源", () => {
+  it("findRoot 从 index 再导出且与 runtime 为同一函数", () => {
+    expect(findRoot).toBe(runtimeFindRoot);
+    expect(typeof collectInjectionExtras).toBe("function");
+  });
+
+  it("pi 的 before_agent_start 注入与 renderState / renderStartup 逐字节一致", async () => {
+    const dir = makeTempDir("nonllis-codex-contract-runtime-");
+    mkdirSync(join(dir, ".nonllis"), { recursive: true });
+    const { pi, handlers } = makeMockPi();
+    nonllisExtension(pi);
+    await handlers["session_start"](
+      {},
+      { cwd: dir, sessionManager: { getSessionId: () => "sess-runtime" } },
+    );
+
+    const sections: Record<string, unknown> = {};
+    await handlers["before_agent_start"](
+      { systemPromptOptions: { sections } },
+      { cwd: dir },
+    );
+
+    const ws = await resolvePolyWorkspace(
+      failingExec,
+      dir,
+      dir,
+      sanitizeSessionKey("sess-runtime"),
+      process.env,
+    );
+    expect(sections.nonllis_state).toBe(await renderState(ws, failingExec, REPO_ROOT));
+    expect(sections.nonllis_startup).toBe(await renderStartup(ws, failingExec, REPO_ROOT));
+    expect(String(sections.nonllis_state)).toContain("Status: no_task");
+    expect(String(sections.nonllis_startup)).toContain("Checkout: main");
+    // 同一状态重复渲染字节一致
+    expect(await renderState(ws, failingExec, REPO_ROOT)).toBe(sections.nonllis_state);
+
+    // 第二轮不再注入 startup，但 state 仍然刷新
+    const secondSections: Record<string, unknown> = {};
+    await handlers["before_agent_start"](
+      { systemPromptOptions: { sections: secondSections } },
+      { cwd: dir },
+    );
+    expect(secondSections.nonllis_startup).toBeUndefined();
+    expect(secondSections.nonllis_state).toBe(sections.nonllis_state);
+  });
+
+  it("makeExecFn 仍按调用方 cwd 优先（pi 适配保留原契约）", async () => {
+    const calls: Array<{ cwd?: string }> = [];
+    const piExec = (async (_command: string, _args: string[], options?: { cwd?: string }) => {
+      calls.push({ cwd: options?.cwd });
+      return { stdout: "", stderr: "", code: 0, killed: false, truncated: false };
+    }) as unknown as ExtensionAPI["exec"];
+    const exec = makeExecFn(piExec, "/session/root");
+    await exec("git", ["show"], { cwd: "/session/root/member" });
+    expect(calls[0].cwd).toBe("/session/root/member");
+  });
+});

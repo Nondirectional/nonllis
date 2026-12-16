@@ -1,0 +1,40 @@
+/** Hook 的返回值作为 developer 消息累积。每轮明确覆盖旧状态，压缩后即使没有新输入也能恢复。 */
+import { renderStartup, renderState } from "../extensions/nonllis/runtime.ts";
+import { bind, recordTurn, sessionKey, turnId, type Host } from "./session.ts";
+
+const latest = "Current nonllis snapshot. Supersedes all earlier task state, including inherited or resumed history.";
+const mapping = "Map /nonllis-* references to $nonllis:nonllis-* skills. Use Codex agents for host-specific delegation. Keep lifecycle tools in the main thread. If required independent review is unavailable, report it as pending.";
+
+function bounded(text: string): string {
+  // 避免大量旧窗口或超长项目覆盖文件把当前任务与下一步挤出上下文。
+  const trimmed = text.replace(/^Others: .{600,}$/gm, (line) => `${line.slice(0, 580)}… (see nonllis_task list)`);
+  if (trimmed.length <= 10000) return trimmed;
+  return `${trimmed.slice(0, 8500)}\n[nonllis-warning] Long snapshot. Read the full workflow and project overrides before acting.\n${trimmed.slice(-1200)}`;
+}
+
+export async function runHook(event: Record<string, unknown>, host: Host) {
+  try {
+    const name = event.hook_event_name;
+    if (name !== "SessionStart" && name !== "UserPromptSubmit") return {};
+    const key = sessionKey(event.session_id);
+    const bound = await bind(event.cwd, key, host.env);
+    const { ws, exec } = bound;
+    if (name === "UserPromptSubmit") {
+      // 即使没有项目，也要让本轮的显式 init 能验证目标目录。
+      recordTurn(host.dataDir, { key, turn: turnId(event.turn_id) }, bound);
+    }
+    if (!ws) return {};
+    const parts: string[] = [];
+    if (name === "SessionStart") parts.push(await renderStartup(ws, exec, host.packageRoot));
+    if (name === "UserPromptSubmit" || event.source === "compact") {
+      parts.push(latest, await renderState(ws, exec, host.packageRoot, { readOnly: true }), mapping);
+    }
+    return { hookSpecificOutput: { hookEventName: name, additionalContext: bounded(parts.join("\n")) } };
+  } catch (error) {
+    const systemMessage = `nonllis: ${error instanceof Error ? error.message : String(error)}`;
+    return { systemMessage, hookSpecificOutput: {
+      hookEventName: event.hook_event_name,
+      additionalContext: `${latest} [nonllis-warning] Cannot verify this workspace. Resolve the warning before editing.`,
+    } };
+  }
+}

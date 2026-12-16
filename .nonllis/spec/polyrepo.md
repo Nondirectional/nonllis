@@ -119,9 +119,9 @@ Fix or remove .nonllis/repos.json — until then nonllis runs in single-repo mod
 
 ## 任务目录契约
 
-- 任务根候选序（纯函数 `taskRootsFor(ws)`）：有线 → `[tasks/lines/<line>, tasks]`；未定线（`line === null`）→ `[tasks, tasks/lines/<l1>, …]`——平铺第一（`create` 落点不变），线目录按名排序、过线名白名单（未定线会话可操作**所有线**的任务）；单仓（`line === undefined`）→ `[tasks]`，字节不变。`create` 只写第一个候选（未定线落平铺，`task.json` 无 `line` 键、指针 `line: null`）；所有查找（`locateTaskDir`、`collectWorkspaceTasks`、`journal` 的 `resolveTaskDir`）按序探，取第一个存在。
-- 同名冲突：任两个候选根下**目录都存在**（不论 task.json 是否可读）→ `start`/`archive`/`finish` 拒绝并列两条路径；`list` / `status` 报 anomaly。`readActiveTask` 取第一个存在的目录（不报错）。拒绝文案：`task <name> exists in both <rel1>/<name> and <rel2>/<name>; remove or rename one`；anomaly 文案：`duplicate task dir: <name> in <rel1> and <rel2>`——rels 按候选序：有线时逐字节等于旧形态 `in tasks/lines/<line> and tasks`，未定线的平铺-线 / 跨线同名是新形态。`create` 的查重范围 = 全部候选根（未定线跨平铺+所有线目录，撞名加 `-2` / 显式 slug 报 conflict）。
-- `archive/YYYY-MM/` 全局唯一，**不按线分**。
+- 任务根候选序（纯函数 `taskRootsFor(ws)`）：有线 → `[tasks/lines/<line>, tasks]`；未定线（`line === null`）→ `[tasks, tasks/lines/<l1>, …]`——平铺第一（`create` 落点不变），线目录按名排序、过线名白名单（未定线会话可操作**所有线**的任务）；单仓（`line === undefined`）→ `[tasks]`，字节不变。`create` 只写第一个候选（未定线落平铺，`task.json` 无 `line` 键、指针 `line: null`）；查找按序探。`resolveTaskTarget` 要求命中唯一活动目录，`journal` 与 polyrepo 工作树仅在没有活动目录时回退到最新同名归档。声明线、目录线、会话线、自有指针线冲突时拒写。归档回退仍须核对指针线。
+- 同名冲突：任两个候选根下**目录都存在**（不论 task.json 是否可读）→ `start`/`archive`/`finish` 拒绝并列两条路径；`list` / `status` 报 anomaly。`readActiveTask` 在当前线与原指针线有同名任务时返回冲突并保留指针。pi 仍可只读查看仅在原线存在的任务，写入前须回原线。拒绝文案：`task <name> exists in both <rel1>/<name> and <rel2>/<name>; remove or rename one`；anomaly 文案：`duplicate task dir: <name> in <rel1> and <rel2>`——rels 按候选序：有线时逐字节等于旧形态 `in tasks/lines/<line> and tasks`，未定线的平铺-线 / 跨线同名是新形态。`create` 的查重范围 = 全部候选根（未定线跨平铺+所有线目录，撞名加 `-2` / 显式 slug 报 conflict）。
+- `archive/YYYY-MM/` 全局唯一，**不按线分**。归档前从线目录补齐旧任务缺失的 `line`，归档后仍有同名活动目录的其他线保留指针。见 [Codex CLI](./codex-cli.md)。
 - **工具只管会话 cwd 所在的项目**（`nonllis_task` 没有 `cwd` / `root` 参数，`Workspace` 由 `ctx.cwd` 解析）。在 A 项目的会话里 `bash cd B && …` 只是子进程切目录，工具看到的根仍是 A——`create` 会把任务建到 A，而 `write` 到 B 的路径会成功，结果是**两个仓各半份任务**（2026-12-14 实际发生过：prd 落在 biohub，task.json 落在 nonllis，`start` 读到的是 nonllis 的模板）。要操作另一个项目就在那个项目目录开新会话；跨项目的 prd 先写进目标项目的任务目录并在文首写明接手步骤，不要给工具加 `cwd` 参数——那会鼓励在错误的根下写盘。
 - `create` 在有线时给 `task.json` 追加 `"line": "<line>"`（`notes` 之后；仅 polyrepo 且有线时写，单仓字节不变）；`TaskJson` 追加可选 `line?: string`。
 - `list` 条目在线目录下时 status 后加 ` [line]`；anomaly 行紧跟 `(active: …)` 之后。
@@ -130,7 +130,7 @@ Fix or remove .nonllis/repos.json — until then nonllis runs in single-repo mod
 
 ## 指针契约
 
-`SessionPointer` 追加可选 `line?: string | null`、`cwd?: string | null`（cwd 相对纪律根；绝对路径 → null）。`writeOwnPointer(ws, task, branch, checkoutOverride?, extra?)`——既有调用点不传 `extra` 行为不变。`start`（含收养）写指针的 `line`：有线写**会话线**（既有行为）；未定线写任务的 `task.json.line`（建档时写入的 authoritative 线；平铺任务无该键 → null）——后续轮次 `readActiveTask` 与 doctor 的指针候选序都用这个值。`readActiveTask` 候选目录顺序：
+`SessionPointer` 追加可选 `line?: string | null`、`cwd?: string | null`（cwd 相对纪律根；绝对路径 → null）。`writeOwnPointer(ws, task, branch, checkoutOverride?, extra?)`——既有调用点不传 `extra` 行为不变。`start`（含收养）写指针的 `line`：有线写**会话线**（既有行为）；未定线取实际命中的线目录，平铺任务回退到 `task.json.line` 或 null——后续轮次 `readActiveTask` 与 doctor 的指针候选序都用这个值。`readActiveTask` 候选目录顺序：
 
 1. `taskDirsFor(ws, own.task)`（当前会话的候选根：有线=当前线+平铺；未定线=平铺+全部线目录）；
 2. 指针带 `line` 且 ≠ `ws.line` → `tasks/lines/<pointer.line>/<task>`；
@@ -138,7 +138,7 @@ Fix or remove .nonllis/repos.json — until then nonllis runs in single-repo mod
 
 `readActiveTask` 返回的 `ActiveTask.line`：命中目录所在的线（`tasks/lines/<line>/` 下为该线名；平铺 / stale 为 `null`）。供 doctor 与测试判断任务归属。
 
-旧 4 字段文件读出两字段为 null；新指针字段写盘顺序稳定。
+旧 4 字段文件读出两字段为 null。幂等 `start` 在目录唯一时为自有旧指针补线，保留分支、时间与镜像。跨线同名且仍有无法归属的旧指针时，归档前拒写。
 
 ## doctor（`nonllis_task status`）
 

@@ -1,10 +1,10 @@
 {
   "name": "nonllis",
   "version": "0.1.0",
-  "description": "个人工程工作流：每轮状态注入 + 任务目录 + spec 索引 + journal（pi coding agent 专用）",
+  "description": "pi 与 Codex CLI 共享的工程工作流，管理任务、规范、工作树和日志",
   "type": "module",
   "license": "MIT",
-  "keywords": ["pi-package", "pi-extension"],
+  "keywords": ["pi-package", "pi-extension", "codex-plugin"],
   "pi": {
     "extensions": ["./extensions/nonllis/index.ts"],
     "skills": ["./skills"],
@@ -17,10 +17,17 @@
   "engines": { "node": ">=20" },
   "scripts": {
     "test": "vitest run",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "build:codex": "node codex/build.mjs",
+    "test:codex": "node test/codex/cli.mjs"
   },
   "devDependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "esbuild": "^0.28.2",
     "typescript": "^5.7",
     "vitest": "^3"
+  },
+  "dependencies": {
+    "typebox": "^1.4.9"
   }
 }

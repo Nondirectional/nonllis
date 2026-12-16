@@ -26,7 +26,9 @@ import type { ExecFn } from "./git.ts";
 import {
   clearOwnPointer,
   clearPointersForTask,
+  fillPointerLine,
   readAllPointers,
+  readSessionPointer,
   readLegacyPointer,
   readOwnPointer,
   writeLegacyPointer,
@@ -257,6 +259,8 @@ export interface ActiveTask {
   stale: boolean;
   /** stale 的指针是否其实指向别的 checkout 里的活任务（此时不清理共享镜像）。 */
   sharedElsewhere?: boolean;
+  /** 任务仍可能存在于其他线，此时不得清理指针或显示另一条线的任务。 */
+  conflict?: string;
   /** 指针来源：本会话文件 / repo 镜像 / checkout 本地镜像 */
   source: "session" | "legacy" | "legacy-checkout";
   /** 解析到的任务目录（绝对路径）；stale 时为 null。 */
@@ -274,15 +278,26 @@ export interface ActiveTask {
  * worktree 支持：任务目录可能只存在于 worktree（指针由那边的会话写入），因此先看本 checkout，
  * 再看指针记录的 checkout——不能因为「主仓里没有这个目录」就把别人的活任务当成 stale。
  */
-export function readActiveTask(ws: Workspace): ActiveTask | null {
+export function readActiveTask(ws: Workspace, { readOnly = false } = {}): ActiveTask | null {
   const own = readOwnPointer(ws);
   if (own === null || own.task === null) {
     return null;
   }
   // M3：指针内容本身非法（如 `../x`）同样视为 stale——不能拿它去拼路径探测存在性
   if (!isValidTaskName(own.task)) {
-    clearOwnPointer(ws, own.task);
+    if (!readOnly) clearOwnPointer(ws, own.task);
     return { name: own.task, stale: true, source: own.source, dir: null, checkout: own.checkout, line: null };
+  }
+  if (ws.line !== undefined && own.source === "session") {
+    // 旧 pi 会话允许只读查看原线的唯一任务。当前线或平铺存在同名目录时不能回退。
+    // 写入入口始终按真实工作区核验，不使用这条只读兼容路径。
+    const fallback = ws.line && own.line && isValidLineName(own.line) && ws.line !== own.line &&
+      !taskDirsFor(ws, own.task).some((dir) => existsSync(dir)) &&
+      existsSync(join(ws.checkoutRoot, TASKS_DIR, "lines", own.line, own.task));
+    const target = resolveTaskTarget(fallback ? { ...ws, line: own.line } : ws, own.task);
+    if (!target.ok) {
+      return { name: own.task, stale: true, conflict: target.error, source: own.source, dir: null, checkout: own.checkout, line: own.line };
+    }
   }
   // 候选序（spec/polyrepo.md §指针契约）：
   // 1) 当前会话的候选根（有线=线目录 → 平铺；未定线=平铺 → 全部线目录）；
@@ -292,7 +307,7 @@ export function readActiveTask(ws: Workspace): ActiveTask | null {
     dir: join(candidate.root, own.task!),
     line: candidate.line,
   }));
-  if (typeof own.line === "string" && own.line !== "" && own.line !== ws.line) {
+  if (typeof own.line === "string" && isValidLineName(own.line) && own.line !== ws.line) {
     candidates.push({
       dir: join(ws.checkoutRoot, TASKS_DIR, "lines", own.line, own.task!),
       line: own.line,
@@ -313,7 +328,7 @@ export function readActiveTask(ws: Workspace): ActiveTask | null {
     const sharedElsewhere =
       own.source !== "session" &&
       readAllPointers(ws.repoRoot).some((entry) => entry.pointer.task === own.task);
-    if (!sharedElsewhere) {
+    if (!readOnly && !sharedElsewhere) {
       clearOwnPointer(ws, own.task);
     }
     return { name: own.task, stale: true, sharedElsewhere, source: own.source, dir: null, checkout: own.checkout, line: null };
@@ -457,6 +472,65 @@ function findTaskDir(ws: Workspace, name: string): FindTaskDirResult {
   }
   const hit = found[0];
   return hit.unreadable ? { dir: hit.dir, rel: hit.rel, unreadable: true } : { dir: hit.dir, rel: hit.rel };
+}
+
+/** 活动目录和归档目录都可能跨线同名。工作树和日志必须先确定唯一对象，再读状态或写盘。 */
+export function resolveTaskTarget(ws: Workspace, name: string, includeArchive = false):
+  | { ok: true; dir: string | null; line: string | null; archived: boolean }
+  | { ok: false; error: string } {
+  if (!isValidTaskName(name)) return { ok: false, error: "invalid task name" };
+  const found = findTaskDir(ws, name);
+  if (found && "conflict" in found) {
+    return { ok: false, error: duplicateTaskError(name, found.conflict.map(stripUnreadableTag)) };
+  }
+  let dir = found?.dir ?? null;
+  if (dir === null && includeArchive) {
+    const archive = join(ws.checkoutRoot, TASKS_DIR, "archive");
+    if (existsSync(archive)) {
+      try {
+        for (const month of readdirSync(archive).sort().reverse()) {
+          const candidate = join(archive, month, name);
+          if (existsSync(candidate)) {
+            dir = candidate;
+            break;
+          }
+        }
+      } catch {
+        return { ok: false, error: `Cannot read task archive: ${archive}` };
+      }
+    }
+  }
+  const archived = dir !== null && !found;
+  if (ws.line === undefined) return { ok: true, dir, archived, line: null };
+  // 归档回退也必须核验原指针，避免失效指针借用其他线的同名归档。
+  const pointer = readSessionPointer(ws.repoRoot, ws.sessionKey);
+  const owned = pointer?.task === name ? pointer : null;
+  const read = dir ? readTaskJson(join(dir, "task.json")) : null;
+  const recorded = read?.ok ? read.task.line : undefined;
+  const directoryLine = dir ? taskDirectoryLine(ws, dir) : null;
+  const line = directoryLine ?? recorded ?? null;
+  const lines = [ws.line, owned?.line, directoryLine, recorded].filter((value): value is string => value != null);
+  if (lines.some((value) => !isValidLineName(value)) || new Set(lines).size > 1) {
+    return { ok: false, error: `Customer line mismatch for ${name}. Check the session, pointer, task directory and task.json.` };
+  }
+  if (owned && !owned.line && ws.line && hasOtherTaskDirectory(ws, name, dir)) {
+    return { ok: false, error: `Ambiguous legacy pointer for ${name}. Resolve its line before proceeding.` };
+  }
+  return { ok: true, dir, archived, line };
+}
+
+/** 旧指针没有线字段，不能仅凭当前环境断定同名目录里哪一个属于它。 */
+function hasOtherTaskDirectory(ws: Workspace, name: string, dir: string | null): boolean {
+  return taskRootsFor({ ...ws, line: null }).some(({ root }) => {
+    const candidate = join(root, name);
+    return candidate !== dir && existsSync(candidate);
+  });
+}
+
+/** 旧任务可能没有 line 字段，只有带线目录能证明它属于哪条线。 */
+function taskDirectoryLine(ws: Workspace, dir: string): string | null {
+  const parts = relative(join(ws.checkoutRoot, TASKS_DIR, "lines"), dir).split(sep);
+  return parts.length === 2 && isValidLineName(parts[0]) ? parts[0] : null;
 }
 
 /**
@@ -646,6 +720,14 @@ export async function runTaskAction(
   if (params.name !== undefined && !isValidTaskName(params.name)) {
     return { ok: false, error: "invalid task name" };
   }
+  // 工具可显式指定与当前指针不同的任务。先核对目标，拒绝路径不得修改旧指针。
+  if (ws.repos && ["start", "finish", "archive"].includes(params.action)) {
+    const name = params.name ?? readOwnPointer(ws)?.task;
+    if (name) {
+      const target = resolveTaskTarget(ws, name);
+      if (!target.ok) return target;
+    }
+  }
   switch (params.action) {
     case "create":
       return actionCreate(params, ws, packageRoot);
@@ -822,13 +904,13 @@ async function repoBranchLines(ws: Workspace, exec: ExecFn): Promise<string[]> {
 
 /**
  * start / 收养写指针时的 line 值（spec/polyrepo.md §指针契约）。
- * 有线 → 会话线（既有行为与测试不变）；未定线 → 任务自己的 task.json.line
+ * 有线 → 会话线（既有行为与测试不变）；未定线 → 唯一命中的线目录或任务自己的 task.json.line
  * （建档时写入的 authoritative 线；平铺任务无该键 → null）。未定线会话据此能把
  * 后续 readActiveTask 带到线目录，journal / doctor 的指针候选序也用同一值。
  * 调用方已保证只在 polyrepo（ws.line !== undefined）分支进入，单仓不写 extra。
  */
-function pointerLineOf(ws: Workspace, task: TaskJson): string | null {
-  return ws.line ?? (typeof task.line === "string" ? task.line : null);
+function pointerLineOf(ws: Workspace, task: TaskJson, dir: string): string | null {
+  return ws.line ?? taskDirectoryLine(ws, dir) ?? task.line ?? null;
 }
 
 /**
@@ -852,7 +934,7 @@ async function actionStart(
   ws: Workspace,
   exec: ExecFn,
 ): Promise<ActionResult> {
-  const active = readActiveTask(ws);
+  const active = readActiveTask(ws, { readOnly: true });
   const name = params.name ?? active?.name;
   if (name === undefined) {
     return {
@@ -940,7 +1022,7 @@ async function actionStart(
     read.task.tier = resolution.tier;
     read.task.tier_base = resolution.base;
   }
-  // 幂等：本会话**自己写的**指针已经持有这个已开始的任务 → 不重写指针/镜像，返回 Started
+  // 幂等：本会话已经持有已开始的任务，只在旧指针缺少归属线时补齐，镜像不变。
   // （design §4.1 矩阵第一行；镜像来源不算「本会话持有」，要走收养路径建立本会话指针）
   if (
     read.task.status === "in_progress" &&
@@ -953,6 +1035,8 @@ async function actionStart(
     if (taskNeedsWrite) {
       writeTaskJson(join(dir, "task.json"), read.task);
     }
+    const line = ws.repos ? taskDirectoryLine(ws, dir) : null;
+    const repaired = line && fillPointerLine(ws, name, line);
     const tierNote = read.task.tier === undefined ? "" : `\nTier: ${read.task.tier}${tierChanged ? " (updated)" : ""}`;
     // 指针已持有任务但任务根在别的 checkout（up 之后的常态）：同样给出 Code root 提示。
     const codeRoot = codeRootNotes(ws, located.checkout);
@@ -960,7 +1044,7 @@ async function actionStart(
       ok: true,
       text: [
         `Started ${name}`,
-        "Status: in_progress (already active in this session; pointer unchanged)",
+        `Status: in_progress (already active in this session; ${repaired ? "pointer line restored" : "pointer unchanged"})`,
         `Branch: ${read.task.branch ?? "n/a"}${tierNote}`,
         ...codeRoot,
       ].join("\n"),
@@ -974,7 +1058,7 @@ async function actionStart(
       ? await branch(exec, ws.repos[0].root)
       : await branch(exec, ws.checkoutRoot);
     if (ws.line !== undefined) {
-      writeOwnPointer(ws, name, branchName, located.checkout, { line: pointerLineOf(ws, read.task), cwd: relCwd(ws) });
+      writeOwnPointer(ws, name, branchName, located.checkout, { line: pointerLineOf(ws, read.task, dir), cwd: relCwd(ws) });
     } else {
       writeOwnPointer(ws, name, branchName, located.checkout);
     }
@@ -1044,7 +1128,7 @@ async function actionStart(
   read.task.branch = branchName;
   writeTaskJson(join(dir, "task.json"), read.task);
   if (ws.line !== undefined) {
-    writeOwnPointer(ws, name, branchName, located.checkout, { line: pointerLineOf(ws, read.task), cwd: relCwd(ws) });
+    writeOwnPointer(ws, name, branchName, located.checkout, { line: pointerLineOf(ws, read.task, dir), cwd: relCwd(ws) });
   } else {
     writeOwnPointer(ws, name, branchName, located.checkout);
   }
@@ -1067,7 +1151,7 @@ async function actionStart(
 }
 
 function actionFinish(params: TaskActionParams, ws: Workspace): ActionResult {
-  const active = readActiveTask(ws);
+  const active = readActiveTask(ws, { readOnly: true });
   const name = params.name ?? active?.name;
   if (name === undefined) {
     return { ok: false, error: "No active task to finish. Pass `name` if you meant a specific task." };
@@ -1161,7 +1245,7 @@ async function actionArchive(
     return { ok: false, error: await repoLevelActionError(exec, ws, "archive", guardName) };
   }
   const root = ws.checkoutRoot;
-  const active = readActiveTask(ws);
+  const active = readActiveTask(ws, { readOnly: true });
   const name = params.name ?? active?.name;
   if (name === undefined) {
     return { ok: false, error: "No active task to archive. Pass `name` if you meant a specific task." };
@@ -1286,6 +1370,13 @@ async function actionArchive(
     };
   }
 
+  // 同名跨线时，旧指针的归属无法从名字推出。拒绝必须在移动任务目录之前。
+  const taskLine = ws.repos ? taskDirectoryLine(ws, dir) : null;
+  const ambiguous = ws.repos !== undefined && hasOtherTaskDirectory(ws, name, dir);
+  if (ambiguous && readAllPointers(ws.repoRoot).some(({ pointer }) => pointer.task === name && !pointer.line)) {
+    return { ok: false, error: `Ambiguous legacy pointer for ${name}. Resolve its line before archiving. Nothing was changed.` };
+  }
+
   // B1：先移动目录（rename 同一文件系统内原子），成功后再写归档位置的 task.json。
   // 旧顺序（先写 status=completed 再 rename）会在 rename 失败时留下「json 已 completed 但
   // 目录没移动」的半状态；新顺序最坏只留下「目录已移动、json 还是旧值」，可人工补救。
@@ -1303,6 +1394,8 @@ async function actionArchive(
   // 失败并掩盖真实问题），如实报告让调用方手动修 json。
   read.task.status = "completed";
   read.task.completed_at = date;
+  // 归档移走线目录后不再能从路径推断旧任务的归属，保留给后续的 journal 和 down。
+  if (taskLine && read.task.line === undefined) read.task.line = taskLine;
   try {
     writeTaskJson(join(dest, "task.json"), read.task);
   } catch (e) {
@@ -1312,8 +1405,7 @@ async function actionArchive(
     };
   }
 
-  // 清掉所有指向它的会话指针 + 镜像（多窗口收口，design.md §3.2）
-  const cleared = clearPointersForTask(ws.repoRoot, name);
+  const cleared = clearPointersForTask(ws.repoRoot, name, taskLine ?? (ambiguous ? ws.line : null));
 
   return {
     ok: true,
@@ -1452,10 +1544,11 @@ async function actionList(ws: Workspace, exec: ExecFn): Promise<ActionResult> {
     };
   }
 
-  const active = readActiveTask(ws);
+  const current = readActiveTask(ws);
+  const active = current?.conflict && current.line !== ws.line ? null : current;
   const otherSessions = new Map<string, string>(); // task -> session key 前 8 位
   for (const entry of readAllPointers(ws.repoRoot)) {
-    if (entry.key === ws.sessionKey) {
+    if (entry.key === ws.sessionKey || (ws.line && entry.pointer.line && ws.line !== entry.pointer.line)) {
       continue;
     }
     if (!otherSessions.has(entry.pointer.task)) {
@@ -1528,6 +1621,7 @@ function actionCurrent(ws: Workspace): ActionResult {
   if (active === null) {
     return { ok: true, text: "No active task." };
   }
+  if (active.conflict) return { ok: false, error: active.conflict };
   if (active.stale || active.dir === null) {
     return {
       ok: true,

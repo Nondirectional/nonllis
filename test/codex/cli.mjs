@@ -1,0 +1,178 @@
+/** 真实 CLI + 回环 Responses 夹具。任何配置、审批、项目文件和提交都只存在于本次测试的临时目录。 */
+import assert from "node:assert/strict";
+import { execFile, execFileSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { promisify } from "node:util";
+import { fileURLToPath } from "node:url";
+
+const mode = process.argv[2] ?? "all";
+assert(["probe", "install", "all"].includes(mode));
+const dist = fileURLToPath(new URL("../../dist/codex", import.meta.url));
+assert(existsSync(join(dist, "plugins/nonllis/mcp.cjs")), "Run npm run build:codex first");
+const root = realpathSync(mkdtempSync(join(tmpdir(), "nonllis cli-")));
+const cwd = join(root, "work");
+const market = join(root, "local");
+const env = { PATH: process.env.PATH, HOME: root, CODEX_HOME: join(root, "cfg"), LANG: "en_US.UTF-8", NONLLIS_LINE: "qa" };
+const run = (bin, ...args) => execFileSync(bin, args, { cwd, env, timeout: 20000, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+const git = (...args) => run("git", ...args);
+const plugin = (...args) => run("codex", "plugin", ...args);
+const selector = "nonllis@nonllis-local";
+const text = (file) => readFileSync(file, "utf8");
+let requests = [], actions = [], compact = false;
+
+// 每个 HTTP 响应只返回预先指定的一次工具调用或一条结束消息，不向外部模型发送任何内容。
+const loopback = createServer(async (req, res) => {
+  const body = [];
+  for await (const chunk of req) body.push(chunk);
+  requests.push(JSON.parse(Buffer.concat(body).toString()));
+  const next = actions.shift();
+  const item = next ? { type: "function_call", namespace: "mcp__nonllis", name: next[0],
+    id: `fc_${randomUUID()}`, call_id: `call_${randomUUID()}`, arguments: JSON.stringify(next[1]), status: "completed" }
+    : { type: "message", role: "assistant", status: "completed", id: `msg_${randomUUID()}`,
+      content: [{ type: "output_text", text: "done", annotations: [] }] };
+  const inputTokens = compact && next ? 5500 : 10;
+  const response = { id: `resp_${randomUUID()}`, object: "response" };
+  const events = [
+    ["response.created", { response: { ...response, status: "in_progress", output: [] } }],
+    ["response.output_item.added", { output_index: 0, item }], ["response.output_item.done", { output_index: 0, item }],
+    ["response.completed", { response: { ...response, status: "completed", output: [item], usage: { input_tokens: inputTokens, output_tokens: 1, total_tokens: inputTokens + 1 } } }],
+  ];
+  res.writeHead(200, { "Content-Type": "text/event-stream" });
+  res.end(events.map(([type, data], i) => `event: ${type}\ndata: ${JSON.stringify({ type, sequence_number: i, ...data })}\n\n`).join(""));
+});
+
+async function turn(calls, { resume, fork, trusted = true, message = "nonllis fixture", forceCompact = false } = {}) {
+  compact = forceCompact;
+  requests = [];
+  actions = [...calls];
+  const args = ["exec", ...(resume ? ["resume"] : fork ? ["fork"] : []), "--json", "--skip-git-repo-check", "-m", "gpt-5.4"];
+  // 隔离 HOME 中唯一来源为本次构建产物，永不把此参数用于用户的 Codex 配置。
+  if (trusted) args.push("--dangerously-bypass-hook-trust");
+  if (!resume && !fork) args.push("--sandbox", "read-only");
+  for (const setting of [
+    'model_provider="fixture"', 'model_providers.fixture.name="Fixture"', 'model_providers.fixture.wire_api="responses"',
+    `model_providers.fixture.base_url="http://127.0.0.1:${loopback.address().port}/v1"`,
+    "model_providers.fixture.request_max_retries=0", "model_providers.fixture.stream_max_retries=0",
+    "analytics.enabled=false", "check_for_update_on_startup=false", `projects.${JSON.stringify(cwd)}.trust_level="trusted"`,
+  ]) args.push("-c", setting);
+  if (resume || fork) args.push(resume ?? fork);
+  // 用一次高于阈值的 usage 让真实 CLI 运行自动压缩，验证紧接着的请求里恢复了最新状态。
+  if (compact) args.push("-c", "model_auto_compact_token_limit=5000", "-c", "model_context_window=100000");
+  args.push(message);
+  const child = promisify(execFile)("codex", args, { cwd, env, timeout: 25000 });
+  child.child.stdin.end();
+  const { stdout, stderr } = await child;
+  const events = stdout.trim().split("\n").map((line) => JSON.parse(line));
+  const completed = events.filter((e) => e.type === "item.completed" && e.item.type === "mcp_tool_call");
+  assert.equal(completed.length, calls.length, stdout + stderr);
+  for (const [i, { item }] of completed.entries()) {
+    assert.equal(item.status, "completed", JSON.stringify(item));
+    assert.equal(item.tool, calls[i][0]);
+  }
+  const first = requests[0];
+  const messages = first.input.filter((m) => m.role === "developer").flatMap((m) => m.content.map((c) => c.text));
+  return { id: events[0].thread_id, first, state: messages.filter((s) => s.includes("Current nonllis snapshot")).at(-1), messages };
+}
+
+async function check() {
+  mkdirSync(cwd);
+  if (mode === "install") delete env.CODEX_HOME;
+  else mkdirSync(env.CODEX_HOME);
+  cpSync(dist, market, { recursive: true });
+  git("init", "-q", "-b", "main");
+  git("config", "user.name", "Fixture");
+  git("config", "user.email", "fixture@example.invalid");
+  git("commit", "--allow-empty", "-qm", "initial");
+  console.log(run("codex", "--version"));
+  const config = join(market, "plugins/nonllis/.mcp.json");
+  const transport = JSON.parse(text(config));
+  assert.equal(transport.mcpServers.nonllis.default_tools_approval_mode, undefined);
+  // 仅临时副本允许模拟服务调用这四个工具。发行配置必须保留默认审批。
+  if (mode !== "install") {
+    transport.mcpServers.nonllis.default_tools_approval_mode = "approve";
+    writeFileSync(config, JSON.stringify(transport));
+  }
+  plugin("marketplace", "add", market);
+  plugin("add", selector);
+  const empty = await turn([], { message: "$nonllis:nonllis-status" });
+  assert(JSON.stringify(empty.first.input).includes("<name>nonllis:nonllis-status</name>"), "Codex did not expand the status skill");
+  assert(!empty.state);
+  const tools = empty.first.tools.find((t) => t.name === "mcp__nonllis")?.tools;
+  assert.deepEqual(tools?.map((tool) => tool.name).sort(), ["nonllis_init", "nonllis_journal", "nonllis_task", "nonllis_worktree"]);
+  for (const skill of readdirSync(join(market, "plugins/nonllis/skills"))) assert(JSON.stringify(empty.first).includes(skill), skill);
+  console.log("✓ detached plugin, skills, four MCP tools, silent empty project");
+  if (mode !== "install") {
+    const base = join(cwd, ".nonllis");
+    const task = (action, params = {}) => ["nonllis_task", { action, ...params }];
+    const a = await turn([["nonllis_init", {}], task("create", { title: "CLI fixture", slug: "cli-fixture", tier: "normal" })]);
+    const name = readdirSync(join(base, "tasks")).find((file) => file.endsWith("-cli-fixture"));
+    assert(name);
+    const other = await turn([]);
+    assert.match(other.state, /Status: no_task/);
+    assert.match(other.state, /For a requested handoff/);
+    assert.notEqual(other.id, a.id);
+    assert.equal((await turn([], { trusted: false })).state, undefined);
+    writeFileSync(join(base, "tasks", name, "prd.md"), "## Goal\n\nVerify CLI\n\n## Requirements\n\n- Run the fixture\n\n## Acceptance Criteria\n\n- [ ] Successful plugin invocation\n");
+    const resumed = await turn([task("start", { name, commits: 1 })], { resume: a.id, forceCompact: true });
+    assert.equal(resumed.id, a.id);
+    assert.match(resumed.state, /Status: planning/);
+    assert(resumed.messages.some((m) => m.includes("Checkout: main")));
+    assert(requests.length >= 3, "CLI skipped compaction");
+    const restored = requests.at(-1).input.filter((m) => m.role === "developer").flatMap((m) => m.content.map((c) => c.text));
+    assert(restored.some((m) => m.includes("Checkout: main") && m.includes("Status: in_progress")), "compact did not refresh the task state");
+    const fork = await turn([], { fork: a.id });
+    assert.notEqual(fork.id, a.id);
+    assert.match(fork.state, /Status: no_task/);
+    assert(fork.messages.some((m) => m.includes("Status: in_progress")));
+    console.log("✓ initialization, same-turn MCP, untrusted hooks, resume, compact, fork and latest state");
+    if (mode === "all") {
+      git("add", "--", ".nonllis", "AGENTS.md");
+      git("commit", "-qm", `work\n\nTask: ${name}`);
+      const oid = git("rev-parse", "HEAD");
+      const last = await turn([task("archive"), ["nonllis_journal", { title: "CLI journal", task: name, summary: "CLI fixture complete", commits: oid }]], { resume: a.id });
+      assert.match(last.state, /Status: in_progress/);
+      assert(!last.state.includes("acp_delegate"));
+      assert.match(text(join(base, "workspace/non/journal-1.md")), /CLI fixture complete/);
+      assert(!existsSync(join(base, "tasks", name)));
+      git("add", "--", ".nonllis");
+      git("commit", "-qm", "close-out");
+      assert.match((await turn([], { resume: a.id })).state, /Status: no_task/);
+      const override = join(base, "workflow.local.md");
+      writeFileSync(override, "Project-specific fixture instruction");
+      assert.match((await turn([], { resume: a.id })).state, /Project-specific fixture instruction/);
+      rmSync(override);
+      console.log("✓ real temporary Git commits, archive, journal, cleared session and project overrides");
+      // 默认或显式构建的自定义变量都必须同时传到两个进程，不能仅观察 Hook 的摘要。
+      const lineKey = transport.mcpServers.nonllis.env_vars.includes("CUSTOMER_LINE") ? "CUSTOMER_LINE" : "NONLLIS_LINE";
+      env[lineKey] = "qa";
+      mkdirSync(join(cwd, "lines/qa/backend"), { recursive: true });
+      const manifest = { repos: [{ id: "backend", path: "backend" }], lines: { env: lineKey } };
+      const line = await turn([["nonllis_init", manifest], task("create", { title: "line", slug: "fixture-line" })]);
+      assert(readdirSync(join(base, "tasks/lines/qa")).some((name) => name.endsWith("-fixture-line")));
+      const activeLine = await turn([], { resume: line.id });
+      assert(activeLine.messages.some((m) => m.includes(`Line: qa (from ${lineKey})`)));
+      const manifestFile = join(base, "repos.json");
+      const valid = text(manifestFile);
+      writeFileSync(manifestFile, "{");
+      assert.match((await turn([])).state, /nonllis-warning/);
+      writeFileSync(manifestFile, valid);
+      console.log(`✓ ${lineKey} across plugin processes, invalid manifest warning`);
+    }
+  }
+  const before = git("status", "--porcelain");
+  plugin("remove", selector);
+  plugin("marketplace", "remove", "nonllis-local");
+  assert.equal(git("status", "--porcelain"), before);
+  assert(!(await turn([])).first.tools.some((t) => t.name === "mcp__nonllis"));
+  console.log("✓ uninstall");
+}
+
+await new Promise((done) => loopback.listen(0, "127.0.0.1", done));
+try { await check(); } finally {
+  loopback.close();
+  rmSync(root, { recursive: true, force: true });
+}

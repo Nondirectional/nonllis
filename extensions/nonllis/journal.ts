@@ -11,15 +11,14 @@
  * - 原子写复用 tasks.ts 的 writeFileAtomic；日期复用 localDate；错误一律 { ok: false } 不抛。
  */
 
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { branch, commitSubject, type ExecFn } from "./git.ts";
 import {
   isValidTaskName,
   readActiveTask,
   readTaskJson,
-  TASKS_DIR,
-  taskRootsFor,
+  resolveTaskTarget,
   writeFileAtomic,
   localDate,
 } from "./tasks.ts";
@@ -474,57 +473,26 @@ function tokenize(args: string): string[] {
 // 主入口
 // ---------------------------------------------------------------------------
 
-/**
- * 解析显式传入的 task 名到任务目录：按 taskRootsFor(ws) 的候选序先扫活任务区
- * （polyrepo 下先线目录再平铺），B2：找不到再扫 `tasks/archive/<YYYY-MM>/<name>`
- * （任务已归档时，Task/Branch 行仍取自归档后的 task.json）。
- * 返回 null 表示活任务与归档目录里都没有。archive 全局唯一，不按线分。
- */
-function resolveTaskDir(ws: Workspace, taskName: string): string | null {
-  for (const candidate of taskRootsFor(ws)) {
-    const dir = join(candidate.root, taskName);
-    if (existsSync(dir)) {
-      return dir;
+/** 日志的 Task 和 Branch 必须来自同一次定位，避免归档后同名任务覆盖分支。 */
+function journalTask(ws: Workspace, name: string | undefined, title: string):
+  | { ok: true; task: string; branch: string | null }
+  | { ok: false; error: string } {
+  const active = name === undefined ? readActiveTask(ws, { readOnly: true }) : null;
+  const task = name ?? active?.name;
+  if (task !== undefined) {
+    const target = resolveTaskTarget(ws, task, true);
+    if (!target.ok) return target;
+    if (ws.repos && active?.dir && active.dir !== target.dir) {
+      return { ok: false, error: `Customer line mismatch for ${task}. Check the active task before writing the journal.` };
     }
-  }
-  const archiveRoot = join(ws.checkoutRoot, TASKS_DIR, "archive");
-  let months: string[];
-  try {
-    months = readdirSync(archiveRoot);
-  } catch {
-    return null; // 没有 archive/ 目录 → 没有归档任务
-  }
-  for (const month of months) {
-    const dir = join(archiveRoot, month, taskName);
-    if (existsSync(dir)) {
-      return dir;
-    }
-  }
-  return null;
-}
-
-/** Task 行取值失败的提示（task 参数指向不存在的任务时）。 */
-function taskLineFallback(taskName: string | undefined, ws: Workspace, title: string): { task: string; error?: string } {
-  if (taskName !== undefined) {
-    const dir = resolveTaskDir(ws, taskName);
-    if (dir === null) {
-      return { task: title, error: `Task directory not found: .nonllis/tasks/${taskName}` };
-    }
-    const read = readTaskJson(join(dir, "task.json"));
-    return { task: read.ok ? read.task.name : taskName };
-  }
-  const active = readActiveTask(ws);
-  if (active !== null) {
-    // B2：指针指向的任务可能刚被归档（目录已移入 archive/、活区已找不到）——
-    // 用同名目录在活区/归档区各找一次，找到则 Task 行仍是任务目录名（stale 指针已在 readActiveTask 清理）
-    const dir = active.dir ?? resolveTaskDir(ws, active.name);
-    if (dir !== null) {
+    const dir = active?.dir ?? target.dir;
+    if (dir) {
       const read = readTaskJson(join(dir, "task.json"));
-      return { task: read.ok ? read.task.name : active.name };
+      return { ok: true, task: read.ok ? read.task.name : task, branch: read.ok ? read.task.branch : null };
     }
-    return { task: title };
+    if (name !== undefined) return { ok: false, error: `Task directory not found: .nonllis/tasks/${name}. Nothing was written.` };
   }
-  return { task: title };
+  return { ok: true, task: title, branch: null };
 }
 
 /**
@@ -616,22 +584,9 @@ export async function runJournal(params: JournalParams, ws: Workspace, exec: Exe
   if (params.task !== undefined && !isValidTaskName(params.task)) {
     return { ok: false, error: "invalid task name" };
   }
-  const fallback = taskLineFallback(params.task, ws, title);
-  if (fallback.error !== undefined) {
-    return { ok: false, error: `${fallback.error}. Nothing was written.` };
-  }
-  let branchName: string | null = null;
-  // task.json 里记录的 branch 优先（它是任务 start 时记录的分支，比执行时刻更准确）；
-  // 取不到（无任务 / branch 为 null / task.json 损坏）才退到当前分支；非 git 仓库两者都 null → 省略 Branch 行
-  if (params.task !== undefined || fallback.task !== title) {
-    // B2：fallback.task 可能是归档任务，用 resolveTaskDir 找到实际目录再读
-    const taskDir = resolveTaskDir(ws, fallback.task);
-    const read = taskDir !== null ? readTaskJson(join(taskDir, "task.json")) : { ok: false as const, problem: "" };
-    branchName = read.ok ? read.task.branch : null;
-  }
-  if (branchName === null) {
-    branchName = await branch(exec, root);
-  }
+  const fallback = journalTask(ws, params.task, title);
+  if (!fallback.ok) return fallback;
+  const branchName = fallback.branch ?? await branch(exec, root);
 
   // --- 2) 目标文件与轮转（Trellis 预判：当前行数 + 新条目行数 > 2000 → 新 Part）---
   const latest = files[files.length - 1];

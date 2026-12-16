@@ -1,0 +1,398 @@
+/**
+ * Codex 技能构建（codex/skills.mjs）的回归测试。
+ *
+ * 重点盯住四类回归：
+ * 1. 生成物结构与接口：同步函数、四个工作流技能 + 五个操作入口 + 默认工作流；
+ * 2. 派生可追踪：修改原文（技能、prompt、workflow、交互规范）必须反映到产物，且不碰原 pi 文件；
+ * 3. 宿主适配：不依赖 pi 专属委托工具/斜杠命令，保留原门禁并明确独立评审不可用的边界；
+ * 4. 独立可用：交互规范随插件打包，生成文档里的相对链接与 `$技能` 引用都能落地。
+ */
+
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { parseWorkflowBlocks } from "../../extensions/nonllis/workflow.ts";
+
+const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
+
+const WORKFLOW_SKILLS = [
+  "nonllis-before-dev",
+  "nonllis-brainstorm",
+  "nonllis-check",
+  "nonllis-update-spec",
+] as const;
+
+const OPERATION_SKILLS = [
+  "nonllis-init",
+  "nonllis-start",
+  "nonllis-status",
+  "nonllis-finish",
+  "nonllis-journal",
+] as const;
+
+const ALL_SKILLS = [...WORKFLOW_SKILLS, ...OPERATION_SKILLS];
+const INTERACTION_RESOURCE = "references/interaction.md";
+
+type BuildSkills = (sourceRoot: string, pluginRoot: string) => string[];
+
+let buildSkills: BuildSkills = () => {
+  throw new Error("buildSkills module not loaded");
+};
+
+beforeAll(async () => {
+  // 用变量 URL 动态加载纯 ESM 脚本：它没有 .d.ts，静态 import 会触发 TS7016。
+  const moduleUrl = pathToFileURL(join(REPO_ROOT, "codex", "skills.mjs")).href;
+  const mod = (await import(moduleUrl)) as { buildSkills: BuildSkills };
+  buildSkills = mod.buildSkills;
+});
+
+const tempDirs: string[] = [];
+
+afterAll(() => {
+  while (tempDirs.length > 0) {
+    rmSync(tempDirs.pop()!, { recursive: true, force: true });
+  }
+});
+
+function makeTemp(prefix: string): string {
+  const dir = mkdtempSync(join(tmpdir(), `nonllis-codex-skills-${prefix}-`));
+  tempDirs.push(dir);
+  return dir;
+}
+
+/** 复制一份独立的原文夹具，用来验证“改原文 → 产物跟着变”且不污染真实仓库。 */
+function copySourceFixture(): string {
+  const root = makeTemp("source");
+  cpSync(join(REPO_ROOT, "skills"), join(root, "skills"), { recursive: true });
+  cpSync(join(REPO_ROOT, "prompts"), join(root, "prompts"), { recursive: true });
+  cpSync(join(REPO_ROOT, "workflow.md"), join(root, "workflow.md"));
+  mkdirSync(join(root, ".nonllis", "spec"), { recursive: true });
+  cpSync(
+    join(REPO_ROOT, ".nonllis", "spec", "interaction.md"),
+    join(root, ".nonllis", "spec", "interaction.md"),
+  );
+  return root;
+}
+
+function walkFiles(dir: string): string[] {
+  const out: string[] = [];
+  if (!existsSync(dir)) return out;
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const full = join(dir, entry.name);
+    if (entry.isDirectory()) {
+      out.push(...walkFiles(full));
+    } else if (entry.isFile()) {
+      out.push(full);
+    }
+  }
+  return out.sort();
+}
+
+function read(pluginRoot: string, relativePath: string): string {
+  return readFileSync(join(pluginRoot, relativePath), "utf8");
+}
+
+function skillPath(name: string): string {
+  return join("skills", name, "SKILL.md");
+}
+
+/** 解析生成的 SKILL.md front matter（只取本测试关心的 name / description）。 */
+function frontMatter(text: string): { name: string; description: string } {
+  const match = /^---\n([\s\S]*?)\n---\n/.exec(text);
+  expect(match, "SKILL.md 缺 front matter").not.toBeNull();
+  const data: Record<string, string> = {};
+  for (const line of match![1].split("\n")) {
+    const at = line.indexOf(":");
+    if (at === -1) continue;
+    const key = line.slice(0, at).trim();
+    let value = line.slice(at + 1).trim();
+    if (value.startsWith('"') && value.endsWith('"')) {
+      value = JSON.parse(value) as string;
+    }
+    data[key] = value;
+  }
+  return { name: data.name ?? "", description: data.description ?? "" };
+}
+
+/** 从 markdown 提取本地相对链接（跳过 URL、锚点与占位符）。 */
+function localMarkdownLinks(text: string): string[] {
+  const links: string[] = [];
+  for (const match of text.matchAll(/\[[^\]]*\]\(([^)]+)\)/g)) {
+    const target = match[1].trim();
+    if (target.startsWith("#") || /^[a-z][a-z0-9+.-]*:/i.test(target) || target.includes("<")) continue;
+    links.push(target.split("#")[0]!);
+  }
+  return links;
+}
+
+describe("Codex skills 构建：产物布局与同步接口", () => {
+  it("同步生成四个工作流技能、五个操作入口、默认工作流与打包的交互规范", () => {
+    const pluginRoot = makeTemp("plugin");
+    const written = buildSkills(REPO_ROOT, pluginRoot);
+
+    // 同步函数：调用返回时文件已经落盘（返回数组而不是 Promise）。
+    expect(Array.isArray(written)).toBe(true);
+
+    for (const name of ALL_SKILLS) {
+      const file = join(pluginRoot, skillPath(name));
+      expect(existsSync(file), `缺技能 ${name}`).toBe(true);
+      expect(written).toContain(file);
+    }
+    expect(existsSync(join(pluginRoot, "workflow.md"))).toBe(true);
+    expect(existsSync(join(pluginRoot, "skills", "nonllis-brainstorm", INTERACTION_RESOURCE))).toBe(true);
+    expect(written).toContain(join(pluginRoot, "skills", "nonllis-brainstorm", INTERACTION_RESOURCE));
+    expect(written.every((path) => isAbsolute(path) && existsSync(path))).toBe(true);
+  });
+
+  it("每个技能都有合法 front matter，name 与目录一致且 description 含 $技能调用", () => {
+    const pluginRoot = makeTemp("plugin");
+    buildSkills(REPO_ROOT, pluginRoot);
+    for (const name of ALL_SKILLS) {
+      const text = read(pluginRoot, skillPath(name));
+      const meta = frontMatter(text);
+      expect(meta.name).toBe(name);
+      expect(meta.description.length).toBeGreaterThan(20);
+      expect(meta.description.length).toBeLessThanOrEqual(1024);
+      expect(meta.description).toContain(`$nonllis:${name}`);
+      expect(meta.description).not.toContain("\n");
+    }
+  });
+
+  it("非绝对路径或空路径参数被拒绝", () => {
+    const pluginRoot = makeTemp("plugin");
+    expect(() => buildSkills("relative/source", pluginRoot)).toThrow(/absolute/i);
+    expect(() => buildSkills(REPO_ROOT, "relative/plugin")).toThrow(/absolute/i);
+    expect(() => buildSkills("", pluginRoot)).toThrow(/non-empty/i);
+  });
+});
+
+describe("Codex skills 构建：从共用原文派生", () => {
+  it("修改原文技能 / prompt / workflow / 交互规范后产物跟着变化，且原版文件不被改写", () => {
+    const source = copySourceFixture();
+    const pluginBefore = makeTemp("plugin-before");
+    buildSkills(source, pluginBefore);
+
+    const sourceFiles = [
+      "skills/nonllis-check/SKILL.md",
+      "prompts/nonllis-status.md",
+      "workflow.md",
+      ".nonllis/spec/interaction.md",
+    ];
+    const originalContents = new Map(sourceFiles.map((file) => [file, readFileSync(join(source, file), "utf8")]));
+
+    // 夹具原文写入唯一标记，随后确认所有对应产物都能看到该标记。
+    writeFileSync(
+      join(source, "skills/nonllis-check/SKILL.md"),
+      `${originalContents.get("skills/nonllis-check/SKILL.md")}\n\n<!-- regression-marker-check -->\n`,
+      "utf8",
+    );
+    const statusSource = originalContents.get("prompts/nonllis-status.md")!;
+    writeFileSync(
+      join(source, "prompts/nonllis-status.md"),
+      `${statusSource.replace("description: 查看 nonllis 当前状态", "description: 查看 nonllis 当前状态（变体）")}\n\n<!-- regression-marker-status -->\n`,
+      "utf8",
+    );
+    writeFileSync(
+      join(source, "workflow.md"),
+      `${originalContents.get("workflow.md")}\n\n<!-- regression-marker-workflow -->\n`,
+      "utf8",
+    );
+    writeFileSync(
+      join(source, ".nonllis/spec/interaction.md"),
+      `${originalContents.get(".nonllis/spec/interaction.md")}\n\n<!-- regression-marker-interaction -->\n`,
+      "utf8",
+    );
+
+    const pluginAfter = makeTemp("plugin-after");
+    buildSkills(source, pluginAfter);
+
+    expect(read(pluginBefore, skillPath("nonllis-check"))).not.toContain("regression-marker-check");
+    expect(read(pluginAfter, skillPath("nonllis-check"))).toContain("regression-marker-check");
+    expect(read(pluginBefore, skillPath("nonllis-status"))).not.toContain("regression-marker-status");
+    expect(read(pluginAfter, skillPath("nonllis-status"))).toContain("regression-marker-status");
+    expect(frontMatter(read(pluginAfter, skillPath("nonllis-status"))).description).toContain("（变体）");
+    expect(read(pluginBefore, "workflow.md")).not.toContain("regression-marker-workflow");
+    expect(read(pluginAfter, "workflow.md")).toContain("regression-marker-workflow");
+    expect(read(pluginAfter, "skills/nonllis-brainstorm/references/interaction.md")).toContain(
+      "regression-marker-interaction",
+    );
+
+    // 构建只读原文：输入夹具内容除我们上面的显式修改外没有被构建过程改动。
+    expect(readFileSync(join(source, "skills/nonllis-check/SKILL.md"), "utf8")).toContain("regression-marker-check");
+    expect(readFileSync(join(source, "prompts/nonllis-status.md"), "utf8")).toContain("regression-marker-status");
+  });
+
+  it("构建真实仓库原文不会修改原 pi 文件", () => {
+    const protectedFiles = [
+      ...WORKFLOW_SKILLS.map((name) => `skills/${name}/SKILL.md`),
+      "prompts/nonllis-init.md",
+      "prompts/nonllis-start.md",
+      "prompts/nonllis-status.md",
+      "prompts/nonllis-finish.md",
+      "workflow.md",
+      ".nonllis/spec/interaction.md",
+    ];
+    const before = new Map(protectedFiles.map((file) => [file, readFileSync(join(REPO_ROOT, file), "utf8")]));
+    const pluginRoot = makeTemp("plugin");
+    buildSkills(REPO_ROOT, pluginRoot);
+    for (const file of protectedFiles) {
+      expect(readFileSync(join(REPO_ROOT, file), "utf8"), `${file} 被构建改写了`).toBe(before.get(file));
+    }
+    // 原版目录里也不应凭空多出生成物。
+    expect(walkFiles(join(REPO_ROOT, "prompts")).some((file) => file.includes("SKILL.md"))).toBe(false);
+  });
+});
+
+describe("Codex skills 构建：宿主适配", () => {
+  let pluginRoot = "";
+
+  beforeAll(() => {
+    pluginRoot = makeTemp("adapted");
+    buildSkills(REPO_ROOT, pluginRoot);
+  });
+
+  it("生成物不含 pi 专属委托工具、斜杠命令与只对源码仓成立的路径", () => {
+    const mdFiles = [
+      join(pluginRoot, "workflow.md"),
+      ...ALL_SKILLS.map((name) => join(pluginRoot, skillPath(name))),
+    ];
+    const forbidden: Array<{ label: string; pattern: RegExp }> = [
+      { label: "acp_delegate", pattern: /acp_delegate/ },
+      { label: "斜杠 nonllis 命令", pattern: /\/nonllis-(?:init|start|status|finish|journal)\b/ },
+      { label: "before_agent_start", pattern: /before_agent_start/ },
+      { label: "/reload", pattern: /\/reload/ },
+      { label: "docs/polyrepo-rollout.md", pattern: /docs\/polyrepo-rollout\.md/ },
+      { label: "skills/.../SKILL.md 源路径", pattern: /skills\/nonllis-[a-z-]+\/SKILL\.md/ },
+      { label: "prompts/ 源路径", pattern: /prompts\// },
+    ];
+    for (const file of mdFiles) {
+      const text = readFileSync(file, "utf8");
+      for (const { label, pattern } of forbidden) {
+        expect(text, `${relative(pluginRoot, file)} 仍含 ${label}`).not.toMatch(pattern);
+      }
+    }
+  });
+
+  it("技能与工作流使用 $技能调用、实际 MCP 工具名与原评审门禁", () => {
+    const workflow = read(pluginRoot, "workflow.md");
+    expect(workflow).toContain("### Gates");
+    expect(workflow).toContain("### Task tiers");
+    expect(workflow).toContain("### Sub-agent dispatch");
+    expect(workflow).toContain("start gate");
+    expect(workflow).toContain("commit gate");
+    expect(workflow).toContain("Codex host constraints");
+    expect(workflow).toContain("never claim an independent reviewer ran");
+    expect(workflow).toContain("Sub-agents never own lifecycle writes");
+    expect(workflow).toContain("$nonllis:nonllis-before-dev");
+    expect(workflow).toContain("$nonllis:nonllis-check");
+    expect(workflow).toContain("$nonllis:nonllis-finish");
+    expect(workflow).toContain("nonllis_task");
+    expect(workflow).toContain("nonllis_worktree");
+
+    const check = read(pluginRoot, skillPath("nonllis-check"));
+    expect(check).toContain("`trivial`");
+    expect(check).toContain("`normal`");
+    expect(check).toContain("`large`");
+    expect(check).toContain("diff` > 300");
+    expect(check).toContain("待独立评审");
+    expect(check).toContain("不得伪称");
+    expect(check).toContain("Codex 宿主");
+    expect(check).toContain("生命周期");
+
+    const expectedTools: Record<string, string[]> = {
+      "nonllis-init": ["nonllis_init"],
+      "nonllis-start": ["nonllis_task", "nonllis_worktree"],
+      "nonllis-status": ["nonllis_task"],
+      "nonllis-finish": ["nonllis_task", "nonllis_journal", "nonllis_worktree"],
+      "nonllis-journal": ["nonllis_journal"],
+    };
+    for (const name of ALL_SKILLS) {
+      const text = read(pluginRoot, skillPath(name));
+      expect(text, `${name} 缺 $技能调用`).toContain(`$nonllis:${name}`);
+      expect(text).toContain("待独立评审");
+      expect(text).toContain("不得代行生命周期");
+      for (const tool of expectedTools[name] ?? []) {
+        expect(text, `${name} 缺 MCP 工具 ${tool}`).toContain(tool);
+      }
+    }
+  });
+
+  it("工作流与技能里的 $nonllis-* 引用都指向本次生成的技能，没有悬空入口", () => {
+    const known = new Set(ALL_SKILLS);
+    const files = [
+      join(pluginRoot, "workflow.md"),
+      ...ALL_SKILLS.map((name) => join(pluginRoot, skillPath(name))),
+    ];
+    const seen = new Set<string>();
+    for (const file of files) {
+      const text = readFileSync(file, "utf8");
+      for (const match of text.matchAll(/\$nonllis:(nonllis-[a-z-]+)/g)) {
+        seen.add(match[1]);
+      }
+    }
+    expect(seen.size).toBeGreaterThanOrEqual(5);
+    for (const name of seen) {
+      expect(known, `悬空技能引用 $${name}`).toContain(name);
+    }
+  });
+
+  it("接续已有任务优先于创建新任务", () => {
+    for (const name of ["nonllis-start", "nonllis-brainstorm"]) {
+      expect(read(pluginRoot, skillPath(name))).toMatch(/no_task` 时先检查是否要接续已有任务。.*只有新工作/);
+    }
+  });
+
+  it("生成的默认工作流仍可被 parseWorkflowBlocks 解析出三个状态块", () => {
+    const blocks = parseWorkflowBlocks(read(pluginRoot, "workflow.md"));
+    expect([...blocks.keys()].sort()).toEqual(["in_progress", "no_task", "planning"]);
+    for (const body of blocks.values()) {
+      expect(body.trim().length).toBeGreaterThan(20);
+    }
+  });
+});
+
+describe("Codex skills 构建：独立可用与无死链", () => {
+  let pluginRoot = "";
+
+  beforeAll(() => {
+    pluginRoot = makeTemp("standalone");
+    buildSkills(REPO_ROOT, pluginRoot);
+  });
+
+  it("brainstorm 引用的交互规范随技能打包且内容可用", () => {
+    const brainstorm = read(pluginRoot, skillPath("nonllis-brainstorm"));
+    const resource = join(pluginRoot, "skills", "nonllis-brainstorm", INTERACTION_RESOURCE);
+    expect(brainstorm).toContain(INTERACTION_RESOURCE);
+    expect(statSync(resource).isFile()).toBe(true);
+    const text = readFileSync(resource, "utf8");
+    for (const clause of ["推荐项恒定排在第一位", "门禁不等于决策", "`all A`", "| 候选项编号 | `A` `B` `C` … |"]) {
+      expect(text, `交互规范缺条款：${clause}`).toContain(clause);
+    }
+    expect(text).not.toContain("../../.nonllis/spec/interaction.md");
+    expect(text).not.toContain("test/unit/docs.test.ts");
+  });
+
+  it("所有生成文档中的相对 markdown 链接都能在插件目录内解析", () => {
+    const mdFiles = walkFiles(pluginRoot).filter((file) => file.endsWith(".md"));
+    const foundLinks: string[] = [];
+    for (const file of mdFiles) {
+      const text = readFileSync(file, "utf8");
+      for (const target of localMarkdownLinks(text)) {
+        foundLinks.push(target);
+        const resolved = resolve(dirname(file), target);
+        expect(existsSync(resolved), `${relative(pluginRoot, file)} 的链接 ${target} 不存在`).toBe(true);
+      }
+    }
+    expect(foundLinks).toContain(INTERACTION_RESOURCE);
+  });
+
+  it("生成物不嵌入源码目录绝对路径，可整体移走独立加载", () => {
+    const mdFiles = walkFiles(pluginRoot).filter((file) => file.endsWith(".md"));
+    for (const file of mdFiles) {
+      const text = readFileSync(file, "utf8");
+      expect(text).not.toContain(REPO_ROOT);
+    }
+  });
+});

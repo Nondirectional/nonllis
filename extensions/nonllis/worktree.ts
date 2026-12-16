@@ -31,13 +31,13 @@ import {
   isValidTaskName,
   readTaskJson,
   taskDir,
-  taskDirsFor,
+  resolveTaskTarget,
   writeTaskJson,
   type ActionResult,
   type TaskJson,
 } from "./tasks.ts";
 import { loadReposConfig } from "./repos-config.ts";
-import { canonicalPath, isValidLineName, listWorktrees, relativeCheckout, worktreeListOf, type Workspace, type WorktreeEntry } from "./workspace.ts";
+import { canonicalPath, listWorktrees, relativeCheckout, worktreeListOf, type Workspace, type WorktreeEntry } from "./workspace.ts";
 import {
   loadWorktreeConfig,
   renderTemplate,
@@ -48,7 +48,7 @@ import {
   type WorktreeConfig,
 } from "./worktree-config.ts";
 
-/** 工具动作；与 index.ts 的 StringEnum 保持一致（测试按此枚举断言）。 */
+/** 工具动作；与 tools.ts 的 worktreeParameters 保持一致（测试按此枚举断言）。 */
 export type WorktreeAction = "up" | "merge" | "down" | "status";
 
 export interface WorktreeParams {
@@ -1090,60 +1090,6 @@ async function actionDown(
 // polyrepo 任务树（members 非空）
 // ---------------------------------------------------------------------------
 
-/**
- * polyrepo 任务目录的 task.json 路径：按候选序（线优先于平铺）取第一个存在的；
- * 活任务都没有时回落到归档目录（`tasks/archive/<month>/<name>`，月份按名降序取最新命中）——
- * 归档之后收尾还差一步 `down`，它要读回任务的线名（`task.json.line`）。
- */
-function polyTaskJson(ws: Workspace, name: string): string | null {
-  const live = taskDirsFor(ws, name).map((dir) => join(dir, "task.json")).find((file) => existsSync(file));
-  return live ?? archivedTaskJson(ws.checkoutRoot, name);
-}
-
-/** 归档目录里的 task.json（`<checkoutRoot>/.nonllis/tasks/archive/<YYYY-MM>/<name>/task.json`）；没有 → null。 */
-function archivedTaskJson(checkoutRoot: string, name: string): string | null {
-  const archiveRoot = join(checkoutRoot, ".nonllis", "tasks", "archive");
-  let months: string[];
-  try {
-    months = readdirSync(archiveRoot, { withFileTypes: true })
-      .filter((entry) => entry.isDirectory())
-      .map((entry) => entry.name)
-      .sort()
-      .reverse(); // 降序：同名跨月归档（archive 只拦当月重名）时取最新那份
-  } catch {
-    return null;
-  }
-  for (const month of months) {
-    const file = join(archiveRoot, month, name, "task.json");
-    if (existsSync(file)) {
-      return file;
-    }
-  }
-  return null;
-}
-
-/** 读 polyrepo 任务目录的 task.json；找不到 / 读不懂给统一文案。archive=true 表示命中归档目录。 */
-function loadPolyTask(
-  ws: Workspace,
-  name: string,
-): { ok: true; task: TaskJson; file: string; archived: boolean } | { ok: false; error: string } {
-  const file = polyTaskJson(ws, name);
-  if (file === null) {
-    return { ok: false, error: `task ${name} not found under ${ws.checkoutRoot} (looked in tasks/, tasks/lines/*, and tasks/archive/*)` };
-  }
-  const read = readTaskJson(file);
-  if (!read.ok) {
-    return { ok: false, error: `cannot read ${file}: ${read.problem}` };
-  }
-  const archived = pathIsUnderArchive(file);
-  return { ok: true, task: read.task, file, archived };
-}
-
-/** 任务 json 路径是否落在归档目录 `tasks/archive/<month>/<name>/task.json` 里。 */
-function pathIsUnderArchive(file: string): boolean {
-  return /[\\/]\.nonllis[\\/]tasks[\\/]archive[\\/][^\\/]+[\\/][^\\/]+[\\/]task\.json$/.test(file);
-}
-
 /** 一个成员仓在任务树里的落点与基底。 */
 interface MemberPlan {
   id: string;
@@ -1162,6 +1108,8 @@ interface MemberPlan {
 }
 
 interface PolyPlan {
+  /** 从计划到解绑始终针对同一份 task.json，禁止用另一条线的同名归档判断状态。 */
+  target: { task: TaskJson; file: string; archived: boolean };
   task: string;
   slug: string;
   line: string;
@@ -1196,35 +1144,18 @@ async function planPoly(
   }
   const { slug } = slugResult;
 
-  // 任务目录按 polyrepo 候选序找（线目录优先于平铺，归档目录兜底，见 spec/polyrepo.md §任务目录契约）
-  const taskJsonFile = polyTaskJson(ws, task);
-  // 线：task.json.line → 任务目录路径 tasks/lines/<line>/<task> → 报错（不猜）。两级来源都过线名白名单：
-  // 线名随后拼进 lines/<line>/<repo.path>，手改 task.json 的 line 含 `..` 会逃出线目录
-  let line: string | null = null;
-  // up 时记录的基底（task.json.extra.worktree_bases）：只有任务还绑定着 worktree 才采信——
-  // down 之后该字段被清掉，此时 up 建新树必须取线检出当前分支，不能被残留的旧基底带偏
-  let recordedBases: Record<string, unknown> | null = null;
-  if (taskJsonFile !== null) {
-    const read = readTaskJson(taskJsonFile);
-    if (read.ok && typeof read.task.line === "string" && isValidLineName(read.task.line)) {
-      line = read.task.line;
-    } else {
-      const m = /[\\/]\.nonllis[\\/]tasks[\\/]lines[\\/]([^\\/]+)[\\/]/.exec(taskJsonFile);
-      if (m !== null && isValidLineName(m[1]!)) {
-        line = m[1]!;
-      }
-    }
-    const bound = read.ok && read.task.extra?.worktree_path !== undefined && read.task.extra?.worktree_path !== null;
-    if (bound) {
-      const bases = read.task.extra?.worktree_bases;
-      if (bases !== null && typeof bases === "object") {
-        recordedBases = bases as Record<string, unknown>;
-      }
-    }
-  }
-  if (line === null) {
+  const target = resolveTaskTarget(ws, task, true);
+  if (!target.ok) return target;
+  const { dir, line, archived } = target;
+  if (!dir || !line) {
     return { ok: false, error: `task ${task} has no line; polyrepo task trees need one (task.json.line or tasks/lines/<line>/)` };
   }
+  const file = join(dir, "task.json");
+  const read = readTaskJson(file);
+  if (!read.ok) return { ok: false, error: `cannot read ${file}: ${read.problem}` };
+  const bound = read.task.extra?.worktree_path;
+  const bases = bound != null ? read.task.extra?.worktree_bases : null;
+  const recordedBases = bases !== null && typeof bases === "object" ? bases as Record<string, unknown> : null;
   const manifest = loadReposConfig(ws.checkoutRoot);
   // 任务树挂在每线一份的常驻检出上；manifest 没声明 lines 段就没有「线检出」这个概念，不该猜一个目录名
   if (!manifest.ok || manifest.config.lines === undefined) {
@@ -1253,6 +1184,12 @@ async function planPoly(
   const rootRel = renderTemplate(config.root, vars);
   const root = resolve(ws.repoRoot, rootRel);
   const rootRelPosix = relativeCheckout(ws.repoRoot, root);
+  // 共享状态以任务名命名。同名另一条线的状态既不能覆盖，也不能交给清理脚本。
+  const state = readWorktreeState(ws.repoRoot, task);
+  if ((bound != null && bound !== rootRelPosix) ||
+      (state && (state.task !== task || state.path !== rootRelPosix || state.path !== bound))) {
+    return { ok: false, error: `Worktree binding mismatch for ${task}. Check the line, slug and worktree state before proceeding.` };
+  }
 
   for (const member of members) {
     member.worktree = join(root, member.path);
@@ -1275,7 +1212,10 @@ async function planPoly(
   const renderedBranch = branch.replaceAll("{line}", line);
   return {
     ok: true,
-    plan: { task, slug, line, branch: renderedBranch, rootRel: rootRelPosix, root, members, base: first.base },
+    plan: {
+      task, slug, line, branch: renderedBranch, rootRel: rootRelPosix, root, members, base: first.base,
+      target: { task: read.task, file, archived },
+    },
   };
 }
 
@@ -1315,12 +1255,7 @@ async function actionPolyUp(
   const reports: string[] = [];
 
   // --- 守卫（全部在写盘之前）---
-  // 注：manifest / 线 / 成员仓 / 基底 / 分支名校验在 planPoly（只读）里，先于这两条 task.json 守卫；
-  // 顺序是为了让「无 repos.json / 无线任务」这类配置错误在任何任务上下文下都先报出来。
-  const loaded = loadPolyTask(ws, name);
-  if (!loaded.ok) {
-    return loaded;
-  }
+  const loaded = plan.target;
   const { task: taskJson, file: taskJsonFile } = loaded;
   if (loaded.archived) {
     return { ok: false, error: `task ${name} is archived (${taskJsonFile}) — nonllis_worktree up needs a live task` };
@@ -1438,10 +1373,7 @@ async function actionPolyMerge(
     return planned;
   }
   const { plan } = planned;
-  const loaded = loadPolyTask(ws, name);
-  if (!loaded.ok) {
-    return loaded;
-  }
+  const loaded = plan.target;
   if (loaded.task.status !== "in_progress") {
     return { ok: false, error: `merge needs an in_progress task (status: ${loaded.task.status})` };
   }
@@ -1587,9 +1519,8 @@ async function actionPolyDown(
   const { plan } = planned;
   const reports: string[] = [];
 
-  const loaded = loadPolyTask(ws, name);
-  const archived = isArchivedInMain(ws.repoRoot, name) || isArchivedInMain(ws.checkoutRoot, name);
-  const status = archived ? "completed" : loaded.ok ? loaded.task.status : null;
+  const loaded = plan.target;
+  const status = loaded.archived ? "completed" : loaded.task.status;
   if (status === "in_progress" && !params.force) {
     return {
       ok: false,
@@ -1631,6 +1562,15 @@ async function actionPolyDown(
     reports.push(...cleanup.value);
   }
 
+  // steps.down 可以给 task.json 写项目字段。固定原文件重读，不能用装配前的快照覆盖脚本结果。
+  const latest = readTaskJson(loaded.file);
+  const state = readWorktreeState(ws.repoRoot, name);
+  if (!latest.ok || latest.task.name !== loaded.task.name || latest.task.line !== loaded.task.line ||
+      latest.task.extra?.worktree_path !== loaded.task.extra?.worktree_path ||
+      (state && (state.task !== name || state.path !== plan.rootRel))) {
+    return { ok: false, error: `Worktree binding changed for ${name}. Check ${loaded.file} before retrying down.` };
+  }
+
   // 逐成员拆（由内向外），分支保险丝每成员各判一次；分支未合流不算失败（报告即可）
   const leftovers: string[] = [];
   for (const member of plan.members) {
@@ -1651,16 +1591,10 @@ async function actionPolyDown(
   removeWorktreeState(ws.repoRoot, name);
 
   // task.json 解绑：worktree_path / worktree_bases 清掉，branch / base_branch 保留为历史
-  const taskJsonFile = polyTaskJson(ws, name);
-  if (taskJsonFile !== null) {
-    const read = readTaskJson(taskJsonFile);
-    if (read.ok) {
-      const extra = { ...read.task.extra };
-      delete extra.worktree_path;
-      delete extra.worktree_bases;
-      writeTaskJson(taskJsonFile, { ...read.task, extra });
-    }
-  }
+  const extra = { ...latest.task.extra };
+  delete extra.worktree_path;
+  delete extra.worktree_bases;
+  writeTaskJson(loaded.file, { ...latest.task, extra });
   return { ok: true, text: [`Down ${name} (line ${plan.line})`, ...reports, ...leftovers, "Task json: worktree_path cleared"].join("\n") };
 }
 

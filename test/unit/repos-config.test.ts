@@ -5,7 +5,7 @@
  */
 
 import { afterEach, describe, expect, it } from "vitest";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { DEFAULT_REPOS_JSON } from "../fixtures/polyrepo.ts";
@@ -191,4 +191,14 @@ describe("validateReposConfig 边界", () => {
     expect(config.repos[0].id).toBe("backend");
     expectError({ repos: [{ id: "backend", path: "../x" }] }, ghost, "repos[0].path must resolve inside");
   });
+});
+
+it("通过符号链接进入项目时，成员路径和客户线以同一规范根校验", () => {
+  const root = makeRoot();
+  const link = join(root, "alias");
+  symlinkSync(root, link, "junction");
+  const fromLink = validateReposConfig(DEFAULT_REPOS_JSON, link);
+  expect(fromLink.ok).toBe(true);
+  expect(fromLink).toEqual(validateReposConfig(DEFAULT_REPOS_JSON, root));
+  expect(validateReposConfig({ ...DEFAULT_REPOS_JSON, root: ".." }, link).ok).toBe(false);
 });
