@@ -84,11 +84,11 @@ max-lines: 200
 
 | 动作 | 行为 |
 |---|---|
-| `up` | 线 = `task.json.line` → 任务目录路径 `tasks/lines/<line>/` 推导（两级都过线名白名单 `^[A-Za-z0-9._-]+$`，防手改 task.json 逃出线目录）；都没有 → 拒。manifest 无 `lines` 段 → 拒（不猜目录名）。每成员仓：基底 = 该线常驻检出 `lines/<line>/<repo.path>` 的**当前分支**（detached / 缺失 → 拒）；`git -C <成员主检出> worktree add -b <branch> <root>/<repo.path> <base>`；分支同名（模板如 `wt/{line}/{slug}`）。守卫顺序：已绑定（`task.json.worktree_path` 非空）→ 分支已存在 → 路径残留（`force` 只放行空目录）。任一成员失败 → 回滚已建成员（`worktree remove --force` + `branch -D`）。**任务目录不搬、指针不动**。写 `task.json`：`branch`、extra `worktree_path`（相对纪律根）/ `base_branch`（首成员基底）/ `worktree_bases`（`{repoId: base}`）；写状态文件 |
-| `merge` | 任务须 `in_progress`；每成员 worktree 已注册且存在；未提交改动拒（`allow_dirty` 放行）；`steps.merge` 在合流前跑（cwd 纪律根）。逐成员：线检出须在其基底分支上 → `git -C <线检出> merge --no-ff --no-edit <branch>`；失败 → `merge --abort`，报告已合成员。重跑幂等：HEAD 未前进的成员报 `Already merged … (idempotent)`（用 HEAD 前后判，不解析随 locale 变的 git 文案） |
-| `down` | 任务状态守卫同单仓（归档后视为 completed）；每成员脏检查；`steps.down`（cwd 任务树根）；逐成员 `worktree remove --force` + `prune` + 分支保险丝（每成员各判一次）；删状态文件；清 `task.json.worktree_path` / `worktree_bases`（`branch` / `base_branch` 保留为历史） |
+| `up` | 线 = `task.json.line` → 任务目录路径 `tasks/lines/<line>/` 推导（两级都过线名白名单 `^[A-Za-z0-9._-]+$`，防手改 task.json 逃出线目录）；都没有 → 拒。任务目录查找：活任务候选（`tasks/lines/<line>/`、平铺）都没有时回落到归档目录 `tasks/archive/<YYYY-MM>/<name>/task.json`（同名跨月取最新月份；`down` 靠它读回线名；`up` 对归档任务直接拒 `is archived`）。manifest 无 `lines` 段 → 拒（不猜目录名）。每成员仓：基底 = 该线常驻检出 `lines/<line>/<repo.path>` 的**当前分支**（detached / 缺失 → 拒）；`git -C <成员主检出> worktree add -b <branch> <root>/<repo.path> <base>`；分支同名（模板如 `wt/{line}/{slug}`）。守卫顺序：planPoly（manifest / 线 / 成员仓 / 基底 / 分支名校验，只读）→ 已归档 → 已绑定（`task.json.worktree_path` 非空）→ 分支已存在 → 路径残留（`force` 只放行空目录）。任一成员失败 → 回滚已建成员（`worktree remove --force` + `branch -D`）。**任务目录不搬、指针不动**。写 `task.json`：`branch`、extra `worktree_path`（相对纪律根）/ `base_branch`（首成员基底）/ `worktree_bases`（`{repoId: base}`）；写状态文件 |
+| `merge` | 任务须 `in_progress` 且非归档（archive 半状态下 json 仍 `in_progress`，单独一条 `is archived` 守卫）；每成员 worktree 已注册且存在；任务树未提交改动拒（`allow_dirty` 放行）；**线检出脏**（`status --porcelain --untracked-files=no`，只算 tracked；`allow_dirty` 不绕过）拒；**线检出分支漂移**（当前分支 ≠ 记录的 `worktree_bases[id]`）拒，整次声明 `nothing merged` 并给 `align <lineCheckout> back to <base> first`；脏检查或 `git status` 失败（fail-closed）也在这一层拒；`steps.merge` 在合流前跑（cwd 纪律根）。逐成员：线检出须在其基底分支上 → `git -C <线检出> merge --no-ff --no-edit <branch>`；失败 → `merge --abort`，报告已合成员。重跑幂等：HEAD 未前进的成员报 `Already merged … (idempotent)`（用 HEAD 前后判，不解析随 locale 变的 git 文案） |
+| `down` | 任务状态守卫同单仓（归档后视为 completed；归档任务定位回落 `tasks/archive/*/`，解绑写回归档 task.json）；每成员脏检查；`steps.down`（cwd 任务树根）；逐成员 `worktree remove --force` + `prune` + 分支保险丝（每成员各判一次，`upstream` 优先取记录的 `worktree_bases[id]`）；删状态文件；清 `task.json.worktree_path` / `worktree_bases`（`branch` / `base_branch` 保留为历史） |
 
-**基底取线检出当前分支**而不是复制 `lines.conf`：同一事实两处维护必漂移；`line.sh` 负责把线检出对齐到线分支。
+**基底取线检出当前分支**而不是复制 `lines.conf`：同一事实两处维护必漂移；`line.sh` 负责把线检出对齐到线分支。这是 `up` 的口径（写入 `worktree_bases`）；`merge` / `down` 以 `task.json.extra.worktree_bases[id]` 为准（只在任务仍绑定 worktree、即 `worktree_path` 非空时采信）：线检出一旦漂移，`merge` 拒而不是合进错分支，`down` 的保险丝仍指向 up 时的真基底。
 
 ## 分支保险丝（`down`，`create:"nonllis"`）
 
@@ -108,6 +108,11 @@ max-lines: 200
 | `repos.json` 无 `lines` 段 | `ok:false` `polyrepo task trees need a "lines" section in .nonllis/repos.json` |
 | `task.json.line` 或路径推导的线名不过白名单 | 视为无线 → `task <n> has no line` |
 | polyrepo 任务无线 | `ok:false` `task <n> has no line; polyrepo task trees need one` |
+| 归档任务跑 `up` | `ok:false` `task <n> is archived (<file>) — nonllis_worktree up needs a live task` |
+| `merge` 时线检出分支漂移 | `ok:false` `line checkout branch drifted since nonllis_worktree up — nothing merged` + 每成员 `align <lineCheckout> back to <base> first`；零 git 写 |
+| `merge` 时线检出有 tracked 改动 | `ok:false` `line checkouts have tracked uncommitted changes: <id> (n) — commit or stash them in the line checkout first; nothing merged`；`allow_dirty` 不绕过；只有 untracked 文件时放行 |
+| `merge` 时 `git status` 读不出（任务树或线检出） | `ok:false` `cannot read git status in <path> — nothing merged`（fail-closed）；零 git 写 |
+| 归档 task.json 仍 `in_progress`（archive 半状态）时跑 `merge` | `ok:false` `task <n> is archived (<file>) — nothing merged`；零 git 写（正常 completed 归档跑 merge 得到的是 `merge needs an in_progress task (status: completed)`） |
 | 状态文件指向缺失 / 未注册的 worktree | `status` anomaly：`state file points at a missing worktree` / `an unregistered worktree` |
 
 ## Why

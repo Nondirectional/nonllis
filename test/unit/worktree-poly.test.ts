@@ -7,7 +7,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -251,6 +251,147 @@ describe.skipIf(!GIT_AVAILABLE)("polyrepo 任务树", () => {
     const text = await ok(await runWorktreeAction({ action: "down", task: name, force: true }, scene.ws, scene.fx.exec));
     expect(text).toContain("Branch: wt/hy/demo deleted (-D)");
     expect(existsSync(scene.camp("demo"))).toBe(false);
+  });
+
+  it("归档后的任务：down 仍能找到线并拆除（archive 目录回落），up 拒绝", async () => {
+    const scene = await setup();
+    const name = await createTask(scene);
+    await ok(await runWorktreeAction({ action: "up", task: name }, scene.ws, scene.fx.exec));
+    await commitInTree(scene, name);
+    await ok(await runWorktreeAction({ action: "merge", task: name }, scene.ws, scene.fx.exec));
+
+    // 真归档：任务目录 rename 到 tasks/archive/<month>/<name>，task.json 标 completed
+    const archiveDir = join(scene.fx.platform, ".nonllis", "tasks", "archive", "2026-12");
+    mkdirSync(archiveDir, { recursive: true });
+    renameSync(scene.taskDir(name), join(archiveDir, name));
+    const archivedFile = join(archiveDir, name, "task.json");
+    const archived = readTaskJson(archivedFile);
+    expect(archived.ok).toBe(true);
+    if (archived.ok) {
+      writeTaskJson(archivedFile, { ...archived.task, status: "completed" });
+    }
+
+    expect(await err(await runWorktreeAction({ action: "up", task: name }, scene.ws, scene.fx.exec))).toContain("is archived");
+
+    const text = await ok(await runWorktreeAction({ action: "down", task: name }, scene.ws, scene.fx.exec));
+    expect(text).toContain("Removed backend worktree");
+    expect(text).toContain("Branch: wt/hy/demo deleted (-d, merged into DMS/HY/main)");
+    expect(text).toContain("Branch: wt/hy/demo deleted (-d, merged into dev/stand-alone-obio)");
+    expect(existsSync(scene.camp("demo"))).toBe(false);
+
+    const after = readTaskJson(archivedFile);
+    expect(after.ok).toBe(true);
+    if (after.ok) {
+      expect(after.task.extra?.worktree_path).toBeUndefined();
+      expect(after.task.extra?.worktree_bases).toBeUndefined();
+    }
+  });
+
+  it("merge 守卫：线检出分支漂移 → 拒（align … first）、两仓 HEAD 不动", async () => {
+    const scene = await setup();
+    const name = await createTask(scene);
+    await ok(await runWorktreeAction({ action: "up", task: name }, scene.ws, scene.fx.exec));
+    await commitInTree(scene, name);
+    const lineBackend = scene.fx.lineRepo("hy", "backend");
+    const lineFrontend = scene.fx.lineRepo("hy", "frontend");
+    await scene.fx.git(["checkout", "-q", "-b", "drifted"], lineBackend);
+    const backendHead = (await scene.fx.exec("git", ["rev-parse", "HEAD"], { cwd: lineBackend })).stdout;
+    const frontendHead = (await scene.fx.exec("git", ["rev-parse", "HEAD"], { cwd: lineFrontend })).stdout;
+
+    const message = await err(await runWorktreeAction({ action: "merge", task: name }, scene.ws, scene.fx.exec));
+    expect(message).toContain("line checkout branch drifted since nonllis_worktree up — nothing merged");
+    expect(message).toContain("backend line checkout");
+    expect(message).toContain(`align ${lineBackend} back to DMS/HY/main first`);
+    // 两仓 HEAD 都没动——漂移是整次 merge 的前置守卫，不是逐成员部分合并
+    expect((await scene.fx.exec("git", ["rev-parse", "HEAD"], { cwd: lineBackend })).stdout).toBe(backendHead);
+    expect((await scene.fx.exec("git", ["rev-parse", "HEAD"], { cwd: lineFrontend })).stdout).toBe(frontendHead);
+  });
+
+  it("down：线检出漂移后分支保险丝仍按 up 时记录的基底判定", async () => {
+    const scene = await setup();
+    const name = await createTask(scene);
+    await ok(await runWorktreeAction({ action: "up", task: name }, scene.ws, scene.fx.exec));
+    await commitInTree(scene, name);
+    await ok(await runWorktreeAction({ action: "merge", task: name }, scene.ws, scene.fx.exec));
+    const file = join(scene.taskDir(name), "task.json");
+    const read = readTaskJson(file);
+    if (read.ok) {
+      writeTaskJson(file, { ...read.task, status: "completed" });
+    }
+    // 线检出漂到别的分支：基底不能取当前分支，否则会报「not merged into drifted」
+    await scene.fx.git(["checkout", "-q", "-b", "drifted"], scene.fx.lineRepo("hy", "backend"));
+
+    const text = await ok(await runWorktreeAction({ action: "down", task: name }, scene.ws, scene.fx.exec));
+    expect(text).toContain("Branch: wt/hy/demo deleted (-d, merged into DMS/HY/main)");
+    expect(text).toContain("Branch: wt/hy/demo deleted (-d, merged into dev/stand-alone-obio)");
+  });
+
+  it("merge 守卫：线检出 tracked 改动 → 拒（allow_dirty 不绕过）；只有 untracked 文件放行", async () => {
+    const scene = await setup();
+    const name = await createTask(scene);
+    await ok(await runWorktreeAction({ action: "up", task: name }, scene.ws, scene.fx.exec));
+    await commitInTree(scene, name);
+    const lineBackend = scene.fx.lineRepo("hy", "backend");
+    const headBefore = (await scene.fx.exec("git", ["rev-parse", "HEAD"], { cwd: lineBackend })).stdout;
+
+    writeFileSync(join(lineBackend, "README.md"), "改了一个已跟踪文件\n", "utf8");
+    const blocked = await err(await runWorktreeAction({ action: "merge", task: name }, scene.ws, scene.fx.exec));
+    expect(blocked).toContain("line checkouts have tracked uncommitted changes: backend (1)");
+    expect(blocked).toContain("nothing merged");
+    expect((await scene.fx.exec("git", ["rev-parse", "HEAD"], { cwd: lineBackend })).stdout).toBe(headBefore);
+    // allow_dirty 只管任务树，不绕过线检出脏
+    expect(await err(await runWorktreeAction({ action: "merge", task: name, allow_dirty: true }, scene.ws, scene.fx.exec))).toContain(
+      "line checkouts have tracked uncommitted changes: backend (1)",
+    );
+
+    // 恢复 tracked 文件、只留一个 untracked，merge 放行
+    await scene.fx.git(["checkout", "--", "README.md"], lineBackend);
+    writeFileSync(join(lineBackend, "notes-untracked.txt"), "x\n", "utf8");
+    const text = await ok(await runWorktreeAction({ action: "merge", task: name }, scene.ws, scene.fx.exec));
+    expect(text).toContain("Merged wt/hy/demo into DMS/HY/main (backend)");
+    // untracked 文件不得被卷进合并提交
+    expect((await scene.fx.exec("git", ["ls-files", "--error-unmatch", "--", "notes-untracked.txt"], { cwd: lineBackend })).code).not.toBe(0);
+  });
+
+  it("merge：旧任务无 worktree_bases（只有 worktree_path）不误拒", async () => {
+    const scene = await setup();
+    const name = await createTask(scene);
+    await ok(await runWorktreeAction({ action: "up", task: name }, scene.ws, scene.fx.exec));
+    await commitInTree(scene, name);
+    // 模拟旧任务 / 手改：去掉 worktree_bases，只留 worktree_path
+    const file = join(scene.taskDir(name), "task.json");
+    const read = readTaskJson(file);
+    expect(read.ok).toBe(true);
+    if (read.ok) {
+      const extra = { ...read.task.extra };
+      delete extra.worktree_bases;
+      writeTaskJson(file, { ...read.task, extra });
+    }
+    const text = await ok(await runWorktreeAction({ action: "merge", task: name }, scene.ws, scene.fx.exec));
+    expect(text).toContain("Merged wt/hy/demo into DMS/HY/main (backend)");
+  });
+
+  it("up：残留 worktree_bases 但未绑定（缺 worktree_path）时不采信，按线检出当前分支建树", async () => {
+    const scene = await setup();
+    const name = await createTask(scene);
+    const file = join(scene.taskDir(name), "task.json");
+    const read = readTaskJson(file);
+    expect(read.ok).toBe(true);
+    if (read.ok) {
+      writeTaskJson(file, {
+        ...read.task,
+        extra: { worktree_bases: { backend: "stale-branch", frontend: "stale-branch" } },
+      });
+    }
+    const text = await ok(await runWorktreeAction({ action: "up", task: name }, scene.ws, scene.fx.exec));
+    expect(text).toContain("Branch: wt/hy/demo (backend←DMS/HY/main, frontend←dev/stand-alone-obio)");
+  });
+
+  it("up：不存在的任务 → 先在 planPoly 的线推导处拒（has no line）", async () => {
+    const scene = await setup();
+    // 任务全无 → 先在 planPoly 的线推导处报 has no line（loadPolyTask 的 not found 只在极窄竞态下才走到）
+    const message = await err(await runWorktreeAction({ action: "up", task: "12-16-no-such-task" }, scene.ws, scene.fx.exec));
+    expect(message).toContain("has no line");
   });
 
   it("status：provision 摘要含 members", async () => {

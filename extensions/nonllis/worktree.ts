@@ -1090,25 +1090,58 @@ async function actionDown(
 // polyrepo 任务树（members 非空）
 // ---------------------------------------------------------------------------
 
-/** polyrepo 任务目录的 task.json 路径：按候选序（线优先于平铺）取第一个存在的。 */
+/**
+ * polyrepo 任务目录的 task.json 路径：按候选序（线优先于平铺）取第一个存在的；
+ * 活任务都没有时回落到归档目录（`tasks/archive/<month>/<name>`，月份按名降序取最新命中）——
+ * 归档之后收尾还差一步 `down`，它要读回任务的线名（`task.json.line`）。
+ */
 function polyTaskJson(ws: Workspace, name: string): string | null {
-  return taskDirsFor(ws, name).map((dir) => join(dir, "task.json")).find((file) => existsSync(file)) ?? null;
+  const live = taskDirsFor(ws, name).map((dir) => join(dir, "task.json")).find((file) => existsSync(file));
+  return live ?? archivedTaskJson(ws.checkoutRoot, name);
 }
 
-/** 读 polyrepo 任务目录的 task.json；找不到 / 读不懂给统一文案。 */
+/** 归档目录里的 task.json（`<checkoutRoot>/.nonllis/tasks/archive/<YYYY-MM>/<name>/task.json`）；没有 → null。 */
+function archivedTaskJson(checkoutRoot: string, name: string): string | null {
+  const archiveRoot = join(checkoutRoot, ".nonllis", "tasks", "archive");
+  let months: string[];
+  try {
+    months = readdirSync(archiveRoot, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => entry.name)
+      .sort()
+      .reverse(); // 降序：同名跨月归档（archive 只拦当月重名）时取最新那份
+  } catch {
+    return null;
+  }
+  for (const month of months) {
+    const file = join(archiveRoot, month, name, "task.json");
+    if (existsSync(file)) {
+      return file;
+    }
+  }
+  return null;
+}
+
+/** 读 polyrepo 任务目录的 task.json；找不到 / 读不懂给统一文案。archive=true 表示命中归档目录。 */
 function loadPolyTask(
   ws: Workspace,
   name: string,
-): { ok: true; task: TaskJson; file: string } | { ok: false; error: string } {
+): { ok: true; task: TaskJson; file: string; archived: boolean } | { ok: false; error: string } {
   const file = polyTaskJson(ws, name);
   if (file === null) {
-    return { ok: false, error: `task ${name} not found under ${ws.checkoutRoot} (looked in tasks/ and tasks/lines/*)` };
+    return { ok: false, error: `task ${name} not found under ${ws.checkoutRoot} (looked in tasks/, tasks/lines/*, and tasks/archive/*)` };
   }
   const read = readTaskJson(file);
   if (!read.ok) {
     return { ok: false, error: `cannot read ${file}: ${read.problem}` };
   }
-  return { ok: true, task: read.task, file };
+  const archived = pathIsUnderArchive(file);
+  return { ok: true, task: read.task, file, archived };
+}
+
+/** 任务 json 路径是否落在归档目录 `tasks/archive/<month>/<name>/task.json` 里。 */
+function pathIsUnderArchive(file: string): boolean {
+  return /[\\/]\.nonllis[\\/]tasks[\\/]archive[\\/][^\\/]+[\\/][^\\/]+[\\/]task\.json$/.test(file);
 }
 
 /** 一个成员仓在任务树里的落点与基底。 */
@@ -1122,6 +1155,9 @@ interface MemberPlan {
   lineCheckout: string;
   /** 任务树里该成员仓的绝对路径。 */
   worktree: string;
+  /** 线检出当前分支（实测值）；漂移检查拿它和 `base` 比。 */
+  currentBase: string;
+  /** 权威基底：已绑定 worktree 的任务取 `task.json.extra.worktree_bases[id]`（up 时记录，漂移时仍指向真基底），否则 = `currentBase`。 */
   base: string;
 }
 
@@ -1160,11 +1196,14 @@ async function planPoly(
   }
   const { slug } = slugResult;
 
-  // 任务目录按 polyrepo 候选序找（线目录优先于平铺，见 spec/polyrepo.md §任务目录契约）
+  // 任务目录按 polyrepo 候选序找（线目录优先于平铺，归档目录兜底，见 spec/polyrepo.md §任务目录契约）
   const taskJsonFile = polyTaskJson(ws, task);
   // 线：task.json.line → 任务目录路径 tasks/lines/<line>/<task> → 报错（不猜）。两级来源都过线名白名单：
   // 线名随后拼进 lines/<line>/<repo.path>，手改 task.json 的 line 含 `..` 会逃出线目录
   let line: string | null = null;
+  // up 时记录的基底（task.json.extra.worktree_bases）：只有任务还绑定着 worktree 才采信——
+  // down 之后该字段被清掉，此时 up 建新树必须取线检出当前分支，不能被残留的旧基底带偏
+  let recordedBases: Record<string, unknown> | null = null;
   if (taskJsonFile !== null) {
     const read = readTaskJson(taskJsonFile);
     if (read.ok && typeof read.task.line === "string" && isValidLineName(read.task.line)) {
@@ -1173,6 +1212,13 @@ async function planPoly(
       const m = /[\\/]\.nonllis[\\/]tasks[\\/]lines[\\/]([^\\/]+)[\\/]/.exec(taskJsonFile);
       if (m !== null && isValidLineName(m[1]!)) {
         line = m[1]!;
+      }
+    }
+    const bound = read.ok && read.task.extra?.worktree_path !== undefined && read.task.extra?.worktree_path !== null;
+    if (bound) {
+      const bases = read.task.extra?.worktree_bases;
+      if (bases !== null && typeof bases === "object") {
+        recordedBases = bases as Record<string, unknown>;
       }
     }
   }
@@ -1194,7 +1240,7 @@ async function planPoly(
     }
     const mainCheckout = resolve(ws.checkoutRoot, repo.path);
     const lineCheckout = resolve(ws.checkoutRoot, linesDir, line, repo.path);
-    members.push({ id, path: repo.path, mainCheckout, lineCheckout, worktree: "", base: "" });
+    members.push({ id, path: repo.path, mainCheckout, lineCheckout, worktree: "", base: "", currentBase: "" });
   }
 
   const first = members[0]!;
@@ -1217,11 +1263,13 @@ async function planPoly(
       };
     }
     const current = await git(exec, member.lineCheckout, ["rev-parse", "--abbrev-ref", "HEAD"]);
-    const base = current.code === 0 ? current.stdout.trim() : "";
-    if (base === "" || base === "HEAD") {
+    const currentBase = current.code === 0 ? current.stdout.trim() : "";
+    if (currentBase === "" || currentBase === "HEAD") {
       return { ok: false, error: `cannot determine the base branch of ${member.lineCheckout} (detached or not a git checkout)` };
     }
-    member.base = base;
+    const recorded = recordedBases?.[member.id];
+    member.currentBase = currentBase;
+    member.base = typeof recorded === "string" && recorded !== "" ? recorded : currentBase;
   }
 
   const renderedBranch = branch.replaceAll("{line}", line);
@@ -1267,11 +1315,16 @@ async function actionPolyUp(
   const reports: string[] = [];
 
   // --- 守卫（全部在写盘之前）---
+  // 注：manifest / 线 / 成员仓 / 基底 / 分支名校验在 planPoly（只读）里，先于这两条 task.json 守卫；
+  // 顺序是为了让「无 repos.json / 无线任务」这类配置错误在任何任务上下文下都先报出来。
   const loaded = loadPolyTask(ws, name);
   if (!loaded.ok) {
     return loaded;
   }
   const { task: taskJson, file: taskJsonFile } = loaded;
+  if (loaded.archived) {
+    return { ok: false, error: `task ${name} is archived (${taskJsonFile}) — nonllis_worktree up needs a live task` };
+  }
   if (taskJson.extra?.worktree_path !== undefined && taskJson.extra.worktree_path !== null) {
     return { ok: false, error: `task ${name} already has a worktree bound: ${String(taskJson.extra.worktree_path)} — down it first` };
   }
@@ -1392,22 +1445,64 @@ async function actionPolyMerge(
   if (loaded.task.status !== "in_progress") {
     return { ok: false, error: `merge needs an in_progress task (status: ${loaded.task.status})` };
   }
+  // 归档任务不合并：archive 的半状态（目录已移、json 还是 in_progress）下 status 守卫拦不住
+  if (loaded.archived) {
+    return { ok: false, error: `task ${name} is archived (${loaded.file}) — nothing merged` };
+  }
   const reports: string[] = [];
   const dirtyMembers: string[] = [];
+  const dirtyLineCheckouts: string[] = [];
+  const driftedLineCheckouts: string[] = [];
   for (const member of plan.members) {
     const registered = (await worktreeListOf(exec, member.mainCheckout)).some((entry) => canonicalPath(entry.path) === canonicalPath(member.worktree));
     if (!registered || !existsSync(member.worktree)) {
       return { ok: false, error: `no worktree for ${member.id} at ${member.worktree} — run nonllis_worktree up first` };
     }
     const changes = await uncommittedFiles(exec, member.worktree, name);
-    if (changes !== null && changes.files.length > 0) {
+    if (changes === null) {
+      return { ok: false, error: `cannot read git status in ${member.worktree} — nothing merged` };
+    }
+    if (changes.files.length > 0) {
       dirtyMembers.push(`${member.id} (${changes.files.length})`);
+    }
+    // 线检出脏：只看已跟踪文件（`--untracked-files=no`）——untracked 文件不会被 merge 卷进提交，
+    // 而 tracked 改动会跟着 merge 进合并提交（旧 twt.sh 的口径）。`allow_dirty` 只管任务树，不绕过这条。
+    // 读不出状态就拒（fail-closed）：守卫自己失效比误拒更难发现。
+    const lineStatus = await git(exec, member.lineCheckout, ["status", "--porcelain", "--untracked-files=no"]);
+    if (lineStatus.code !== 0) {
+      return { ok: false, error: `cannot read git status in ${member.lineCheckout} — nothing merged` };
+    }
+    const trackedChanges = lineStatus.stdout.split("\n").filter((line) => line.trim() !== "");
+    if (trackedChanges.length > 0) {
+      dirtyLineCheckouts.push(`${member.id} (${trackedChanges.length})`);
+    }
+    // 分支漂移：基底以 up 时记录的 `worktree_bases[id]`（= member.base）为准，不信任线检出的当前分支——
+    // 线检出切到别的分支时把任务合进去是无声的灾难，宁可拒。
+    if (member.currentBase !== member.base) {
+      driftedLineCheckouts.push(
+        `${member.id} line checkout ${member.lineCheckout} is on ${member.currentBase}, expected ${member.base} — align ${member.lineCheckout} back to ${member.base} first`,
+      );
     }
   }
   if (dirtyMembers.length > 0 && !params.allow_dirty) {
     return {
       ok: false,
       error: `worktrees have uncommitted changes: ${dirtyMembers.join(", ")} — commit or stash them, or pass allow_dirty: true`,
+    };
+  }
+  if (dirtyLineCheckouts.length > 0) {
+    return {
+      ok: false,
+      error: `line checkouts have tracked uncommitted changes: ${dirtyLineCheckouts.join(", ")} — commit or stash them in the line checkout first; nothing merged`,
+    };
+  }
+  if (driftedLineCheckouts.length > 0) {
+    return {
+      ok: false,
+      error: [
+        "line checkout branch drifted since nonllis_worktree up — nothing merged:",
+        ...driftedLineCheckouts.map((line) => `  ${line}`),
+      ].join("\n"),
     };
   }
   if (config.steps?.merge !== undefined && params.no_hook !== true) {
