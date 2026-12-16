@@ -1,0 +1,17 @@
+{
+  "name": "nonllis-local",
+  "plugins": [
+    {
+      "name": "nonllis",
+      "source": {
+        "source": "local",
+        "path": "./plugins/nonllis"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Productivity"
+    }
+  ]
+}

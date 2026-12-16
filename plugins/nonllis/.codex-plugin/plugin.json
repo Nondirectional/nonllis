@@ -1,0 +1,7 @@
+{
+  "name": "nonllis",
+  "version": "0.1.0",
+  "description": "pi 与 Codex CLI 共享的工程工作流，管理任务、规范、工作树和日志",
+  "skills": "./skills/",
+  "mcpServers": "./.mcp.json"
+}

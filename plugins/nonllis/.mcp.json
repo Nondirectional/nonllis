@@ -1,0 +1,16 @@
+{
+  "mcpServers": {
+    "nonllis": {
+      "command": "node",
+      "args": [
+        "--input-type=commonjs",
+        "-e",
+        "require(require('node:path').join(process.env.CODEX_HOME || require('node:path').join(require('node:os').homedir(), '.codex'), 'plugins/cache/nonllis-local/nonllis/0.1.0/mcp.cjs'))"
+      ],
+      "env_vars": [
+        "CODEX_HOME",
+        "NONLLIS_LINE"
+      ]
+    }
+  }
+}
