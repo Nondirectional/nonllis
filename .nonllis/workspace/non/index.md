@@ -8,8 +8,8 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-1.md`
-- **Total Sessions**: 19
-- **Last Active**: 2026-12-14
+- **Total Sessions**: 20
+- **Last Active**: 2026-12-16
 <!-- @@@/auto:current-status -->
 
 ---
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-1.md` | ~847 | Active |
+| `journal-1.md` | ~892 | Active |
 <!-- @@@/auto:active-documents -->
 
 ---
@@ -29,6 +29,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 20 | 2026-12-16 | 任务根与代码根分离（worktree 单会话 + polyrepo 任务树） | `76e2f3a` | `main` |
 | 19 | 2026-12-14 | 代码注释规范 spec（参考 biohub-platform） | `eb90e00` | `main` |
 | 18 | 2026-12-14 | spec 分层改按内容性质：shared 只放与分支无关的规范 | `8a66883`, `c4620d3` | `main` |
 | 17 | 2026-12-14 | polyrepo 归档扫描覆盖成员仓全部 ref——未定线会话归档线任务不再漏数、wip 守卫不再漏检 | `f46bc18` | `main` |

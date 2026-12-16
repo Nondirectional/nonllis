@@ -845,3 +845,48 @@ polyrepo 下 archive 的归属扫描把 ws.repos（按会话线算出的代码�
 - 另立任务：清 .nonllis/spec/ 自身 8 处任务引用（polyrepo.md:15 的「PRD/design 在同名任务目录」归档后即悬空）
 - 另立任务：清 extensions/ 的 M3–M7 里程碑编号 10 处，init.ts 的 M6（备料）/ M7（残缺块）需重写成有意义的名字
 - code-comments.md 149/150 行零余量——下次补充先考虑拆
+
+
+## Session 20: 任务根与代码根分离（worktree 单会话 + polyrepo 任务树）
+<!-- nonllis:session 20 -->
+
+**Date**: 2026-12-16
+**Task**: 12-16-task-root-vs-code-root
+**Branch**: `main`
+
+### Summary
+
+任务根与代码根分离：task.json 未知字段透传（修 biohub twt 绑定被抹）、nonllis_worktree up 保留指针指向 worktree、注入与 start 文本新增 Code root 行、polyrepo 读 worktree_path 注入成员仓代码根、spec 路径口径按 Code root/纪律根分。
+
+### Decisions
+
+- task.json 未知顶层键原样透传（Object.defineProperty 防 __proto__；已知字段在前、extra 按原顺序在后）
+- up 不再清本会话指针，改为 writeOwnPointer(..., checkoutOverride = 相对 repoRoot 的 worktree 路径)；readActiveTask 按 own.checkout 找到 worktree 任务
+- Code root 行注入（Task 之后、Tier 之前）：单仓任务根≠会话 checkout → 绝对路径；polyrepo task.json.worktree_path 可信（相对、无 ..、无反斜杠/控制字符）→ 按 manifest 顺序列成员仓
+- start 三条路径（普通/收养/幂等）在任务根≠会话 checkout 时都带 Code root 提示；普通路径 branch 取 worktree 分支，不覆盖 task.json.branch
+- RepoView 新增 path（相对纪律根，含 config.root 前缀）供 Code root 拼接
+- down 在本会话指针指向被拆 worktree 时清指针，避免 stale 噪音
+- 不切会话 cwd（pi 不可变）；不拦内置工具落点（只提示）；polyrepo worktree 生命周期仍归 twt.sh
+- R6：单仓有 Code root 时 spec 读/写用 <Code root>/.nonllis/spec/... 绝对路径（分支作用域）；polyrepo spec 恒在纪律根
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `76e2f3a` | feat(task): 任务根与代码根分离——extra 透传、up 保留指针、Code root 注入 |
+
+### Testing
+
+- [OK] npx vitest run → 15 files / 461 tests passed
+- [OK] npx tsc --noEmit → 通过
+- [OK] 现场（非破坏性）：non-erp 真实状态收养 12-16-customer-excel-import → Adopted 文本与注入均带 Code root: /home/non/Projects/non-erp-wt/customer-excel-import（验证后清理临时指针）
+- [OK] biohub 真实历史 task.json（de65e857，含 worktree_path/base_branch/meta.twt）read→write 字段与顺序保留
+- [OK] 隔离临时仓单会话 create→start→up→收养→绝对路径改文件→commit→merge→archive 全链路通过
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- 在 non-erp 主仓会话（/reload 后）继续 12-16-customer-excel-import：直接 nonllis_task start 确认 → 按注入的 Code root 绝对路径改代码
