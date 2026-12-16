@@ -8,7 +8,7 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-1.md`
-- **Total Sessions**: 21
+- **Total Sessions**: 22
 - **Last Active**: 2026-12-16
 <!-- @@@/auto:current-status -->
 
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-1.md` | ~936 | Active |
+| `journal-1.md` | ~980 | Active |
 <!-- @@@/auto:active-documents -->
 
 ---
@@ -29,6 +29,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 22 | 2026-12-16 | nonllis_worktree polyrepo 三缺口：归档定位 / 线分支漂移守卫 / 线检出脏检查 | `fd6e033` | `main` |
 | 21 | 2026-12-16 | nonllis_worktree 接管 worktree 管理：声明式装配 + polyrepo 任务树 + 注入两行 | `f544a22` | `main` |
 | 20 | 2026-12-16 | 任务根与代码根分离（worktree 单会话 + polyrepo 任务树） | `76e2f3a` | `main` |
 | 19 | 2026-12-14 | 代码注释规范 spec（参考 biohub-platform） | `eb90e00` | `main` |

@@ -1,9 +1,9 @@
 {
   "name": "12-16-worktree-poly-gaps",
   "title": "nonllis_worktree polyrepo 三个缺口：归档定位 / 线分支漂移守卫 / 线检出脏检查",
-  "status": "in_progress",
+  "status": "completed",
   "created_at": "2026-12-16",
-  "completed_at": null,
+  "completed_at": "2026-12-16",
   "branch": "main",
   "parent": null,
   "notes": "",

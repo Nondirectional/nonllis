@@ -934,3 +934,47 @@ nonllis_worktree 接管 worktree 管理：worktree.json 新增 members/slots/env
 - non-erp 另开任务：把 worktree.json 改成声明式（slots/env/steps），wt_up/wt_down/wt_merge 退化为 occupied.command + 必要的 steps；验证 pnpm lockfile shim、docker 卷清理能否全部声明化
 - biohub-platform 另开任务：worktree.json 配 members + branch 模板 wt/{line}/{slug}，twt.sh 退役；workflow.local.md 里「nonllis_worktree 在本仓库尚不可用」那行要删
 - N1：状态文件加可选 base 字段，down 的分支处置文案优先用 up 时基底（现在用重算的 plan.base，主检出切过分支时文案会指向错误的 upstream）
+- （Session 22 已修掉上面 N1 的实际效果：down 的保险丝上游改取 task.json.extra.worktree_bases[id]，不再用重算的当前分支）
+
+
+## Session 22: nonllis_worktree polyrepo 三缺口：归档定位 / 线分支漂移守卫 / 线检出脏检查
+<!-- nonllis:session 22 -->
+
+**Date**: 2026-12-16
+**Task**: 12-16-worktree-poly-gaps
+**Branch**: `main`
+
+### Summary
+
+接手 biohub 任务树迁移之前先补掉交接单列出的三个 polyrepo 缺口：① `polyTaskJson` 活任务找不到时回落 `tasks/archive/<YYYY-MM>/<name>/task.json`（归档后 `down` 能读回 `line`；`up` 对归档任务报 `is archived`；`merge` 加 `is archived` 兜住 archive 半状态）；② `merge` 恢复线检出分支漂移守卫——`MemberPlan.base` 改权威基底（`task.json.extra.worktree_bases[id]`，仅 `worktree_path` 非空时采信），新增 `currentBase` 实测值，不一致整体拒 `align <lineCheckout> back to <base> first`；③ `merge` 守卫段新增线检出 tracked 脏检查（`--untracked-files=no`，`allow_dirty` 不绕过）与两条 fail-closed（`git status` 读不出就拒）。`down` 的分支保险丝上游随之优先用记录基底。新增 7 条回归用例（worktree-poly 8→15）、spec `worktree-provision.md` 同步。reviewer 派发两轮（首轮 2 应修 + 5 建议，次轮复核全通过、4 条 nit 已收）。
+
+### Decisions
+
+- 记录基底只在任务仍绑定 worktree（`extra.worktree_path` 非空）时采信：`down` 会清 `worktree_bases`，残留旧值被 `up` 采信会让新树从旧基底切出
+- 漂移与线检出脏检查提到 merge 合并循环之前的守卫段（在 `steps.merge` hook 之前）→ 整次拒绝、声明 `nothing merged`、零 git 写，不存在逐成员部分合并
+- fail-closed：`git status` 非零 / `uncommittedFiles` 返回 null → 拒（守卫自己失效不能当干净放行）
+- `archivedTaskJson` 月份 `.sort().reverse()` 取最新（同名跳月归档合法，archive 只拦当月重名）
+- 守卫顺序不变（`planPoly` 仍在前）：否则既有契约「members 配置但无 repos.json → repos.json is missing」失效；spec 措辞改成如实描述顺序
+- 已知风险（未改，低概率）：线会话下「别线有同名活任务 + 本线归档目录有同名归档」时 `polyTaskJson` 挂到归档那份
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `fd6e033` | fix(worktree): polyrepo 任务树补归档定位、线检出漂移与脏守卫 |
+
+### Testing
+
+- [OK] npx vitest run → 18 files / 544 tests 全绿（基线 537 + 新增 7）
+- [OK] npx tsc --noEmit → 通过
+- [OK] 红验证：stash 掉 worktree.ts 改动重跑 worktree-poly.test.ts → 新增 4 条全红（归档 down / 漂移拒 / down 记录基底 / 线检出脏拒），旧 8 条全绿
+- [OK] reviewer 复核（runId del_pqfwl5_j3kx → del_pqmsev_l252）：5 项修复全部正确落地、无新引入缺陷；4 条 nit（注释/标题/工件措辞）已收
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- biohub-platform 另开任务：新增 `.nonllis/worktree.json`（members [backend, frontend] + root/branch 模板 + steps.up = frontend pnpm install）、删 `scripts/twt.sh`、改 workflow.local.md 三处 / task-worktree-parallel.md spec / AGENTS.md、清遗留任务树 `lines/yt/wt/dms-destroy-audit-merged-per-batch`
+- 冒烟验证（biohub hy 线）：create → start → up → 改一行提交 → merge → archive + journal → down
