@@ -1,9 +1,9 @@
 {
   "name": "12-17-nonllis-cli",
   "title": "将 nonllis 安装、项目初始化与 submodel 配置统一为 CLI 命令",
-  "status": "in_progress",
+  "status": "completed",
   "created_at": "2026-12-17",
-  "completed_at": null,
+  "completed_at": "2026-12-17",
   "branch": "main",
   "parent": null,
   "notes": "",

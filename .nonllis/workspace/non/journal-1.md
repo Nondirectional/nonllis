@@ -1054,3 +1054,37 @@ nonllis 0.2.0 提供共享五角色、双宿主派发、分层模型偏好和可
 ### Next Steps
 
 - 真实设备仍保留旧版配置。切换前核对 pi list 和安装预览，按 README 分端迁移。
+
+
+## Session 25: 将 nonllis 安装、项目初始化与 submodel 配置统一为 CLI 命令
+<!-- nonllis:session 25 -->
+
+**Date**: 2026-12-17
+**Task**: 12-17-nonllis-cli
+**Branch**: `main`
+
+### Summary
+
+交付可离线全局安装的 npm 包，统一管理 Codex 和 Pi 集成、当前目录初始化及交互式和脚本化的全局子代理模型配置。
+
+### Decisions
+
+- 独立 CLI 的 submodel 仅管理当前用户全局偏好，拒绝项目参数和项目内配置路径，宿主保留既有项目覆盖。
+- 保留旧安装入口，按白名单分发；多仓清单仍通过 nonllis_init 创建。
+- dispatch: worker=2(并行各约5m) reviewer=1(初审约2m，复审约0.5m)。两位 DeepSeek V4.1 Flash worker 未写入文件，主线程完成实现。独立评审发现六项问题，修复及复验后通过。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `1ac5c7598f6a32cd2f67542ee56157ffab32a336` | feat(cli): 统一 Codex 和 Pi 安装、项目初始化与全局模型配置 |
+
+### Testing
+
+- [OK] npm run build、npm run typecheck、npm test 均通过，35 个测试文件共 690 项。
+- [OK] npm run test:install 验证空缓存离线安装、升级、部分失败恢复、卸载和旧入口兼容。隔离伪终端验证两端交互确认及读回。
+- [OK] npm run test:pi、npm run test:delegate、npm run test:codex -- install、npm run test:codex 全部通过。真实宿主使用本地模拟服务，未验证在线模型。
+
+### Status
+
+[OK] **Completed**
