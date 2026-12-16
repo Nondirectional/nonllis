@@ -481,7 +481,7 @@ describe.skipIf(!GIT_AVAILABLE)("nonllis_worktree merge", () => {
 });
 
 describe.skipIf(!GIT_AVAILABLE)("nonllis_worktree down", () => {
-  it("正常路径：主仓 archive 后拆 worktree、保留分支", async () => {
+  it("正常路径：主仓 archive 后拆 worktree；已合流的分支被 branch -d 回收", async () => {
     const repo = makeRepo();
     const wt = await upAndCommit(repo);
     okText(await runWorktreeAction({ action: "merge", task: "12-10-demo" }, wsFor(repo.main), repo.exec));
@@ -491,11 +491,11 @@ describe.skipIf(!GIT_AVAILABLE)("nonllis_worktree down", () => {
     const text = okText(await runWorktreeAction({ action: "down", task: "12-10-demo" }, wsFor(repo.main), repo.exec));
     expect(text).toContain("Down 12-10-demo");
     expect(text).toContain("archived in the main checkout");
-    expect(text).toContain("still exists (not deleted by nonllis)");
+    expect(text).toContain("Branch: feat/demo deleted (-d, merged into main)");
     expect(existsSync(wt)).toBe(false);
     const list = await gitOk(repo, repo.main, ["worktree", "list", "--porcelain"]);
     expect(list).not.toContain(wt);
-    expect((await git(repo, repo.main, ["rev-parse", "--verify", "feat/demo"])).code).toBe(0);
+    expect((await git(repo, repo.main, ["rev-parse", "--verify", "feat/demo"])).code).not.toBe(0);
   });
 
   it("幂等：已经拆掉再调用返回 ok", async () => {
@@ -885,3 +885,242 @@ describe("非 git 仓库", () => {
 });
 
 export type { WorktreeParams };
+
+// ---------------------------------------------------------------------------
+// 声明式装配（slots / env / steps / 状态文件 / 分支保险丝）
+// ---------------------------------------------------------------------------
+
+/** 声明式配置：端口组 + env 模板 + 三相位步骤；步骤只写标记文件，不依赖 docker。 */
+const DECLARATIVE_CONFIG = {
+  root: "../{repo}-wt/{slug}",
+  branch: "feat/{slug}",
+  slots: { range: [1, 4], ports: { api: 8080 }, project: "{repo}-wt-{slug}" },
+  env: [
+    {
+      template: "deploy/.env.example",
+      target: "deploy/.env",
+      set: { HTTP_PORT: "{port.api}", COMPOSE_PROJECT_NAME: "{project}" },
+      inherit: { from: "deploy/.env", keys: ["GOPROXY"] },
+    },
+  ],
+  steps: {
+    up: [{ name: "mark", command: ["bash", "-c", "echo {slot} > {root}/.slot && pwd > {root}/.cwd"], timeout_seconds: 10 }],
+    merge: [{ name: "gate", command: ["bash", "-c", "test -f .nonllis/worktree.json"], timeout_seconds: 10 }],
+    down: [{ name: "unmark", command: ["bash", "-c", "rm -f {root}/.slot"], timeout_seconds: 10 }],
+  },
+};
+
+/** 基线里带 env 模板（env 渲染读 worktree 里的模板，模板必须已提交到 base）。 */
+function makeRepoWithTemplate(): Repo {
+  const repo = makeRepo();
+  mkdirSync(join(repo.main, "deploy"));
+  writeFileSync(join(repo.main, "deploy", ".env.example"), "HTTP_PORT=8080\n# GOPROXY=\n", "utf8");
+  writeFileSync(join(repo.main, "deploy", ".env"), "GOPROXY=https://goproxy.cn\n", "utf8");
+  // deploy/.env 是主仓本机文件，不进基线（否则 worktree 自带一份，env target 已存在会被拒）
+  writeFileSync(join(repo.main, ".gitignore"), "deploy/.env\n", "utf8");
+  execFileSync("git", ["add", "-A"], { cwd: repo.main, stdio: "ignore" });
+  execFileSync("git", ["commit", "-q", "-m", "template"], { cwd: repo.main, stdio: "ignore" });
+  return repo;
+}
+
+describe.skipIf(!GIT_AVAILABLE)("nonllis_worktree 声明式装配", () => {
+  it("up：slot 分配 → env 渲染 → steps.up → 状态文件 → 搬任务目录；返回与注入数据齐备", async () => {
+    const repo = makeRepoWithTemplate();
+    writeConfig(repo.main, DECLARATIVE_CONFIG);
+    makeTask(repo.main, "12-10-demo");
+    const text = okText(await runWorktreeAction({ action: "up", task: "12-10-demo" }, wsFor(repo.main), repo.exec));
+    const wt = expectedWorktree(repo, "demo");
+
+    expect(text).toContain("Slot: 1 (ports api=8081)");
+    // 括号里的顺序 = 生效键值构造顺序（inherit 先、set 后），与写盘追加顺序一致
+    expect(text).toContain("Env: deploy/.env (GOPROXY=https://goproxy.cn, HTTP_PORT=8081, COMPOSE_PROJECT_NAME=repo-wt-demo)");
+    expect(text).toContain("Step mark: exit 0");
+    expect(text).toContain("Task dir moved");
+
+    const env = readFileSync(join(wt, "deploy", ".env"), "utf8");
+    // 追加顺序 = 生效键值的构造顺序（inherit 先于 set）；模板里已有的键原位替换
+    expect(env).toBe("HTTP_PORT=8081\n# GOPROXY=\nGOPROXY=https://goproxy.cn\nCOMPOSE_PROJECT_NAME=repo-wt-demo\n");
+    expect(readFileSync(join(wt, ".slot"), "utf8").trim()).toBe("1");
+    expect(readFileSync(join(wt, ".cwd"), "utf8").trim()).toBe(realpathSync(wt));
+
+    const state = JSON.parse(readFileSync(join(repo.main, ".nonllis", "RUNTIME", "worktrees", "12-10-demo.json"), "utf8"));
+    expect(state).toEqual({
+      task: "12-10-demo",
+      slug: "demo",
+      path: "../repo-wt/demo",
+      branch: "feat/demo",
+      slot: 1,
+      ports: { api: 8081 },
+      project: "repo-wt-demo",
+      env: ["deploy/.env"],
+    });
+    expect(existsSync(join(wt, ".nonllis", "tasks", "12-10-demo", "task.json"))).toBe(true);
+  });
+
+  it("第二个 worktree 的 slot 从其他 worktree 的 env 文件反推，不撞号", async () => {
+    const repo = makeRepoWithTemplate();
+    writeConfig(repo.main, DECLARATIVE_CONFIG);
+    makeTask(repo.main, "12-10-one");
+    makeTask(repo.main, "12-10-two");
+    okText(await runWorktreeAction({ action: "up", task: "12-10-one" }, wsFor(repo.main), repo.exec));
+    const text = okText(await runWorktreeAction({ action: "up", task: "12-10-two" }, wsFor(repo.main), repo.exec));
+    expect(text).toContain("Slot: 2 (ports api=8082)");
+    expect(text).toContain("occupied: worktree");
+  });
+
+  it("steps.up 失败：不搬任务目录，worktree 保留，无状态文件", async () => {
+    const repo = makeRepoWithTemplate();
+    writeConfig(repo.main, {
+      ...DECLARATIVE_CONFIG,
+      steps: { up: [{ name: "boom", command: ["bash", "-c", "echo nope >&2; exit 9"], timeout_seconds: 10 }] },
+    });
+    makeTask(repo.main, "12-10-demo");
+    const error = errText(await runWorktreeAction({ action: "up", task: "12-10-demo" }, wsFor(repo.main), repo.exec));
+    expect(error).toContain('step "boom" failed');
+    expect(error).toContain("exit 9");
+    expect(error).toContain("task dir was not moved");
+    const wt = expectedWorktree(repo, "demo");
+    expect(existsSync(wt)).toBe(true);
+    expect(existsSync(join(wt, ".nonllis", "tasks", "12-10-demo"))).toBe(false);
+    expect(existsSync(join(repo.main, ".nonllis", "tasks", "12-10-demo"))).toBe(true);
+    expect(existsSync(join(repo.main, ".nonllis", "RUNTIME", "worktrees", "12-10-demo.json"))).toBe(false);
+  });
+
+  it("env 目标已存在（基线自带）→ 拒绝且不搬任务目录", async () => {
+    const repo = makeRepo();
+    mkdirSync(join(repo.main, "deploy"));
+    writeFileSync(join(repo.main, "deploy", ".env.example"), "A=1\n", "utf8");
+    writeFileSync(join(repo.main, "deploy", ".env"), "hand-edited\n", "utf8");
+    execFileSync("git", ["add", "-A"], { cwd: repo.main, stdio: "ignore" });
+    execFileSync("git", ["commit", "-q", "-m", "with env"], { cwd: repo.main, stdio: "ignore" });
+    writeConfig(repo.main, { ...DEFAULT_CONFIG, env: [{ template: "deploy/.env.example", target: "deploy/.env", set: { A: "2" } }] });
+    makeTask(repo.main, "12-10-demo");
+    const error = errText(await runWorktreeAction({ action: "up", task: "12-10-demo" }, wsFor(repo.main), repo.exec));
+    expect(error).toContain("env target already exists: deploy/.env");
+    expect(readFileSync(join(expectedWorktree(repo, "demo"), "deploy", ".env"), "utf8")).toBe("hand-edited\n");
+    expect(existsSync(join(repo.main, ".nonllis", "tasks", "12-10-demo"))).toBe(true);
+  });
+
+  it("merge：steps.merge 门禁失败 → 零 git 写；成功后合流", async () => {
+    const repo = makeRepoWithTemplate();
+    writeConfig(repo.main, DECLARATIVE_CONFIG);
+    makeTask(repo.main, "12-10-demo");
+    okText(await runWorktreeAction({ action: "up", task: "12-10-demo" }, wsFor(repo.main), repo.exec));
+    const wt = expectedWorktree(repo, "demo");
+    writeFileSync(join(wt, "feature.txt"), "hello\n", "utf8");
+    await gitOk(repo, wt, ["add", "-A"]);
+    await gitOk(repo, wt, ["commit", "-q", "-m", "feat: demo"]);
+
+    const headBefore = (await git(repo, repo.main, ["rev-parse", "HEAD"])).stdout.trim();
+    writeConfig(repo.main, {
+      ...DECLARATIVE_CONFIG,
+      steps: { merge: [{ name: "gate", command: ["bash", "-c", "exit 3"], timeout_seconds: 10 }] },
+    });
+    const error = errText(await runWorktreeAction({ action: "merge", task: "12-10-demo" }, wsFor(repo.main), repo.exec));
+    expect(error).toContain("nothing was merged by nonllis");
+    expect(error).toContain('step "gate" failed');
+    expect((await git(repo, repo.main, ["rev-parse", "HEAD"])).stdout.trim()).toBe(headBefore);
+
+    writeConfig(repo.main, DECLARATIVE_CONFIG);
+    const text = okText(await runWorktreeAction({ action: "merge", task: "12-10-demo" }, wsFor(repo.main), repo.exec));
+    expect(text).toContain("Step gate: exit 0");
+    expect(text).toContain("Merged feat/demo");
+  });
+
+  it("down：steps.down 在拆之前跑（能读到 worktree 文件）；已合流分支被 -d；状态文件删除", async () => {
+    const repo = makeRepoWithTemplate();
+    writeConfig(repo.main, DECLARATIVE_CONFIG);
+    makeTask(repo.main, "12-10-demo");
+    okText(await runWorktreeAction({ action: "up", task: "12-10-demo" }, wsFor(repo.main), repo.exec));
+    const wt = expectedWorktree(repo, "demo");
+    writeFileSync(join(wt, "feature.txt"), "hello\n", "utf8");
+    await gitOk(repo, wt, ["add", "-A"]);
+    await gitOk(repo, wt, ["commit", "-q", "-m", "feat: demo"]);
+    okText(await runWorktreeAction({ action: "merge", task: "12-10-demo" }, wsFor(repo.main), repo.exec));
+    archiveInMain(repo, "12-10-demo");
+
+    const text = okText(await runWorktreeAction({ action: "down", task: "12-10-demo" }, wsFor(repo.main), repo.exec));
+    expect(text).toContain("Step unmark: exit 0");
+    expect(text).toContain("Branch: feat/demo deleted (-d, merged into main)");
+    expect(existsSync(wt)).toBe(false);
+    expect(existsSync(join(repo.main, ".nonllis", "RUNTIME", "worktrees", "12-10-demo.json"))).toBe(false);
+    expect((await git(repo, repo.main, ["rev-parse", "--verify", "feat/demo"])).code).not.toBe(0);
+  });
+
+  it("down：未合流分支保留（-d 被 git 拒）；force 才 -D", async () => {
+    const repo = makeRepoWithTemplate();
+    writeConfig(repo.main, DECLARATIVE_CONFIG);
+    makeTask(repo.main, "12-10-demo");
+    okText(await runWorktreeAction({ action: "up", task: "12-10-demo" }, wsFor(repo.main), repo.exec));
+    const wt = expectedWorktree(repo, "demo");
+    writeFileSync(join(wt, "feature.txt"), "hello\n", "utf8");
+    await gitOk(repo, wt, ["add", "-A"]);
+    await gitOk(repo, wt, ["commit", "-q", "-m", "feat: demo"]);
+    writeTaskJson(join(wt, ".nonllis/tasks/12-10-demo/task.json"), {
+      ...(readTaskJson(join(wt, ".nonllis/tasks/12-10-demo/task.json")) as { ok: true; task: TaskJson }).task,
+      status: "completed",
+    });
+    await gitOk(repo, wt, ["add", "-A"]);
+    await gitOk(repo, wt, ["commit", "-q", "-m", "close task"]);
+
+    const text = okText(await runWorktreeAction({ action: "down", task: "12-10-demo" }, wsFor(repo.main), repo.exec));
+    expect(text).toContain("Branch: feat/demo not merged into main; left untouched");
+    expect((await git(repo, repo.main, ["rev-parse", "--verify", "feat/demo"])).code).toBe(0);
+    expect(existsSync(wt)).toBe(false);
+
+    const forced = okText(await runWorktreeAction({ action: "down", task: "12-10-demo", force: true }, wsFor(repo.main), repo.exec));
+    expect(forced).toContain("Branch: feat/demo deleted (-D)");
+    expect((await git(repo, repo.main, ["rev-parse", "--verify", "feat/demo"])).code).not.toBe(0);
+  });
+
+  it("status：列状态文件与 provision 摘要；状态文件指向缺失 worktree 是 anomaly", async () => {
+    const repo = makeRepoWithTemplate();
+    writeConfig(repo.main, DECLARATIVE_CONFIG);
+    makeTask(repo.main, "12-10-demo");
+    okText(await runWorktreeAction({ action: "up", task: "12-10-demo" }, wsFor(repo.main), repo.exec));
+    const text = okText(await runWorktreeAction({ action: "status" }, wsFor(repo.main), repo.exec));
+    expect(text).toContain("provision: slots=1..4 ports=api:8080 env=deploy/.env steps.up=1 steps.merge=1 steps.down=1");
+    expect(text).toContain("12-10-demo → ../repo-wt/demo (feat/demo slot=1 env=deploy/.env)");
+    expect(text).toContain("ok   12-10-demo state file matches a registered worktree");
+
+    rmSync(expectedWorktree(repo, "demo"), { recursive: true, force: true });
+    await git(repo, repo.main, ["worktree", "prune"]);
+    const broken = okText(await runWorktreeAction({ action: "status" }, wsFor(repo.main), repo.exec));
+    expect(broken).toContain("state file points at a missing worktree: 12-10-demo");
+  });
+
+  it("运行期占位符缺值（配了 {slot} 但没配 slots）→ up 报错，不写字面量、不搬任务目录", async () => {
+    const repo = makeRepo();
+    writeConfig(repo.main, {
+      ...DEFAULT_CONFIG,
+      // {port.x} 在校验期就被拦（未声明的 port 名 = 未知占位符）；{slot} {project} {line} 是静态名，
+      // 校验期放行、运行期才缺值——这道复核是给它们的
+      steps: { up: [{ name: "leak", command: ["bash", "-c", "echo {slot} {project} {line} > {root}/leak.txt"], timeout_seconds: 10 }] },
+    });
+    makeTask(repo.main, "12-10-demo");
+    const error = errText(await runWorktreeAction({ action: "up", task: "12-10-demo" }, wsFor(repo.main), repo.exec));
+    expect(error).toContain("placeholder {slot} has no value in steps.up[0].command");
+    expect(existsSync(join(expectedWorktree(repo, "demo"), "leak.txt"))).toBe(false);
+    expect(existsSync(join(repo.main, ".nonllis", "tasks", "12-10-demo"))).toBe(true);
+  });
+
+  it("create:\"hook\" 配置维持原行为：分支不会被 nonllis 删除", async () => {
+    const repo = makeRepo();
+    writeConfig(repo.main, {
+      ...DEFAULT_CONFIG,
+      create: "hook",
+      hooks: { up: { command: ["bash", "-c", "git worktree add -b feat/$1 ../repo-wt/$1 main", "--", "{slug}"] } },
+    });
+    makeTask(repo.main, "12-10-demo");
+    okText(await runWorktreeAction({ action: "up", task: "12-10-demo" }, wsFor(repo.main), repo.exec));
+    const wt = expectedWorktree(repo, "demo");
+    writeFileSync(join(wt, "feature.txt"), "hello\n", "utf8");
+    await gitOk(repo, wt, ["add", "-A"]);
+    await gitOk(repo, wt, ["commit", "-q", "-m", "feat: demo"]);
+    okText(await runWorktreeAction({ action: "merge", task: "12-10-demo" }, wsFor(repo.main), repo.exec));
+    archiveInMain(repo, "12-10-demo");
+    const text = okText(await runWorktreeAction({ action: "down", task: "12-10-demo" }, wsFor(repo.main), repo.exec));
+    expect(text).toContain("Branch: feat/demo still exists (not deleted by nonllis)");
+    expect((await git(repo, repo.main, ["rev-parse", "--verify", "feat/demo"])).code).toBe(0);
+  });
+});

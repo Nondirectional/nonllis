@@ -14,7 +14,9 @@
  */
 
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { dirname, isAbsolute, join, resolve, sep } from "node:path";
+import { dirname, join, resolve, sep } from "node:path";
+import { safeRelativePath } from "./provision.ts";
+import { formatSpecList } from "./spec-routing.ts";
 import { readAllPointers } from "./pointers.ts";
 import { readActiveTask, readTaskJson, TASKS_DIR, taskDir } from "./tasks.ts";
 import type { Tier } from "./tier.ts";
@@ -82,25 +84,11 @@ export function buildWarning(lines: string[]): string {
 }
 
 /**
- * polyrepo 任务树的 `worktree_path` 是否可信：非空、相对、无 `..` 段、无反斜杠。
- * task.json 是盘上文件，路径会拼进注入给模型的绝对路径——不信任其中的绝对路径与穿越段。
+ * polyrepo 任务树的 `worktree_path` 是否可信：非空、相对、无 `..` 段、无反斜杠、无控制字符。
+ * 实现在 provision.ts（index.ts 的注入采集与这里共用同一份，避免三处判定漂移）。
  */
 function safeWorktreePath(value: unknown): string | null {
-  if (typeof value !== "string") {
-    return null;
-  }
-  const trimmed = value.trim();
-  if (trimmed === "" || isAbsolute(trimmed) || trimmed.includes("\\")) {
-    return null;
-  }
-  // 控制字符（含换行）不得进入注入行：否则盘上文件能伪造出新的注入行。
-  if (/[\u0000-\u001f]/.test(trimmed)) {
-    return null;
-  }
-  if (trimmed.split("/").some((part) => part === "..")) {
-    return null;
-  }
-  return trimmed;
+  return safeRelativePath(value);
 }
 
 /**
@@ -138,11 +126,44 @@ function buildCodeRootLine(
 // ---------------------------------------------------------------------------
 
 /** 供 buildStateSection 使用的输入。 */
+/** `Worktree env:` 行的输入（provision.ts 的状态文件字段，见 `spec/worktree.md` §状态文件）。 */
+export interface WorktreeEnvInput {
+  slot?: number;
+  ports?: Record<string, number>;
+  project?: string;
+  env?: string[];
+}
+
 export interface StateInput {
   /** 一次会话的工作区视图（checkout 根 + 主 checkout 根 + sessionKey）。 */
   ws: Workspace;
   /** 已解析的 workflow（来自 resolveWorkflow）。 */
   workflow: ResolvedWorkflow;
+  /** 活动任务的 worktree 装配状态（状态文件可读时才传；单仓与 polyrepo 任务树都有）。 */
+  worktreeEnv?: WorktreeEnvInput;
+  /** 按改动文件路由到的 spec 路径（相对 spec 根）；空 / 未采到不传。 */
+  specsToRead?: string[];
+}
+
+/**
+ * `Worktree env:` 行：字段固定顺序 slot → ports → project → env，缺省跳过；全空返回 null。
+ * 端口按状态文件里的对象顺序（即配置顺序），无时间戳——同盘两次构造字节一致。
+ */
+export function buildWorktreeEnvLine(env: WorktreeEnvInput): string | null {
+  const parts: string[] = [];
+  if (env.slot !== undefined) {
+    parts.push(`slot=${env.slot}`);
+  }
+  if (env.ports !== undefined && Object.keys(env.ports).length > 0) {
+    parts.push(`ports=${Object.entries(env.ports).map(([name, port]) => `${name}:${port}`).join(",")}`);
+  }
+  if (env.project !== undefined && env.project !== "") {
+    parts.push(`project=${env.project}`);
+  }
+  if (env.env !== undefined && env.env.length > 0) {
+    parts.push(`env=${env.env.join(",")}`);
+  }
+  return parts.length === 0 ? null : `Worktree env: ${parts.join(" ")}`;
 }
 
 /**
@@ -276,10 +297,21 @@ export function buildStateSection(input: StateInput): string {
   if (codeRootLine !== null) {
     lines.push(codeRootLine);
   }
+  // 装配状态行：有状态文件才出（无数据时注入字节与改造前一致）
+  if (input.worktreeEnv !== undefined) {
+    const envLine = buildWorktreeEnvLine(input.worktreeEnv);
+    if (envLine !== null) {
+      lines.push(envLine);
+    }
+  }
   // 档位行（背景见 `spec/tier.md` §注入）：只在 task.json 真的带 tier 时出现。
   // 旧任务不迁移，所以它们的注入字节与改造前逐字节一致。
   if (taskTier !== undefined) {
     lines.push(`Tier: ${taskTier}`);
+  }
+  // spec 路由行：改动文件命中 applies-to 的 spec（只给路径）；零命中不出行
+  if (input.specsToRead !== undefined && input.specsToRead.length > 0) {
+    lines.push(`Specs to read: ${formatSpecList(input.specsToRead)}`);
   }
   const others = buildOthersLine(ws, taskName);
   if (others !== null) {

@@ -895,3 +895,50 @@ describe("任务档位注入（Tier: 行，任务 12-14-tier-task-flow）", () =
     expect(buildState(root, packageRoot2)).toBe(buildState(root, packageRoot2));
   });
 });
+
+// ---------------------------------------------------------------------------
+// Worktree env: / Specs to read: 两行
+// ---------------------------------------------------------------------------
+
+describe("Worktree env: 行", () => {
+  type Extras = Pick<Parameters<typeof buildStateSection>[0], "worktreeEnv" | "specsToRead">;
+  function stateWith(extras: Extras): string {
+    const root = makeRoot();
+    cleanedDirs.push(root);
+    writeTask(root, "12-10-env", "E", "in_progress", "feat/env");
+    writeSessionPointer(root, "s1", "12-10-env");
+    const workflow = resolveWorkflow(root, makePackageRoot(), STATUSES);
+    return buildStateSection({
+      ws: { checkoutRoot: root, repoRoot: root, isWorktree: false, sessionKey: "s1" },
+      workflow,
+      ...extras,
+    });
+  }
+
+  it("字段固定顺序 slot → ports → project → env，位置在 Task 之后、Tier 之前", () => {
+    const text = stateWith({
+      worktreeEnv: { slot: 2, ports: { pg: 5434, api: 8082 }, project: "erp-wt-env", env: ["deploy/.env"] },
+      specsToRead: [".nonllis/spec/worktree.md", ".nonllis/spec/tier.md"],
+    });
+    const rows = text.split("\n");
+    const taskIdx = rows.findIndex((l) => l.startsWith("Task:"));
+    expect(rows[taskIdx + 1]).toBe("Worktree env: slot=2 ports=pg:5434,api:8082 project=erp-wt-env env=deploy/.env");
+    expect(rows[taskIdx + 2]).toBe("Specs to read: .nonllis/spec/worktree.md, .nonllis/spec/tier.md");
+  });
+
+  it("缺省字段跳过；全空对象不出行；未传时注入字节不变", () => {
+    const partial = stateWith({ worktreeEnv: { slot: 3 } });
+    expect(partial).toContain("\nWorktree env: slot=3\n");
+    expect(partial).not.toContain("ports=");
+    expect(stateWith({ worktreeEnv: {} })).not.toContain("Worktree env:");
+    expect(stateWith({ specsToRead: [] })).not.toContain("Specs to read:");
+    expect(stateWith({})).toBe(
+      stateWith({ worktreeEnv: undefined, specsToRead: undefined }),
+    );
+  });
+
+  it("超出上限折叠成 +N more", () => {
+    const text = stateWith({ specsToRead: ["a.md", "b.md", "c.md", "d.md", "e.md", "f.md", "g.md", "h.md"] });
+    expect(text).toContain("Specs to read: a.md, b.md, c.md, d.md, e.md, f.md, +2 more");
+  });
+});

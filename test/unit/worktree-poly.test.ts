@@ -1,0 +1,270 @@
+/**
+ * polyrepo 任务树（`worktree.json` 的 `members` 非空）的端到端：
+ * up 逐成员仓建 worktree + task.json 绑定、任务目录不动；merge 逐仓 --no-ff 合入线分支；
+ * down 逐仓拆除、分支保险丝、解绑。用 test/fixtures/polyrepo.ts 搭场景（只碰临时目录）。
+ */
+
+import { afterEach, describe, expect, it } from "vitest";
+import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { basename, dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { makePolyrepo, type PolyrepoFixture } from "../fixtures/polyrepo.ts";
+import { runWorktreeAction } from "../../extensions/nonllis/worktree.ts";
+import { readTaskJson, runTaskAction, writeTaskJson, type ActionResult } from "../../extensions/nonllis/tasks.ts";
+import { resolvePolyWorkspace, type Workspace } from "../../extensions/nonllis/workspace.ts";
+
+const GIT_AVAILABLE = spawnSync("git", ["--version"]).status === 0;
+const PACKAGE_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
+
+const cleanedDirs: string[] = [];
+afterEach(() => {
+  while (cleanedDirs.length > 0) {
+    rmSync(cleanedDirs.pop()!, { recursive: true, force: true });
+  }
+});
+
+function makeTmp(): string {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "nonllis-test-polywt-")));
+  cleanedDirs.push(dir);
+  return dir;
+}
+
+const POLY_CONFIG = {
+  root: "lines/{line}/wt/{slug}",
+  branch: "wt/{line}/{slug}",
+  members: ["backend", "frontend"],
+};
+
+/** 递归哈希一棵树（路径 + 内容），用于「守卫失败零写盘」断言。 */
+function treeHash(root: string): string {
+  const hash = createHash("sha256");
+  const walk = (dir: string, prefix: string): void => {
+    let entries;
+    try {
+      entries = readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+      const rel = prefix === "" ? entry.name : `${prefix}/${entry.name}`;
+      if (entry.isDirectory()) {
+        walk(join(dir, entry.name), rel);
+      } else {
+        hash.update(`${rel}\n${readFileSync(join(dir, entry.name), "utf8")}\n`);
+      }
+    }
+  };
+  walk(root, "");
+  return hash.digest("hex");
+}
+
+interface Scene {
+  fx: PolyrepoFixture;
+  ws: Workspace;
+  /** hy 线会话（cwd 在 lines/hy 下 → 线身份从 cwd 推出）。 */
+  taskDir: (name: string) => string;
+  camp: (slug: string) => string;
+}
+
+async function setup(): Promise<Scene> {
+  const fx = makePolyrepo(makeTmp(), { lines: ["hy"] });
+  writeFileSync(join(fx.platform, ".nonllis", "worktree.json"), `${JSON.stringify(POLY_CONFIG, null, 2)}\n`, "utf8");
+  const ws = await resolvePolyWorkspace(fx.exec, fx.platform, fx.lineDir("hy"), "s-poly", {});
+  return {
+    fx,
+    ws,
+    taskDir: (name) => join(fx.platform, ".nonllis", "tasks", "lines", "hy", name),
+    camp: (slug) => join(fx.lineDir("hy"), "wt", slug),
+  };
+}
+
+async function ok(result: ActionResult): Promise<string> {
+  if (!result.ok) {
+    throw new Error(`expected ok, got: ${result.error}`);
+  }
+  return result.text;
+}
+
+async function err(result: ActionResult): Promise<string> {
+  if (result.ok) {
+    throw new Error(`expected failure, got: ${result.text}`);
+  }
+  return result.error;
+}
+
+/** 建一个 hy 线任务（slug=demo）并 start；返回真实目录名（`MM-DD-demo`，日期由当天决定）。 */
+async function createTask(scene: Scene, slug = "demo", title = "demo"): Promise<string> {
+  const created = await ok(await runTaskAction({ action: "create", title, slug }, scene.ws, PACKAGE_ROOT, scene.fx.exec));
+  const name = /Created \.nonllis\/tasks\/lines\/hy\/([^\s]+)/.exec(created)?.[1] ?? "";
+  expect(name).toMatch(new RegExp(`^\\d{2}-\\d{2}-${slug}$`));
+  writeFileSync(
+    join(scene.taskDir(name), "prd.md"),
+    "# demo\n\n## Goal\n\ndo it\n\n## Requirements\n\n- must work\n\n## Acceptance Criteria\n\n- [ ] tests pass\n",
+    "utf8",
+  );
+  await ok(await runTaskAction({ action: "start", name }, scene.ws, PACKAGE_ROOT, scene.fx.exec));
+  return name;
+}
+
+/** 在任务树两仓各提交一个文件（正文带 Task: 行，模拟工作提交）。 */
+async function commitInTree(scene: Scene, name: string, slug = "demo"): Promise<void> {
+  for (const repo of ["backend", "frontend"]) {
+    const dir = join(scene.camp(slug), repo);
+    writeFileSync(join(dir, "feature.txt"), `${repo}\n`, "utf8");
+    await scene.fx.git(["add", "-A"], dir);
+    await scene.fx.git(["commit", "-q", "-m", `feat: ${repo}\n\nTask: ${name}`], dir);
+  }
+}
+
+describe.skipIf(!GIT_AVAILABLE)("polyrepo 任务树", () => {
+  it("up：两成员仓各建 worktree（基底 = 线检出当前分支），task.json 绑定，任务目录不动", async () => {
+    const scene = await setup();
+    const name = await createTask(scene);
+    const text = await ok(await runWorktreeAction({ action: "up", task: name }, scene.ws, scene.fx.exec));
+
+    const camp = scene.camp("demo");
+    expect(existsSync(join(camp, "backend", "README.md"))).toBe(true);
+    expect(existsSync(join(camp, "frontend", "README.md"))).toBe(true);
+    expect(text).toContain(`Up ${name} (line hy)`);
+    expect(text).toContain("Branch: wt/hy/demo (backend←DMS/HY/main, frontend←dev/stand-alone-obio)");
+    expect(text).toContain(`Code root: backend=${join(camp, "backend")}, frontend=${join(camp, "frontend")}`);
+
+    const list = (await scene.fx.exec("git", ["worktree", "list", "--porcelain"], { cwd: scene.fx.backend })).stdout;
+    expect(list).toContain(`worktree ${camp}/backend`);
+    expect(list).toContain("branch refs/heads/wt/hy/demo");
+
+    const task = readTaskJson(join(scene.taskDir(name), "task.json"));
+    expect(task.ok).toBe(true);
+    if (task.ok) {
+      expect(task.task.branch).toBe("wt/hy/demo");
+      expect(task.task.extra?.worktree_path).toBe("lines/hy/wt/demo");
+      expect(task.task.extra?.base_branch).toBe("DMS/HY/main");
+      expect(task.task.extra?.worktree_bases).toEqual({ backend: "DMS/HY/main", frontend: "dev/stand-alone-obio" });
+    }
+    expect(existsSync(scene.taskDir(name))).toBe(true);
+    const state = JSON.parse(readFileSync(join(scene.fx.platform, ".nonllis", "RUNTIME", "worktrees", `${name}.json`), "utf8"));
+    expect(state).toMatchObject({ task: name, path: "lines/hy/wt/demo", branch: "wt/hy/demo" });
+    expect(state.slot).toBeUndefined();
+  });
+
+  it("up 守卫：已绑定 / 无线任务 / 成员仓未声明 → 拒绝，且 .nonllis 零写盘", async () => {
+    const scene = await setup();
+    const name = await createTask(scene);
+    await ok(await runWorktreeAction({ action: "up", task: name }, scene.ws, scene.fx.exec));
+    const before = treeHash(join(scene.fx.platform, ".nonllis"));
+    expect(await err(await runWorktreeAction({ action: "up", task: name }, scene.ws, scene.fx.exec))).toContain("already has a worktree bound");
+    expect(treeHash(join(scene.fx.platform, ".nonllis"))).toBe(before);
+
+    // 无线任务：在未定线会话（cwd 在纪律根）里 create，落点是平铺的 tasks/
+    const { fallbackWorkspace } = await import("../../extensions/nonllis/workspace.ts");
+    const flatWs = fallbackWorkspace(scene.fx.platform, "s-flat");
+    const flatCreated = await ok(await runTaskAction({ action: "create", title: "flat", slug: "flat-task" }, flatWs, PACKAGE_ROOT, scene.fx.exec));
+    const flat = /Created \.nonllis\/tasks\/([^\s]+)/.exec(flatCreated)?.[1] ?? "";
+    expect(existsSync(join(scene.fx.platform, ".nonllis", "tasks", flat))).toBe(true);
+    const beforeFlat = treeHash(join(scene.fx.platform, ".nonllis"));
+    expect(await err(await runWorktreeAction({ action: "up", task: flat }, scene.ws, scene.fx.exec))).toContain("has no line");
+    expect(treeHash(join(scene.fx.platform, ".nonllis"))).toBe(beforeFlat);
+
+    writeFileSync(
+      join(scene.fx.platform, ".nonllis", "worktree.json"),
+      `${JSON.stringify({ ...POLY_CONFIG, members: ["backend", "mobile"] }, null, 2)}\n`,
+      "utf8",
+    );
+    const beforeMobile = treeHash(join(scene.fx.platform, ".nonllis"));
+    expect(await err(await runWorktreeAction({ action: "down", task: name }, scene.ws, scene.fx.exec))).toContain('members include "mobile"');
+    expect(treeHash(join(scene.fx.platform, ".nonllis"))).toBe(beforeMobile);
+  });
+
+  it("merge：逐成员仓 --no-ff 合入线分支；重跑幂等", async () => {
+    const scene = await setup();
+    const name = await createTask(scene);
+    await ok(await runWorktreeAction({ action: "up", task: name }, scene.ws, scene.fx.exec));
+    await commitInTree(scene, name);
+    const headBefore = (await scene.fx.exec("git", ["rev-parse", "HEAD"], { cwd: scene.fx.lineRepo("hy", "backend") })).stdout;
+
+    const text = await ok(await runWorktreeAction({ action: "merge", task: name }, scene.ws, scene.fx.exec));
+    expect(text).toContain("Merged wt/hy/demo into DMS/HY/main (backend)");
+    expect(text).toContain("Merged wt/hy/demo into dev/stand-alone-obio (frontend)");
+    for (const repo of ["backend", "frontend"] as const) {
+      expect(existsSync(join(scene.fx.lineRepo("hy", repo), "feature.txt"))).toBe(true);
+    }
+    const log = (await scene.fx.exec("git", ["log", "--oneline", "-3"], { cwd: scene.fx.lineRepo("hy", "backend") })).stdout;
+    expect(log).toContain("Merge branch 'wt/hy/demo'");
+    expect((await scene.fx.exec("git", ["rev-parse", "HEAD"], { cwd: scene.fx.lineRepo("hy", "backend") })).stdout).not.toBe(headBefore);
+    const again = await ok(await runWorktreeAction({ action: "merge", task: name }, scene.ws, scene.fx.exec));
+    expect(again).toContain("Already merged wt/hy/demo into DMS/HY/main (backend, idempotent)");
+  });
+
+  it("merge 守卫：成员仓 worktree 有未提交改动 → 拒；allow_dirty 放行", async () => {
+    const scene = await setup();
+    const name = await createTask(scene);
+    await ok(await runWorktreeAction({ action: "up", task: name }, scene.ws, scene.fx.exec));
+    writeFileSync(join(scene.camp("demo"), "frontend", "dirty.txt"), "x\n", "utf8");
+    const headBefore = (await scene.fx.exec("git", ["rev-parse", "HEAD"], { cwd: scene.fx.lineRepo("hy", "backend") })).stdout;
+    expect(await err(await runWorktreeAction({ action: "merge", task: name }, scene.ws, scene.fx.exec))).toContain("frontend (1)");
+    expect((await scene.fx.exec("git", ["rev-parse", "HEAD"], { cwd: scene.fx.lineRepo("hy", "backend") })).stdout).toBe(headBefore);
+    // 这条用例没在任务树里提交过：任务分支 == 基底，git 跳过合并（HEAD 不前进）→ 报 Already merged
+    const text = await ok(await runWorktreeAction({ action: "merge", task: name, allow_dirty: true }, scene.ws, scene.fx.exec));
+    expect(text).toContain("Already merged wt/hy/demo into DMS/HY/main (backend, idempotent)");
+  });
+
+  it("down：逐成员仓拆、已合流分支 -d、task.json 解绑（branch / base_branch 保留）、状态文件删除", async () => {
+    const scene = await setup();
+    const name = await createTask(scene);
+    await ok(await runWorktreeAction({ action: "up", task: name }, scene.ws, scene.fx.exec));
+    await commitInTree(scene, name);
+    await ok(await runWorktreeAction({ action: "merge", task: name }, scene.ws, scene.fx.exec));
+    // 归档后 status 为 completed（archive 在纪律根做；这里直接改 task.json 模拟）
+    const file = join(scene.taskDir(name), "task.json");
+    const read = readTaskJson(file);
+    if (read.ok) {
+      writeTaskJson(file, { ...read.task, status: "completed" });
+    }
+
+    const text = await ok(await runWorktreeAction({ action: "down", task: name }, scene.ws, scene.fx.exec));
+    expect(text).toContain("Removed backend worktree");
+    expect(text).toContain("Removed frontend worktree");
+    expect(text).toContain("Branch: wt/hy/demo deleted (-d, merged into DMS/HY/main)");
+    expect(text).toContain("Branch: wt/hy/demo deleted (-d, merged into dev/stand-alone-obio)");
+    expect(existsSync(scene.camp("demo"))).toBe(false);
+    expect(existsSync(join(scene.fx.platform, ".nonllis", "RUNTIME", "worktrees", `${name}.json`))).toBe(false);
+    expect((await scene.fx.exec("git", ["rev-parse", "--verify", "wt/hy/demo"], { cwd: scene.fx.backend })).code).not.toBe(0);
+
+    const after = readTaskJson(file);
+    expect(after.ok).toBe(true);
+    if (after.ok) {
+      expect(after.task.extra?.worktree_path).toBeUndefined();
+      expect(after.task.extra?.worktree_bases).toBeUndefined();
+      expect(after.task.branch).toBe("wt/hy/demo");
+      expect(after.task.extra?.base_branch).toBe("DMS/HY/main");
+    }
+  });
+
+  it("down 守卫：in_progress 拒；force 放行（无提交的任务分支与基底相同 → -D 成功）", async () => {
+    const scene = await setup();
+    const name = await createTask(scene);
+    await ok(await runWorktreeAction({ action: "up", task: name }, scene.ws, scene.fx.exec));
+    expect(await err(await runWorktreeAction({ action: "down", task: name }, scene.ws, scene.fx.exec))).toContain("is in_progress");
+    const text = await ok(await runWorktreeAction({ action: "down", task: name, force: true }, scene.ws, scene.fx.exec));
+    expect(text).toContain("Branch: wt/hy/demo deleted (-D)");
+    expect(existsSync(scene.camp("demo"))).toBe(false);
+  });
+
+  it("status：provision 摘要含 members", async () => {
+    const scene = await setup();
+    const text = await ok(await runWorktreeAction({ action: "status" }, scene.ws, scene.fx.exec));
+    expect(text).toContain("provision: members=backend,frontend");
+  });
+
+  it("配置 members 但没有 repos.json → 报错指明", async () => {
+    const fx = makePolyrepo(makeTmp(), { lines: ["hy"] });
+    writeFileSync(join(fx.platform, ".nonllis", "worktree.json"), `${JSON.stringify(POLY_CONFIG, null, 2)}\n`, "utf8");
+    fx.removeReposJson();
+    const { fallbackWorkspace } = await import("../../extensions/nonllis/workspace.ts");
+    const ws = fallbackWorkspace(fx.platform, "s");
+    expect(await err(await runWorktreeAction({ action: "up", task: "12-16-x" }, ws, fx.exec))).toContain("repos.json is missing");
+  });
+});

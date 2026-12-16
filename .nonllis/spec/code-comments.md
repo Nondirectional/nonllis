@@ -5,7 +5,9 @@ applies-to:
   - extensions/nonllis/context.ts
   - extensions/nonllis/git.ts
   - extensions/nonllis/journal.ts
+  - extensions/nonllis/provision.ts
   - extensions/nonllis/repos-config.ts
+  - extensions/nonllis/spec-routing.ts
   - extensions/nonllis/task-name.ts
   - extensions/nonllis/tasks.ts
   - extensions/nonllis/tier.ts
@@ -127,8 +129,6 @@ const TASK_GREP_TIMEOUT_MS = 10_000;
 
 /** 会话指针内容（字段顺序即写盘顺序）。task=null 是「本会话显式清空」的墓碑。 */
 ```
-
----
 
 ## 良好习惯
 

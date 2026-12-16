@@ -18,21 +18,33 @@ import { basename, dirname, isAbsolute, join, relative, resolve } from "node:pat
 import { dirtyCount, type ExecFn } from "./git.ts";
 import { clearOwnPointer, readAllPointers, readOwnPointer, writeOwnPointer } from "./pointers.ts";
 import {
+  allocateSlot,
+  listWorktreeStates,
+  portMap,
+  readWorktreeState,
+  removeWorktreeState,
+  renderEnvFiles,
+  runSteps,
+  writeWorktreeState,
+} from "./provision.ts";
+import {
   isValidTaskName,
   readTaskJson,
   taskDir,
+  taskDirsFor,
   writeTaskJson,
   type ActionResult,
   type TaskJson,
 } from "./tasks.ts";
-import { canonicalPath, listWorktrees, relativeCheckout, type Workspace, type WorktreeEntry } from "./workspace.ts";
+import { loadReposConfig } from "./repos-config.ts";
+import { canonicalPath, isValidLineName, listWorktrees, relativeCheckout, worktreeListOf, type Workspace, type WorktreeEntry } from "./workspace.ts";
 import {
   loadWorktreeConfig,
   renderTemplate,
   slugForTask,
   type HookConfig,
   type HookName,
-  type Placeholder,
+  type TemplateVars,
   type WorktreeConfig,
 } from "./worktree-config.ts";
 
@@ -185,14 +197,14 @@ function resolveTaskName(
   return { ok: true, name: own.task };
 }
 
-/** 模板变量集合。 */
+/** 模板变量集合（静态占位符 + 动态 `port.<name>`，见 worktree-config.ts 的 TemplateVars）。 */
 function templateVars(
   ws: Workspace,
   task: string,
   slug: string,
   base: string,
   branch: string,
-): Record<Placeholder, string> {
+): TemplateVars {
   return { repo: basename(ws.repoRoot), slug, task, base, branch };
 }
 
@@ -255,7 +267,7 @@ async function runHook(
   exec: ExecFn,
   name: HookName,
   hook: HookConfig,
-  vars: Record<Placeholder, string>,
+  vars: TemplateVars,
   cwd: string,
   options: WorktreeRunOptions,
 ): Promise<HookRun> {
@@ -411,6 +423,89 @@ function listTaskNames(checkout: string): string[] {
 // up
 // ---------------------------------------------------------------------------
 
+/** 声明式装配结果：补齐后的模板变量 + 要进状态文件的字段。 */
+interface Provisioned {
+  vars: TemplateVars;
+  state: { slot?: number; ports?: Record<string, number>; project?: string; env: string[] };
+  reports: string[];
+}
+
+/**	eslot 号的注入行形态（非负整数），非法返回 null。 */
+function intOrNull(value: string | undefined): number | null {
+  return value !== undefined && /^\d+$/.test(value) ? Number(value) : null;
+}
+
+/**
+ * `create:"nonllis"` 下 worktree 建好后的声明式装配：slot → env → steps.up。
+ * 没配 slots/env/steps 时全部跳过，返回空结果（旧配置的字节行为不变）。
+ * 失败即停，调用方保证此时任务目录未搬。
+ */
+async function provisionUp(
+  exec: ExecFn,
+  ws: Workspace,
+  config: WorktreeConfig,
+  plan: WorktreePlan,
+  vars: TemplateVars,
+  options: WorktreeRunOptions,
+): Promise<({ ok: true } & Provisioned) | { ok: false; error: string }> {
+  let stateVars: TemplateVars = vars;
+  const state: Provisioned["state"] = { env: [] };
+  const collected: string[] = [];
+  if (config.slots !== undefined) {
+    // 其他 worktree 的 env 文件是占用源之一：git worktree list 里除主仓与本次目标之外的路径
+    const others = (await listWorktrees(exec, ws))
+      .map((entry) => entry.path)
+      .filter((path) => canonicalPath(path) !== canonicalPath(ws.repoRoot) && canonicalPath(path) !== canonicalPath(plan.path))
+      .filter((path) => existsSync(path));
+    const allocation = await allocateSlot(exec, ws.repoRoot, config.slots, config.env, others, { signal: options.signal });
+    if (!allocation.ok) {
+      return allocation;
+    }
+    const slot = String(allocation.value.slot);
+    if (config.slots.project !== undefined) {
+      const project = renderTemplate(config.slots.project, { ...stateVars, slot });
+      const missing = /\{([A-Za-z0-9_.-]+)\}/.exec(project);
+      if (missing !== null) {
+        return { ok: false, error: `slots.project renders {${missing[1]}} with no value — configure slots or drop the placeholder` };
+      }
+      stateVars = { ...stateVars, project };
+    }
+    stateVars = {
+      ...stateVars,
+      slot,
+      ...Object.fromEntries(Object.entries(allocation.value.ports).map(([groupName, port]) => [`port.${groupName}`, String(port)])),
+    };
+    state.slot = allocation.value.slot;
+    state.ports = allocation.value.ports;
+    state.project = stateVars.project;
+    collected.push(`Slot: ${slot} (ports ${Object.entries(allocation.value.ports).map(([n, p]) => `${n}=${p}`).join(", ")})`);
+    for (const line of allocation.value.evidence) {
+      collected.push(`  occupied: ${line}`);
+    }
+  }
+  if (config.env !== undefined && config.env.length > 0) {
+    const rendered = renderEnvFiles(plan.path, ws.repoRoot, config.env, stateVars);
+    if (!rendered.ok) {
+      return rendered;
+    }
+    state.env = rendered.value.map((entry) => entry.target);
+    for (const entry of rendered.value) {
+      const applied = Object.entries(entry.applied)
+        .map(([key, value]) => `${key}=${value}`)
+        .join(", ");
+      collected.push(`Env: ${entry.target}${applied === "" ? "" : ` (${applied})`}`);
+    }
+  }
+  if (config.steps?.up !== undefined) {
+    const run = await runSteps(exec, "up", config.steps.up, stateVars, plan.path, { signal: options.signal });
+    if (!run.ok) {
+      return run;
+    }
+    collected.push(...run.value);
+  }
+  return { ok: true, vars: stateVars, state, reports: collected };
+}
+
 async function actionUp(
   params: WorktreeParams,
   ws: Workspace,
@@ -493,6 +588,7 @@ async function actionUp(
   mkdirSync(dirname(plan.path), { recursive: true });
   const vars = templateVars(ws, name, plan.slug, plan.base, plan.branch);
   const reports: string[] = [];
+  let stateVars: TemplateVars = { ...vars, root: plan.path };
   if (config.create === "hook") {
     const hook = config.hooks.up!;
     const run = await runHook(exec, "up", hook, vars, ws.repoRoot, options);
@@ -527,6 +623,30 @@ async function actionUp(
       return { ok: false, error: `git worktree add failed: ${tail(add.stderr || add.stdout)}` };
     }
     reports.push(`Created worktree ${plan.path} on ${plan.branch} (from ${plan.base})`);
+    // --- 声明式装配：slot → env → steps（任何一步失败都不搬任务目录，worktree 保留现场给 down） ---
+    const provisioned = await provisionUp(exec, ws, config, plan, stateVars, options);
+    if (!provisioned.ok) {
+      return {
+        ok: false,
+        error: [
+          provisioned.error,
+          `The task dir was not moved. Fix the cause, then either nonllis_worktree down force: true and retry up, or finish the remaining steps by hand in ${plan.path}.`,
+        ].join("\n"),
+      };
+    }
+    stateVars = provisioned.vars;
+    // 状态文件在搬任务目录之前落盘：它是注入 `Worktree env:` 的数据源，与会话指针无关
+    writeWorktreeState(ws.repoRoot, {
+      task: name,
+      slug: plan.slug,
+      path: relativeCheckout(ws.repoRoot, plan.path),
+      branch: plan.branch,
+      ...(provisioned.state.slot !== undefined ? { slot: provisioned.state.slot } : {}),
+      ...(provisioned.state.ports !== undefined ? { ports: provisioned.state.ports } : {}),
+      ...(provisioned.state.project !== undefined ? { project: provisioned.state.project } : {}),
+      ...(provisioned.state.env.length > 0 ? { env: provisioned.state.env } : {}),
+    });
+    reports.push(...provisioned.reports);
   }
 
   // --- 搬任务目录（rename，不复制）---
@@ -666,6 +786,25 @@ async function actionMerge(
   }
   const vars = templateVars(ws, name, plan.slug, plan.base, branchName);
 
+  // 声明式门禁（steps.merge）：在内建 git merge 之前跑，失败则零 git 写
+  if (config.steps?.merge !== undefined && params.no_hook !== true) {
+    const state = readWorktreeState(ws.repoRoot, name);
+    const gateVars: TemplateVars = {
+      ...vars,
+      root: plan.path,
+      ...(state?.slot !== undefined ? { slot: String(state.slot) } : {}),
+      ...(state?.project !== undefined ? { project: state.project } : {}),
+      ...(state?.ports !== undefined
+        ? Object.fromEntries(Object.entries(state.ports).map(([groupName, port]) => [`port.${groupName}`, String(port)]))
+        : {}),
+    };
+    const gate = await runSteps(exec, "merge", config.steps.merge, gateVars, ws.repoRoot, { signal: options.signal });
+    if (!gate.ok) {
+      return { ok: false, error: `nothing was merged by nonllis.\n${gate.error}` };
+    }
+    reports.push(...gate.value);
+  }
+
   if (useHook && config.hooks.merge !== undefined) {
     const run = await runHook(exec, "merge", config.hooks.merge, vars, ws.repoRoot, options);
     reports.push(hookReport("merge", run));
@@ -722,6 +861,51 @@ async function actionMerge(
 // down
 // ---------------------------------------------------------------------------
 
+/**
+ * 拆除 worktree 后的分支处置。`create:"nonllis"`：已合入 `upstream`（基底）→ `git branch -d`；
+ * 未合流保留并报告，`force` 才 `-D`。`create:"hook"`：分支归项目脚本管，只报告现状。
+ *
+ * 「已合流」用 `merge-base --is-ancestor <branch> <upstream>` 判，不用 `branch -d` 的退出码：
+ * `-d` 看的是「当前所在分支 / 上游」是否包含它，而合流目标（线分支）未必是执行目录所在的分支
+ * ——polyrepo 在主检出上跑 `-d` 会把已合入线分支的任务分支误判成未合流。
+ */
+async function retireBranch(
+  exec: ExecFn,
+  repoRoot: string,
+  branch: string,
+  upstream: string | null,
+  force: boolean,
+  create: WorktreeConfig["create"],
+): Promise<string[]> {
+  const exists = await git(exec, repoRoot, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`]);
+  if (exists.code !== 0) {
+    return [`Branch: ${branch} no longer exists`];
+  }
+  if (create === "hook") {
+    return [`Branch: ${branch} still exists (not deleted by nonllis)`];
+  }
+  if (force) {
+    const removal = await git(exec, repoRoot, ["branch", "-D", branch]);
+    return removal.code === 0
+      ? [`Branch: ${branch} deleted (-D)`]
+      : [`Branch: ${branch} could not be deleted: ${tail(removal.stderr || removal.stdout)}`];
+  }
+  const merged =
+    upstream !== null &&
+    (await git(exec, repoRoot, ["merge-base", "--is-ancestor", `refs/heads/${branch}`, `refs/heads/${upstream}`])).code === 0;
+  if (!merged) {
+    return [
+      `Branch: ${branch} not merged into ${upstream ?? "(no upstream)"}; left untouched — merge it first, or pass force: true to delete`,
+    ];
+  }
+  // 已合入 upstream 已由 is-ancestor 判定；这里用 -D 是因为 `-d` 只认 HEAD 所在分支 / 上游，
+  // 在主检出上删一个「合入了别的分支」的分支会被它误拒
+  const removal = await git(exec, repoRoot, ["branch", "-D", branch]);
+  return removal.code === 0
+    ? [`Branch: ${branch} deleted (-d, merged into ${upstream})`]
+    : [`Branch: ${branch} could not be deleted: ${tail(removal.stderr || removal.stdout)}`];
+}
+
 async function actionDown(
   params: WorktreeParams,
   ws: Workspace,
@@ -748,7 +932,11 @@ async function actionDown(
   const entry = findEntry(entries, plan.path);
   if (entry === null) {
     if (!existsSync(plan.path)) {
-      return { ok: true, text: `No worktree for ${name} (already down).` };
+      // worktree 已不在，但分支 / 状态文件可能还留着（上次 down 在分支处置前失败、或 hook 没删分支）：
+      // create:"nonllis" 下顺手把分支保险丝再走一遍，让 down 真正幂等到「什么都不剩」
+      const leftover = await retireBranch(exec, ws.repoRoot, plan.branch, plan.base, params.force === true, config.create);
+      removeWorktreeState(ws.repoRoot, name);
+      return { ok: true, text: [`No worktree for ${name} (already down).`, ...leftover].join("\n") };
     }
     // 半装配残留（hook 建了目录但没注册成功）：force 才允许清，且不碰 git（它不认识这个目录）
     if (!params.force) {
@@ -821,9 +1009,12 @@ async function actionDown(
     }
   }
 
+  const downBranch = entry.branch ?? plan.branch;
+  const state = readWorktreeState(ws.repoRoot, name);
+
   // --- 回收 ---
   if (config.hooks.down !== undefined && params.no_hook !== true) {
-    const vars = templateVars(ws, name, plan.slug, plan.base, entry.branch ?? plan.branch);
+    const vars = templateVars(ws, name, plan.slug, plan.base, downBranch);
     const run = await runHook(exec, "down", config.hooks.down, vars, ws.repoRoot, options);
     reports.push(hookReport("down", run));
     if (!run.ok) {
@@ -836,6 +1027,23 @@ async function actionDown(
       };
     }
   } else {
+    // 声明式清理步骤：在拆 worktree 之前跑（cwd = worktree 根；compose down 这类命令要读它）
+    if (config.steps?.down !== undefined && params.no_hook !== true) {
+      const downVars: TemplateVars = {
+        ...templateVars(ws, name, plan.slug, plan.base, downBranch),
+        root: plan.path,
+        ...(state?.slot !== undefined ? { slot: String(state.slot) } : {}),
+        ...(state?.project !== undefined ? { project: state.project } : {}),
+        ...(state?.ports !== undefined
+          ? Object.fromEntries(Object.entries(state.ports).map(([groupName, port]) => [`port.${groupName}`, String(port)]))
+          : {}),
+      };
+      const cleanup = await runSteps(exec, "down", config.steps.down, downVars, plan.path, { signal: options.signal });
+      if (!cleanup.ok) {
+        return { ok: false, error: `the worktree was left in place.\n${cleanup.error}` };
+      }
+      reports.push(...cleanup.value);
+    }
     // 守卫已经判过「哪些改动可接受」，这里用 --force：否则 git 会因为我们主动放行的
     // 任务目录/未跟踪文件而拒绝删除，出现「工具说可以、git 说不行」的僵局
     const remove = await git(exec, ws.repoRoot, ["worktree", "remove", "--force", plan.path], 60_000);
@@ -853,13 +1061,10 @@ async function actionDown(
     };
   }
 
-  // 分支归 hook 管（wt_down.py 用 git branch -d 的保险丝）；nonllis 只报告现状
-  const branchAfter = await git(exec, ws.repoRoot, ["rev-parse", "--verify", "--quiet", `refs/heads/${entry.branch ?? plan.branch}`]);
-  reports.push(
-    branchAfter.code === 0
-      ? `Branch: ${entry.branch ?? plan.branch} still exists (not deleted by nonllis)`
-      : `Branch: ${entry.branch ?? plan.branch} no longer exists`,
-  );
+  // 分支保险丝：create:"nonllis" 下由 nonllis 自己管——已合流 `branch -d`（git 兜底拒删未合流分支），
+  // 未合流则保留并报告，force 才 -D。create:"hook" 维持「分支归 hook 管」，只报告现状。
+  reports.push(...(await retireBranch(exec, ws.repoRoot, downBranch, plan.base, params.force === true, config.create)));
+  removeWorktreeState(ws.repoRoot, name);
 
   // 本会话指针若正指向被拆掉的 worktree（up 后直接 down force 放弃任务）→ 清掉，
   // 否则下一轮注入会出 "Stale pointer cleared"、status 报 pointer target missing 的噪音。
@@ -879,6 +1084,489 @@ async function actionDown(
     ok: true,
     text: [`Down ${name}`, ...reports].join("\n"),
   };
+}
+
+// ---------------------------------------------------------------------------
+// polyrepo 任务树（members 非空）
+// ---------------------------------------------------------------------------
+
+/** polyrepo 任务目录的 task.json 路径：按候选序（线优先于平铺）取第一个存在的。 */
+function polyTaskJson(ws: Workspace, name: string): string | null {
+  return taskDirsFor(ws, name).map((dir) => join(dir, "task.json")).find((file) => existsSync(file)) ?? null;
+}
+
+/** 读 polyrepo 任务目录的 task.json；找不到 / 读不懂给统一文案。 */
+function loadPolyTask(
+  ws: Workspace,
+  name: string,
+): { ok: true; task: TaskJson; file: string } | { ok: false; error: string } {
+  const file = polyTaskJson(ws, name);
+  if (file === null) {
+    return { ok: false, error: `task ${name} not found under ${ws.checkoutRoot} (looked in tasks/ and tasks/lines/*)` };
+  }
+  const read = readTaskJson(file);
+  if (!read.ok) {
+    return { ok: false, error: `cannot read ${file}: ${read.problem}` };
+  }
+  return { ok: true, task: read.task, file };
+}
+
+/** 一个成员仓在任务树里的落点与基底。 */
+interface MemberPlan {
+  id: string;
+  /** 成员仓在纪律根里的相对 posix 路径（manifest 的 path）。 */
+  path: string;
+  /** 成员仓主检出（`git worktree add` 的 cwd；也是 `worktree remove` 的 cwd）。 */
+  mainCheckout: string;
+  /** 该线常驻检出（任务分支合入的目标；基底取它的当前分支）。 */
+  lineCheckout: string;
+  /** 任务树里该成员仓的绝对路径。 */
+  worktree: string;
+  base: string;
+}
+
+interface PolyPlan {
+  task: string;
+  slug: string;
+  line: string;
+  branch: string;
+  /** 任务树根（相对纪律根的 posix 路径）。 */
+  rootRel: string;
+  root: string;
+  members: MemberPlan[];
+  base: string;
+}
+
+/**
+ * 解析 polyrepo 计划：线名、成员仓、基底、分支、任务树根。
+ * 守卫全部在这里（只读），任何一条不过就不进写盘段。
+ */
+async function planPoly(
+  ws: Workspace,
+  config: WorktreeConfig,
+  task: string,
+  params: WorktreeParams,
+  exec: ExecFn,
+): Promise<{ ok: true; plan: PolyPlan } | { ok: false; error: string }> {
+  if (ws.repos === undefined) {
+    return {
+      ok: false,
+      error: "worktree.json declares members but .nonllis/repos.json is missing — polyrepo task trees need the manifest",
+    };
+  }
+  const slugResult = slugForTask(task, params.slug);
+  if (!slugResult.ok) {
+    return slugResult;
+  }
+  const { slug } = slugResult;
+
+  // 任务目录按 polyrepo 候选序找（线目录优先于平铺，见 spec/polyrepo.md §任务目录契约）
+  const taskJsonFile = polyTaskJson(ws, task);
+  // 线：task.json.line → 任务目录路径 tasks/lines/<line>/<task> → 报错（不猜）。两级来源都过线名白名单：
+  // 线名随后拼进 lines/<line>/<repo.path>，手改 task.json 的 line 含 `..` 会逃出线目录
+  let line: string | null = null;
+  if (taskJsonFile !== null) {
+    const read = readTaskJson(taskJsonFile);
+    if (read.ok && typeof read.task.line === "string" && isValidLineName(read.task.line)) {
+      line = read.task.line;
+    } else {
+      const m = /[\\/]\.nonllis[\\/]tasks[\\/]lines[\\/]([^\\/]+)[\\/]/.exec(taskJsonFile);
+      if (m !== null && isValidLineName(m[1]!)) {
+        line = m[1]!;
+      }
+    }
+  }
+  if (line === null) {
+    return { ok: false, error: `task ${task} has no line; polyrepo task trees need one (task.json.line or tasks/lines/<line>/)` };
+  }
+  const manifest = loadReposConfig(ws.checkoutRoot);
+  // 任务树挂在每线一份的常驻检出上；manifest 没声明 lines 段就没有「线检出」这个概念，不该猜一个目录名
+  if (!manifest.ok || manifest.config.lines === undefined) {
+    return { ok: false, error: 'polyrepo task trees need a "lines" section in .nonllis/repos.json (line checkouts to build on)' };
+  }
+  const linesDir = manifest.config.lines.dir;
+
+  const members: MemberPlan[] = [];
+  for (const id of config.members ?? []) {
+    const repo = ws.repos.find((item) => item.id === id);
+    if (repo === undefined) {
+      return { ok: false, error: `worktree.json members include "${id}" but .nonllis/repos.json does not declare it` };
+    }
+    const mainCheckout = resolve(ws.checkoutRoot, repo.path);
+    const lineCheckout = resolve(ws.checkoutRoot, linesDir, line, repo.path);
+    members.push({ id, path: repo.path, mainCheckout, lineCheckout, worktree: "", base: "" });
+  }
+
+  const first = members[0]!;
+  const branch = renderTemplate(config.branch, templateVars(ws, task, slug, "", ""));
+  const refCheck = await git(exec, ws.checkoutRoot, ["check-ref-format", "--branch", branch.replaceAll("{line}", line)]);
+  if (refCheck.code !== 0) {
+    return { ok: false, error: `invalid branch name: ${branch.replaceAll("{line}", line)} (from branch template "${config.branch}")` };
+  }
+  const vars: TemplateVars = { ...templateVars(ws, task, slug, "", ""), line, root: "" };
+  const rootRel = renderTemplate(config.root, vars);
+  const root = resolve(ws.repoRoot, rootRel);
+  const rootRelPosix = relativeCheckout(ws.repoRoot, root);
+
+  for (const member of members) {
+    member.worktree = join(root, member.path);
+    if (!existsSync(member.lineCheckout)) {
+      return {
+        ok: false,
+        error: `line checkout missing: ${member.lineCheckout} — create the ${line} line checkout first`,
+      };
+    }
+    const current = await git(exec, member.lineCheckout, ["rev-parse", "--abbrev-ref", "HEAD"]);
+    const base = current.code === 0 ? current.stdout.trim() : "";
+    if (base === "" || base === "HEAD") {
+      return { ok: false, error: `cannot determine the base branch of ${member.lineCheckout} (detached or not a git checkout)` };
+    }
+    member.base = base;
+  }
+
+  const renderedBranch = branch.replaceAll("{line}", line);
+  return {
+    ok: true,
+    plan: { task, slug, line, branch: renderedBranch, rootRel: rootRelPosix, root, members, base: first.base },
+  };
+}
+
+/** 模板变量：polyrepo 版（含 line / root / task.json 里的 bases）。 */
+function polyVars(plan: PolyPlan, ws: Workspace): TemplateVars {
+  return {
+    repo: basename(ws.repoRoot),
+    slug: plan.slug,
+    task: plan.task,
+    base: plan.base,
+    branch: plan.branch,
+    line: plan.line,
+    root: plan.root,
+  };
+}
+
+async function actionPolyUp(
+  params: WorktreeParams,
+  ws: Workspace,
+  config: WorktreeConfig,
+  exec: ExecFn,
+  options: WorktreeRunOptions,
+): Promise<ActionResult> {
+  if (ws.isWorktree) {
+    return { ok: false, error: `up must run in a main checkout: ${ws.checkoutRoot}` };
+  }
+  const resolved = resolveTaskName(params, ws);
+  if (!resolved.ok) {
+    return resolved;
+  }
+  const { name } = resolved;
+  const planned = await planPoly(ws, config, name, params, exec);
+  if (!planned.ok) {
+    return planned;
+  }
+  const { plan } = planned;
+  const reports: string[] = [];
+
+  // --- 守卫（全部在写盘之前）---
+  const loaded = loadPolyTask(ws, name);
+  if (!loaded.ok) {
+    return loaded;
+  }
+  const { task: taskJson, file: taskJsonFile } = loaded;
+  if (taskJson.extra?.worktree_path !== undefined && taskJson.extra.worktree_path !== null) {
+    return { ok: false, error: `task ${name} already has a worktree bound: ${String(taskJson.extra.worktree_path)} — down it first` };
+  }
+  for (const member of plan.members) {
+    const branchExists = await git(exec, member.mainCheckout, ["rev-parse", "--verify", "--quiet", `refs/heads/${plan.branch}`]);
+    if (branchExists.code === 0) {
+      return { ok: false, error: `branch already exists in ${member.id}: ${plan.branch} — pick another slug or delete the branch first` };
+    }
+    if (existsSync(member.worktree)) {
+      if (!params.force || readdirSync(member.worktree).length > 0) {
+        return { ok: false, error: `path already exists: ${member.worktree} — pass force: true only if it is an empty leftover` };
+      }
+      rmSync(member.worktree, { recursive: true, force: true });
+    }
+  }
+
+  // --- 创建：按成员序，失败回滚已建成员 ---
+  mkdirSync(plan.root, { recursive: true });
+  const created: MemberPlan[] = [];
+  for (const member of plan.members) {
+    const add = await git(exec, member.mainCheckout, ["worktree", "add", "-b", plan.branch, member.worktree, member.base], 60_000);
+    if (add.code !== 0) {
+      for (const done of created) {
+        await git(exec, done.mainCheckout, ["worktree", "remove", "--force", done.worktree]);
+        await git(exec, done.mainCheckout, ["branch", "-D", plan.branch]);
+      }
+      rmSync(plan.root, { recursive: true, force: true });
+      return {
+        ok: false,
+        error: [
+          `git worktree add failed for ${member.id}: ${tail(add.stderr || add.stdout)}`,
+          created.length > 0 ? `rolled back: ${created.map((m) => m.id).join(", ")}` : "nothing to roll back",
+        ].join("\n"),
+      };
+    }
+    created.push(member);
+    reports.push(`Created ${member.id} worktree ${member.worktree} on ${plan.branch} (from ${member.base})`);
+  }
+
+  // --- 声明式装配（相对任务树根；vars 含 line）---
+  let stateVars = polyVars(plan, ws);
+  const provisioned = await provisionUp(exec, ws, config, { task: name, slug: plan.slug, branch: plan.branch, path: plan.root, base: plan.base }, stateVars, options);
+  if (!provisioned.ok) {
+    return {
+      ok: false,
+      error: [
+        provisioned.error,
+        `The member worktrees were left in place. Fix the cause, then nonllis_worktree down force: true and retry up.`,
+      ].join("\n"),
+    };
+  }
+  stateVars = provisioned.vars;
+  reports.push(...provisioned.reports);
+
+  // --- task.json 绑定（任务目录不动）---
+  const bases: Record<string, string> = {};
+  for (const member of plan.members) {
+    bases[member.id] = member.base;
+  }
+  writeTaskJson(taskJsonFile, {
+    ...taskJson,
+    branch: plan.branch,
+    extra: {
+      ...taskJson.extra,
+      worktree_path: plan.rootRel,
+      base_branch: plan.base,
+      worktree_bases: bases,
+    },
+  });
+  writeWorktreeState(ws.repoRoot, {
+    task: name,
+    slug: plan.slug,
+    path: plan.rootRel,
+    branch: plan.branch,
+    ...(provisioned.state.slot !== undefined ? { slot: provisioned.state.slot } : {}),
+    ...(provisioned.state.ports !== undefined ? { ports: provisioned.state.ports } : {}),
+    ...(provisioned.state.project !== undefined ? { project: provisioned.state.project } : {}),
+    ...(provisioned.state.env.length > 0 ? { env: provisioned.state.env } : {}),
+  });
+
+  return {
+    ok: true,
+    text: [
+      `Up ${name} (line ${plan.line})`,
+      ...reports,
+      `Task tree: ${plan.root}`,
+      `Branch: ${plan.branch} (${plan.members.map((m) => `${m.id}←${m.base}`).join(", ")})`,
+      `Code root: ${plan.members.map((m) => `${m.id}=${m.worktree}`).join(", ")}`,
+      `Note: the task dir stays in ${ws.checkoutRoot}; this session's pointer is untouched.`,
+    ].join("\n"),
+  };
+}
+
+async function actionPolyMerge(
+  params: WorktreeParams,
+  ws: Workspace,
+  config: WorktreeConfig,
+  exec: ExecFn,
+  options: WorktreeRunOptions,
+): Promise<ActionResult> {
+  if (ws.isWorktree) {
+    return { ok: false, error: `merge must run in a main checkout: ${ws.checkoutRoot}` };
+  }
+  const resolved = resolveTaskName(params, ws);
+  if (!resolved.ok) {
+    return resolved;
+  }
+  const { name } = resolved;
+  const planned = await planPoly(ws, config, name, params, exec);
+  if (!planned.ok) {
+    return planned;
+  }
+  const { plan } = planned;
+  const loaded = loadPolyTask(ws, name);
+  if (!loaded.ok) {
+    return loaded;
+  }
+  if (loaded.task.status !== "in_progress") {
+    return { ok: false, error: `merge needs an in_progress task (status: ${loaded.task.status})` };
+  }
+  const reports: string[] = [];
+  const dirtyMembers: string[] = [];
+  for (const member of plan.members) {
+    const registered = (await worktreeListOf(exec, member.mainCheckout)).some((entry) => canonicalPath(entry.path) === canonicalPath(member.worktree));
+    if (!registered || !existsSync(member.worktree)) {
+      return { ok: false, error: `no worktree for ${member.id} at ${member.worktree} — run nonllis_worktree up first` };
+    }
+    const changes = await uncommittedFiles(exec, member.worktree, name);
+    if (changes !== null && changes.files.length > 0) {
+      dirtyMembers.push(`${member.id} (${changes.files.length})`);
+    }
+  }
+  if (dirtyMembers.length > 0 && !params.allow_dirty) {
+    return {
+      ok: false,
+      error: `worktrees have uncommitted changes: ${dirtyMembers.join(", ")} — commit or stash them, or pass allow_dirty: true`,
+    };
+  }
+  if (config.steps?.merge !== undefined && params.no_hook !== true) {
+    const state = readWorktreeState(ws.repoRoot, name);
+    const gateVars: TemplateVars = {
+      ...polyVars(plan, ws),
+      ...(state?.slot !== undefined ? { slot: String(state.slot) } : {}),
+      ...(state?.project !== undefined ? { project: state.project } : {}),
+      ...(state?.ports !== undefined
+        ? Object.fromEntries(Object.entries(state.ports).map(([groupName, port]) => [`port.${groupName}`, String(port)]))
+        : {}),
+    };
+    const gate = await runSteps(exec, "merge", config.steps.merge, gateVars, ws.checkoutRoot, { signal: options.signal });
+    if (!gate.ok) {
+      return { ok: false, error: `nothing was merged by nonllis.\n${gate.error}` };
+    }
+    reports.push(...gate.value);
+  }
+
+  // 逐成员 --no-ff 合入线分支；冲突立即 abort，已合成员重跑幂等
+  for (const member of plan.members) {
+    const current = await git(exec, member.lineCheckout, ["rev-parse", "--abbrev-ref", "HEAD"]);
+    if (current.code !== 0 || current.stdout.trim() !== member.base) {
+      return {
+        ok: false,
+        error: [
+          `${member.id} line checkout ${member.lineCheckout} is on ${current.stdout.trim() || "?"}, expected ${member.base} — nothing merged for it`,
+          ...reports,
+        ].join("\n"),
+      };
+    }
+    const headBefore = await git(exec, member.lineCheckout, ["rev-parse", "HEAD"]);
+    const merge = await git(exec, member.lineCheckout, ["merge", "--no-ff", "--no-edit", plan.branch], 120_000);
+    if (merge.code !== 0) {
+      await git(exec, member.lineCheckout, ["merge", "--abort"]);
+      return {
+        ok: false,
+        error: [
+          `git merge --no-ff failed in ${member.id} (aborted, line checkout left clean): ${tail(merge.stderr || merge.stdout)}`,
+          ...reports,
+        ].join("\n"),
+      };
+    }
+    // 部分失败后重跑：已合成员 git 回「Already up to date」（exit 0，文案随 locale 变），别再报成「合了」——
+    // 用 HEAD 是否前进判断，不解析输出文本
+    const headAfter = await git(exec, member.lineCheckout, ["rev-parse", "HEAD"]);
+    const already = headBefore.code === 0 && headAfter.code === 0 && headBefore.stdout.trim() === headAfter.stdout.trim();
+    reports.push(
+      already ? `Already merged ${plan.branch} into ${member.base} (${member.id}, idempotent)` : `Merged ${plan.branch} into ${member.base} (${member.id})`,
+    );
+  }
+  return {
+    ok: true,
+    text: [
+      `Merged ${name} (line ${plan.line})`,
+      ...reports,
+      `Task dir: ${loaded.file}`,
+      "Next: /nonllis-finish — archive and journal in the discipline root, then nonllis_worktree down.",
+    ].join("\n"),
+  };
+}
+
+async function actionPolyDown(
+  params: WorktreeParams,
+  ws: Workspace,
+  config: WorktreeConfig,
+  exec: ExecFn,
+  options: WorktreeRunOptions,
+): Promise<ActionResult> {
+  if (ws.isWorktree) {
+    return { ok: false, error: `down must run in a main checkout: ${ws.checkoutRoot}` };
+  }
+  const resolved = resolveTaskName(params, ws);
+  if (!resolved.ok) {
+    return resolved;
+  }
+  const { name } = resolved;
+  const planned = await planPoly(ws, config, name, params, exec);
+  if (!planned.ok) {
+    return planned;
+  }
+  const { plan } = planned;
+  const reports: string[] = [];
+
+  const loaded = loadPolyTask(ws, name);
+  const archived = isArchivedInMain(ws.repoRoot, name) || isArchivedInMain(ws.checkoutRoot, name);
+  const status = archived ? "completed" : loaded.ok ? loaded.task.status : null;
+  if (status === "in_progress" && !params.force) {
+    return {
+      ok: false,
+      error: `task ${name} is in_progress — merge it first (nonllis_worktree merge), or pass force: true to tear down unmerged work`,
+    };
+  }
+
+  const dirtyMembers: string[] = [];
+  for (const member of plan.members) {
+    if (!existsSync(member.worktree)) {
+      continue;
+    }
+    const changes = await uncommittedFiles(exec, member.worktree, name);
+    if (changes !== null && changes.files.length > 0) {
+      dirtyMembers.push(`${member.id} (${changes.files.length})`);
+    }
+  }
+  if (dirtyMembers.length > 0 && !params.force) {
+    return {
+      ok: false,
+      error: `worktrees have uncommitted changes: ${dirtyMembers.join(", ")} — commit or stash them, or pass force: true`,
+    };
+  }
+
+  if (config.steps?.down !== undefined && params.no_hook !== true && existsSync(plan.root)) {
+    const state = readWorktreeState(ws.repoRoot, name);
+    const downVars: TemplateVars = {
+      ...polyVars(plan, ws),
+      ...(state?.slot !== undefined ? { slot: String(state.slot) } : {}),
+      ...(state?.project !== undefined ? { project: state.project } : {}),
+      ...(state?.ports !== undefined
+        ? Object.fromEntries(Object.entries(state.ports).map(([groupName, port]) => [`port.${groupName}`, String(port)]))
+        : {}),
+    };
+    const cleanup = await runSteps(exec, "down", config.steps.down, downVars, plan.root, { signal: options.signal });
+    if (!cleanup.ok) {
+      return { ok: false, error: `the task tree was left in place.\n${cleanup.error}` };
+    }
+    reports.push(...cleanup.value);
+  }
+
+  // 逐成员拆（由内向外），分支保险丝每成员各判一次；分支未合流不算失败（报告即可）
+  const leftovers: string[] = [];
+  for (const member of plan.members) {
+    if (existsSync(member.worktree)) {
+      const remove = await git(exec, member.mainCheckout, ["worktree", "remove", "--force", member.worktree], 60_000);
+      if (remove.code !== 0) {
+        return {
+          ok: false,
+          error: [`git worktree remove failed for ${member.id}: ${tail(remove.stderr || remove.stdout)}`, ...reports].join("\n"),
+        };
+      }
+      await git(exec, member.mainCheckout, ["worktree", "prune"]);
+      reports.push(`Removed ${member.id} worktree ${member.worktree}`);
+    }
+    leftovers.push(...(await retireBranch(exec, member.mainCheckout, plan.branch, member.base, params.force === true, config.create)));
+  }
+  rmSync(plan.root, { recursive: true, force: true });
+  removeWorktreeState(ws.repoRoot, name);
+
+  // task.json 解绑：worktree_path / worktree_bases 清掉，branch / base_branch 保留为历史
+  const taskJsonFile = polyTaskJson(ws, name);
+  if (taskJsonFile !== null) {
+    const read = readTaskJson(taskJsonFile);
+    if (read.ok) {
+      const extra = { ...read.task.extra };
+      delete extra.worktree_path;
+      delete extra.worktree_bases;
+      writeTaskJson(taskJsonFile, { ...read.task, extra });
+    }
+  }
+  return { ok: true, text: [`Down ${name} (line ${plan.line})`, ...reports, ...leftovers, "Task json: worktree_path cleared"].join("\n") };
 }
 
 // ---------------------------------------------------------------------------
@@ -902,6 +1590,20 @@ async function actionStatus(ws: Workspace, exec: ExecFn): Promise<ActionResult> 
       })
       .join(", ");
     lines.push(`hooks: ${hookText}`);
+    // 声明式部分：slots / env / steps 摘要（没配就不出这一行，旧配置的 status 字节不变）
+    const declarative = [
+      config.members !== undefined ? `members=${config.members.join(",")}` : null,
+      config.slots !== undefined
+        ? `slots=${config.slots.range[0]}..${config.slots.range[1]} ports=${Object.entries(config.slots.ports).map(([n, b]) => `${n}:${b}`).join(",")}`
+        : null,
+      config.env !== undefined ? `env=${config.env.map((entry) => entry.target).join(",")}` : null,
+      ...(["up", "merge", "down"] as const)
+        .filter((phase) => config.steps?.[phase] !== undefined)
+        .map((phase) => `steps.${phase}=${config.steps![phase]!.length}`),
+    ].filter((item): item is string => item !== null);
+    if (declarative.length > 0) {
+      lines.push(`provision: ${declarative.join(" ")}`);
+    }
   } else {
     lines.push(`config: ${loaded.missing ? "no .nonllis/worktree.json" : `invalid — ${loaded.error}`}`);
   }
@@ -1013,6 +1715,26 @@ async function actionStatus(ws: Workspace, exec: ExecFn): Promise<ActionResult> 
     }
   }
 
+  // 状态文件（注入 `Worktree env:` 的数据源）：指向不存在的 worktree = 拆除后没清，要报出来
+  const states = listWorktreeStates(ws.repoRoot);
+  if (states.length > 0) {
+    lines.push("state files:");
+    for (const state of states) {
+      const abs = join(ws.repoRoot, state.path);
+      const registered = findEntry(entries, abs) !== null;
+      const slotText = state.slot !== undefined ? ` slot=${state.slot}` : "";
+      const envText = state.env !== undefined && state.env.length > 0 ? ` env=${state.env.join(",")}` : "";
+      lines.push(`  ${state.task} → ${state.path} (${state.branch}${slotText}${envText})`);
+      if (!existsSync(abs)) {
+        anomalies.push(`state file points at a missing worktree: ${state.task} → ${state.path} (nonllis_worktree down cleans it)`);
+      } else if (!registered) {
+        anomalies.push(`state file points at an unregistered worktree: ${state.task} → ${state.path}`);
+      } else {
+        checks.push(`ok   ${state.task} state file matches a registered worktree`);
+      }
+    }
+  }
+
   lines.push("checks:");
   if (checks.length === 0) {
     lines.push("  (none)");
@@ -1065,13 +1787,15 @@ export async function runWorktreeAction(
     return actionStatus(ws, exec);
   }
   const { config } = loaded;
+  // polyrepo 任务树（members 非空）走独立的一组动作：任务目录不搬、逐成员仓建/合/拆
+  const poly = config.members !== undefined;
   switch (params.action) {
     case "up":
-      return actionUp(params, ws, config, exec, options);
+      return poly ? actionPolyUp(params, ws, config, exec, options) : actionUp(params, ws, config, exec, options);
     case "merge":
-      return actionMerge(params, ws, config, exec, options);
+      return poly ? actionPolyMerge(params, ws, config, exec, options) : actionMerge(params, ws, config, exec, options);
     case "down":
-      return actionDown(params, ws, config, exec, options);
+      return poly ? actionPolyDown(params, ws, config, exec, options) : actionDown(params, ws, config, exec, options);
     case "status":
       return actionStatus(ws, exec);
     default:

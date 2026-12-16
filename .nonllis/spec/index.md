@@ -19,7 +19,8 @@ max-lines: 80
 | `.nonllis/repos.json` 的 schema / 校验文案 / `nonllis_init` 的 `repos` 参数 | [`polyrepo-manifest.md`](./polyrepo-manifest.md) |
 | Workspace 解析 / 注入行形态 / 任务根候选序 / 指针 / doctor 的 `repos:` 段 / journal 跨仓 oid | [`polyrepo.md`](./polyrepo.md)（总览 + 这些章节；manifest 与 ExecFn 已拆出） |
 | 决定一份 spec 放 `shared/` 还是 `lines/<line>/`；改 update-spec / before-dev 的落点规则 | [`polyrepo-spec-layers.md`](./polyrepo-spec-layers.md)（判据 = 内容是否依赖某条线的分支；线 spec 只写本线为真的事，各线可各一份副本，不跨线引用） |
-| checkout 根解析 / 会话指针 / `start` 收养 / `archive`·`journal` 收口守卫 / `nonllis_worktree` 的任何 action | [`worktree.md`](./worktree.md) |
+| checkout 根解析 / 会话指针 / `start` 收养 / `archive`·`journal` 收口守卫 / `nonllis_worktree` 的 up·merge·down·status 编排 / hook 契约 | [`worktree.md`](./worktree.md) |
+| `worktree.json` 的 `members` / `slots` / `env` / `steps` / slot 分配 / env 渲染 / 状态文件 / polyrepo 任务树 / `Worktree env:` 与 `Specs to read:` 注入行 | [`worktree-provision.md`](./worktree-provision.md)（从 worktree.md 拆出：谁执行——hook 归那份，nonllis 自己跑的归这份） |
 | 档位推断 / `start` 的 `tier` 写入 / `archive` 的降级校验 / 注入的 `Tier:` 行 / `workflow.md` 的 Task tiers | [`tier.md`](./tier.md) |
 | 提交笔数语义 / `Task:` 归属行 / `wip:` 检查点 / `commit_plan` 核对 / `workflow.md`·finish prompt 的提交段 | [`commit-workflow.md`](./commit-workflow.md) |
 | `buildDirName` / `slugify` / `stripDatePrefix` / `nonllis_task` 的 `slug` 参数 schema | [`task-dir.md`](./task-dir.md) |

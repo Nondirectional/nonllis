@@ -16,15 +16,17 @@
 import { defineTool, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { StringEnum } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
-import { statSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { buildStateSection, buildStartupSection, readJournalInfo, type RepoGitInfo, type StartupOpts } from "./context.ts";
+import { buildStateSection, buildStartupSection, readJournalInfo, type RepoGitInfo, type StartupOpts, type WorktreeEnvInput } from "./context.ts";
 import { branch, dirtyCount, type ExecFn } from "./git.ts";
 import { runInit, type InitOptions, type ReposManifestInput } from "./init.ts";
 import { parseJournalArgs, runJournal } from "./journal.ts";
+import { readWorktreeState, safeRelativePath } from "./provision.ts";
 import { loadReposConfig } from "./repos-config.ts";
-import { runTaskAction, type TaskActionParams } from "./tasks.ts";
+import { collectChangedFiles, loadSpecMetas, routeSpecs, type CodeRootInput } from "./spec-routing.ts";
+import { readActiveTask, readTaskJson, runTaskAction, type TaskActionParams } from "./tasks.ts";
 import { resolveWorkflow } from "./workflow.ts";
 import { runWorktreeAction, type WorktreeParams } from "./worktree.ts";
 import { fallbackWorkspace, resolvePolyWorkspace, resolveWorkspace, sanitizeSessionKey, type Workspace } from "./workspace.ts";
@@ -87,6 +89,71 @@ function isDirectory(path: string): boolean {
  */
 export function makeExecFn(piExec: ExtensionAPI["exec"], cwd: string): ExecFn {
   return (command, args, opts) => piExec(command, args, { ...opts, cwd: opts?.cwd ?? cwd });
+}
+
+/**
+ * 每轮注入的额外输入（见 context.ts StateInput 的两个可选字段）。
+ * - worktreeEnv：活动任务的状态文件（provision.ts 写，hook 模式可由项目脚本写）；
+ * - specsToRead：改动文件命中 applies-to 的 spec 路径。
+ * 全部只读、带超时、失败降级为空：注入路径不能被一次 git 失败拖垮。
+ */
+export async function collectInjectionExtras(
+  ws: Workspace,
+  exec: ExecFn,
+): Promise<{ worktreeEnv?: WorktreeEnvInput; specsToRead?: string[] }> {
+  const active = readActiveTask(ws);
+  if (active === null || active.stale || active.dir === null) {
+    return {};
+  }
+  const out: { worktreeEnv?: WorktreeEnvInput; specsToRead?: string[] } = {};
+  const state = readWorktreeState(ws.repoRoot, active.name);
+  if (state !== null) {
+    out.worktreeEnv = {
+      ...(state.slot !== undefined ? { slot: state.slot } : {}),
+      ...(state.ports !== undefined ? { ports: state.ports } : {}),
+      ...(state.project !== undefined ? { project: state.project } : {}),
+      ...(state.env !== undefined ? { env: state.env } : {}),
+    };
+  }
+
+  // 代码根：polyrepo 按 task.json.worktree_path（任务树）或 ws.repos 根；单仓按任务目录所在 checkout
+  const read = readTaskJson(join(active.dir, "task.json"));
+  const task = read.ok ? read.task : null;
+  const inputs: CodeRootInput[] = [];
+  const bases = (id?: string): string[] => {
+    const extras = task?.extra ?? {};
+    const perRepo = extras.worktree_bases;
+    const base = perRepo !== null && typeof perRepo === "object" && id !== undefined
+      ? (perRepo as Record<string, unknown>)[id]
+      : undefined;
+    return [typeof base === "string" ? base : "", typeof extras.base_branch === "string" ? extras.base_branch : "", "main", "master"];
+  };
+  if (ws.repos !== undefined) {
+    const worktreePath = safeRelativePath(task?.extra?.worktree_path);
+    for (const repo of ws.repos) {
+      const root = worktreePath !== null ? resolve(ws.checkoutRoot, worktreePath, repo.path) : repo.root;
+      if (existsSync(root)) {
+        inputs.push({ root, prefix: repo.path, bases: bases(repo.id) });
+      }
+    }
+    inputs.push({ root: ws.checkoutRoot, bases: bases() });
+  } else {
+    // 单仓：spec 是分支作用域，任务目录在哪就到哪查（主仓会话持有 worktree 任务时即 worktree）
+    const taskCheckout = active.checkout !== null ? resolve(ws.repoRoot, active.checkout) : ws.checkoutRoot;
+    inputs.push({ root: existsSync(taskCheckout) ? taskCheckout : ws.checkoutRoot, bases: bases() });
+  }
+  const specRoot = join(ws.repos !== undefined ? ws.checkoutRoot : inputs[0]!.root, ".nonllis", "spec");
+  // polyrepo 按线过滤层（ws.repos 存在时 ws.line 为 string | null）；单仓传 undefined 全收
+  const metas = loadSpecMetas(specRoot, ws.repos !== undefined ? ws.line : undefined);
+  if (metas.length === 0) {
+    return out;
+  }
+  const changes = await collectChangedFiles(exec, inputs);
+  const routed = routeSpecs(metas, changes.paths);
+  if (routed.length > 0) {
+    out.specsToRead = routed.map((file) => `.nonllis/spec/${file}`);
+  }
+  return out;
 }
 
 /**
@@ -425,8 +492,9 @@ export default function nonllisExtension(pi: ExtensionAPI): void {
 
     // 1) 解析 workflow：项目覆盖优先，回退 package 内置；缺块由 context 可见报错
     const workflow = resolveWorkflow(root, PACKAGE_ROOT, WORKFLOW_STATUSES);
-    // 2) 每轮状态段（sections 每轮从空开始，必须每轮重新赋值——F1）
-    const state = buildStateSection({ ws, workflow });
+    // 2) 每轮状态段（sections 每轮从空开始，必须每轮重新赋值——F1）。
+    //    worktree 装配状态与 spec 路由要读盘 / 跑 git，所以异步采集后交给纯函数构造
+    const state = buildStateSection({ ws, workflow, ...(await collectInjectionExtras(ws, makeExecFn(pi.exec, ctx.cwd))) });
 
     const sections = event.systemPromptOptions.sections;
     sections.nonllis_state = state;

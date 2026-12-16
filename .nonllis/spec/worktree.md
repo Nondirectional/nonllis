@@ -2,18 +2,18 @@
 applies-to:
   - extensions/nonllis/pointers.ts
   - extensions/nonllis/worktree.ts
-  - extensions/nonllis/worktree-config.ts
   - .nonllis/worktree.json
   - test/unit/worktree.test.ts
   - extensions/nonllis/tasks.ts
   - extensions/nonllis/workspace.ts
-  - extensions/nonllis/context.ts
-read-when: 改动 checkout 根解析、会话指针、start 收养、archive/journal 收口守卫，或 nonllis_worktree 的任何 action
+read-when: 改动 checkout 根解析、会话指针、start 收养、archive/journal 收口守卫，或 nonllis_worktree 的 up/merge/down/status 编排与 hook 契约；声明式装配（slots/env/steps/polyrepo 任务树）见 worktree-provision.md
 max-lines: 160
 ---
 # Worktree 契约（checkout 根 vs 仓库主工作树）
 
 > 来源：任务 `12-10-worktree-p0p1`（PRD/design 在同名任务目录）。起因是 non-erp 在专属 worktree 里开发时踩到的死锁与双副本分叉。
+> 本文件只管 checkout 根 / 指针 / 收口守卫 / hook 契约；`worktree.json` 的声明式部分（slots / env / steps / polyrepo 任务树）
+> 与 `Worktree env:` / `Specs to read:` 注入行在 [`worktree-provision.md`](./worktree-provision.md)。
 
 ## What
 
@@ -95,13 +95,13 @@ pi 的会话 cwd 在构造时定死、没有 setter（`newSession` / `fork` 也�
 
 | 规则 | 说明 |
 |---|---|
-| 占位符 | `{repo}` `{slug}` `{task}` `{base}` `{branch}`；`{slug}` = 显式参数 → 否则任务名去 `^\d{2}-\d{2}-`；不合法就要求显式传，不猜 |
+| 占位符 | `{repo}` `{slug}` `{task}` `{base}` `{branch}`（声明式部分另有 `{root}` `{line}` `{slot}` `{project}` `{port.<name>}`，见 `worktree-provision.md`）；`{slug}` = 显式参数 → 否则任务名去 `^\d{2}-\d{2}-`；不合法就要求显式传，不猜 |
 | `root` | 渲染后必须落在 repoRoot **之外**；绝对路径、未知占位符、空值都在校验期拒绝 |
 | `create:"hook"` | 必须有 `hooks.up`；hook 成功且 `git worktree list` 核验通过后，nonllis 才搬任务目录（顺序不可反） |
 | hook 执行 | argv 数组、不经 shell、cwd = 主 checkout、默认 timeout 600s（上限 3600）；输出各截尾 4KB；**不注入环境变量**（`pi.exec` 无 `env`，需要就用 `bash -c`） |
 | `up` | rename 任务目录（**不复制**）→ 写 `task.json.branch`（原值为空/`main`/同值时）→ 本会话指针改指 worktree（checkout = 相对 repoRoot 的 worktree 路径，不再清空）；拒绝 base 上已提交同名目录、非法分支名、非空路径（`force` 只清空目录，文件直接拒） |
 | `merge` | 合流后核验任务目录回到主 checkout：缺则首行报 anomaly 且**不写指针**（写一条指向不存在目录的指针等于制造 stale）；任务目录只在 worktree 且未提交 → 合流前就拒绝 |
-| `down` | 主仓已归档 → worktree 副本的 `in_progress` 视为过期视图，放行；只报告分支现状，**不删分支**（删分支是项目脚本的保险丝）；拒绝 in_progress / 脏 / 未提交任务目录（`force` 放行）；未注册残留用 `force` 清目录 |
+| `down` | 主仓已归档 → worktree 副本的 `in_progress` 视为过期视图，放行；分支处置：`create:"hook"` 只报告现状（**不删**，归项目脚本），`create:"nonllis"` 走分支保险丝（已合流删 / 未合流留 / `force` 删，见 `worktree-provision.md`）；拒绝 in_progress / 脏 / 未提交任务目录（`force` 放行）；未注册残留用 `force` 清目录 |
 | 「脏」的口径 | 任务目录**整体未跟踪**时整块忽略（up 刚搬进来的形态）；一旦目录里有任何已跟踪文件，目录内的新增/修改/删除**全部算脏**——否则 `remove --force` 会静默丢掉「已跟踪 task.json + 新增 design.md」这种半提交状态 |
 | 已知限制 | `locked` worktree 需要 `git worktree unlock` 后单次 `--force` 才删得掉；status 目前不预警 locked |
 | 失败回滚 | hook 失败**不回滚**已创建的 worktree（避免删掉 hook 写的 slot/env）；任务目录保证未搬，`status` 会报出半装配状态 |
@@ -109,7 +109,7 @@ pi 的会话 cwd 在构造时定死、没有 setter（`newSession` / `fork` 也�
 
 ## 性能代价
 
-`list` 的 `Worktrees:` 段与 `status` 的 tasks 段会对每个 checkout 的每个任务跑一次 `git ls-files`（3s 超时上限/次）。worktree × 任务数多时会变慢，但只在显式调用时发生，注入路径没有 git 查询。
+`list` 的 `Worktrees:` 段与 `status` 的 tasks 段会对每个 checkout 的每个任务跑一次 `git ls-files`（3s 超时上限/次）。worktree × 任务数多时会变慢，但只在显式调用时发生。每轮注入在有活动任务时会跑 `Specs to read:` 的采集（每代码根 3 次 git，见 `worktree-provision.md`）。
 
 ## Why
 
@@ -138,6 +138,6 @@ await runTaskAction({ action: "start", name }, mainWs, packageRoot, exec); // �
 
 ## 相关文件
 
-- 实现：`extensions/nonllis/workspace.ts`、`pointers.ts`、`tasks.ts`（`readActiveTask` / `locateTaskDir` / `actionStatus`）、`worktree.ts`、`worktree-config.ts`
+- 实现：`extensions/nonllis/workspace.ts`、`pointers.ts`、`tasks.ts`（`readActiveTask` / `locateTaskDir` / `actionStatus`）、`worktree.ts`、`worktree-config.ts`；声明式部分 `provision.ts` / `spec-routing.ts` 见 `worktree-provision.md`
 - 设计：`docs/design.md` §2（RUNTIME 作用域）、§3.1–3.3、§3.5（action 表）、§3.7（`nonllis_worktree`）、§5.5（hook 契约）、§9（错误矩阵）
 - 注入表现：`context.ts` 的 `Checkout:` / `Others:` / `Code root:` 行

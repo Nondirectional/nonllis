@@ -209,3 +209,201 @@ describe("slugForTask", () => {
     expect(slugForTask("12-10-demo", "Feat/X").ok).toBe(false);
   });
 });
+
+// ---------------------------------------------------------------------------
+// 声明式配置扩展（members / slots / env / steps / 新占位符）
+// ---------------------------------------------------------------------------
+
+describe("renderTemplate / unknownPlaceholders：port.<name> 动态占位符", () => {
+  it("port.<name> 用完整键查表", () => {
+    expect(renderTemplate("{port.api}/x", { "port.api": "8082" })).toBe("8082/x");
+  });
+
+  it("未声明的 port 名算未知占位符", () => {
+    expect(unknownPlaceholders("{port.api}/{port.db}", ["api"])).toEqual(["port.db"]);
+  });
+
+  it("新静态占位符 {root} {line} {slot} {project} 不再算未知", () => {
+    expect(unknownPlaceholders("{root}/{line}/{slot}/{project}")).toEqual([]);
+  });
+});
+
+describe("validateWorktreeConfig：members（polyrepo 模式）", () => {
+  it("members 非空数组 → 合法，且 root 允许落在纪律根之内", () => {
+    const root = makeRoot();
+    const config = expectOk(
+      { root: "lines/{line}/wt/{slug}", branch: "wt/{line}/{slug}", members: ["backend", "frontend"] },
+      root,
+    );
+    expect(config.members).toEqual(["backend", "frontend"]);
+    expect(config.branch).toBe("wt/{line}/{slug}");
+  });
+
+  it("没有 members 时 root 落在纪律根之内仍拒", () => {
+    expectError({ root: "lines/wt/{slug}" }, makeRoot(), '"root" must resolve outside the main checkout');
+  });
+
+  it("members 非法 → 报 members", () => {
+    expectError({ root: "../wt/{slug}", members: [] }, makeRoot(), '"members" must be a non-empty array of repo ids');
+    expectError({ root: "../wt/{slug}", members: [""] }, makeRoot(), '"members" must be a non-empty array of repo ids');
+    expectError({ root: "../wt/{slug}", members: ["a", "a"] }, makeRoot(), '"members" must be a non-empty array of repo ids');
+    expectError({ root: "../wt/{slug}", members: "backend" }, makeRoot(), '"members" must be a non-empty array of repo ids');
+  });
+});
+
+describe("validateWorktreeConfig：slots", () => {
+  it("合法 slots 补齐默认 timeout，port 名进入占位符白名单", () => {
+    const config = expectOk(
+      {
+        root: "../{repo}-wt/{slug}",
+        slots: {
+          range: [1, 64],
+          ports: { pg: 5432, api: 8080 },
+          project: "{repo}-wt-{slug}",
+          occupied: { command: ["bash", "-c", "true"] },
+        },
+        env: [{ template: "deploy/.env.example", target: "deploy/.env", set: { HTTP_PORT: "{port.api}" } }],
+      },
+      makeRoot(),
+    );
+    expect(config.slots?.range).toEqual([1, 64]);
+    expect(config.slots?.ports).toEqual({ pg: 5432, api: 8080 });
+    expect(config.slots?.occupied?.timeout_seconds).toBe(DEFAULT_TIMEOUT_SECONDS);
+  });
+
+  it("range 非法 → 报 slots.range", () => {
+    const root = makeRoot();
+    expectError({ root: "../wt/{slug}", slots: { range: [0, 5], ports: { api: 8080 } } }, root, '"slots.range" must be [lo, hi]');
+    expectError({ root: "../wt/{slug}", slots: { range: [5, 1], ports: { api: 8080 } } }, root, '"slots.range" must be [lo, hi]');
+    expectError({ root: "../wt/{slug}", slots: { range: [1], ports: { api: 8080 } } }, root, '"slots.range" must be [lo, hi]');
+  });
+
+  it("ports 非法 → 报 slots.ports", () => {
+    const root = makeRoot();
+    expectError({ root: "../wt/{slug}", slots: { range: [1, 5], ports: {} } }, root, '"slots.ports" must map names to positive integers');
+    expectError({ root: "../wt/{slug}", slots: { range: [1, 5], ports: { api: 0 } } }, root, '"slots.ports" must map names to positive integers');
+    expectError({ root: "../wt/{slug}", slots: { range: [1, 5], ports: { "a b": 8080 } } }, root, '"slots.ports" must map names to positive integers');
+  });
+
+  it("slots.project 非字符串 / 未知占位符 → 拒", () => {
+    const root = makeRoot();
+    expectError({ root: "../wt/{slug}", slots: { range: [1, 5], ports: { api: 8080 }, project: 7 } }, root, '"slots.project" must be a string');
+    expectError({ root: "../wt/{slug}", slots: { range: [1, 5], ports: { api: 8080 }, project: "{nope}" } }, root, "uses unknown placeholder {nope}");
+  });
+
+  it("未声明的 {port.x} 在 root / env.set / steps.command 里都拒", () => {
+    const root = makeRoot();
+    expectError({ root: "../wt/{slug}/{port.api}" }, root, "uses unknown placeholder {port.api}");
+    expectError(
+      { root: "../wt/{slug}", env: [{ template: "a", target: "b", set: { P: "{port.api}" } }] },
+      root,
+      "env[0].set.P uses unknown placeholder {port.api}",
+    );
+    expectError(
+      { root: "../wt/{slug}", steps: { up: [{ command: ["echo", "{port.api}"] }] } },
+      root,
+      "steps.up[0].command uses unknown placeholder {port.api}",
+    );
+  });
+});
+
+describe("validateWorktreeConfig：env", () => {
+  it("合法 env（set + inherit）", () => {
+    const config = expectOk(
+      {
+        root: "../wt/{slug}",
+        env: [
+          {
+            template: "deploy/.env.example",
+            target: "deploy/.env",
+            set: { HTTP_PORT: "{port.api}" },
+            inherit: { from: "deploy/.env", keys: ["DB_PLATFORM"] },
+          },
+        ],
+        slots: { range: [1, 4], ports: { api: 8080 } },
+      },
+      makeRoot(),
+    );
+    expect(config.env?.[0].set).toEqual({ HTTP_PORT: "{port.api}" });
+    expect(config.env?.[0].inherit).toEqual({ from: "deploy/.env", keys: ["DB_PLATFORM"] });
+  });
+
+  it("缺 template / target → 拒", () => {
+    const root = makeRoot();
+    expectError({ root: "../wt/{slug}", env: [{}] }, root, '"env" entries need "template" and "target"');
+    expectError({ root: "../wt/{slug}", env: [{ template: "a" }] }, root, '"env" entries need "template" and "target"');
+    expectError({ root: "../wt/{slug}", env: "x" }, root, '"env" entries need "template" and "target"');
+  });
+
+  it("template / target 绝对路径或含 .. → 拒", () => {
+    const root = makeRoot();
+    expectError({ root: "../wt/{slug}", env: [{ template: "/etc/passwd", target: "b" }] }, root, 'env "template" must be a relative path without ".."');
+    expectError({ root: "../wt/{slug}", env: [{ template: "a", target: "../b" }] }, root, 'env "target" must be a relative path without ".."');
+  });
+
+  it("set 值非字符串 / inherit.keys 非法 → 拒", () => {
+    const root = makeRoot();
+    expectError({ root: "../wt/{slug}", env: [{ template: "a", target: "b", set: { K: 1 } }] }, root, 'env "set" values must be strings');
+    expectError({ root: "../wt/{slug}", env: [{ template: "a", target: "b", inherit: { from: "x", keys: [] } }] }, root, 'env "inherit.keys" must be a non-empty array of strings');
+    expectError({ root: "../wt/{slug}", env: [{ template: "a", target: "b", inherit: { from: "../x", keys: ["K"] } }] }, root, 'env "inherit.from" must be a relative path without ".."');
+  });
+});
+
+describe("validateWorktreeConfig：steps", () => {
+  it("合法 steps（name/cwd/timeout 默认值）", () => {
+    const config = expectOk(
+      {
+        root: "../wt/{slug}",
+        steps: {
+          up: [{ name: "db", command: ["docker", "compose", "up", "-d"], cwd: "deploy" }],
+          merge: [{ command: ["true"], timeout_seconds: 30 }],
+        },
+      },
+      makeRoot(),
+    );
+    expect(config.steps?.up?.[0]).toEqual({
+      name: "db",
+      command: ["docker", "compose", "up", "-d"],
+      cwd: "deploy",
+      timeout_seconds: DEFAULT_TIMEOUT_SECONDS,
+    });
+    expect(config.steps?.merge?.[0].timeout_seconds).toBe(30);
+  });
+
+  it("steps 与同相位 hooks 互斥", () => {
+    expectError(
+      {
+        root: "../wt/{slug}",
+        hooks: { merge: { command: ["true"] } },
+        steps: { merge: [{ command: ["true"] }] },
+      },
+      makeRoot(),
+      "steps.merge and hooks.merge are mutually exclusive",
+    );
+  });
+
+  it("steps 结构非法 → 拒", () => {
+    const root = makeRoot();
+    expectError({ root: "../wt/{slug}", steps: [] }, root, '"steps" must be an object');
+    expectError({ root: "../wt/{slug}", steps: { build: [] } }, root, 'unknown step phase "build"');
+    expectError({ root: "../wt/{slug}", steps: { up: [] } }, root, '"steps.up" must be a non-empty array');
+    expectError({ root: "../wt/{slug}", steps: { up: [{}] } }, root, "steps.up[0].command must be a non-empty array of strings");
+  });
+
+  it("step cwd 绝对路径 / 含 .. → 拒；timeout 越界 → 拒", () => {
+    const root = makeRoot();
+    expectError({ root: "../wt/{slug}", steps: { up: [{ command: ["true"], cwd: "/tmp" }] } }, root, 'steps.up[0].cwd must be a relative path without ".."');
+    expectError({ root: "../wt/{slug}", steps: { up: [{ command: ["true"], cwd: "a/../b" }] } }, root, 'steps.up[0].cwd must be a relative path without ".."');
+    expectError({ root: "../wt/{slug}", steps: { up: [{ command: ["true"], timeout_seconds: 0 }] } }, root, "steps.up[0].timeout_seconds must be an integer 1..3600");
+  });
+});
+
+describe("slots 端口上限", () => {
+  it("基数 + range 上端超过 65535 → 校验期拒绝", () => {
+    expectError(
+      { root: "../wt/{slug}", slots: { range: [1, 2], ports: { x: 65535 } } },
+      makeRoot(),
+      '"slots.ports" base + "slots.range"[1] must stay below 65536',
+    );
+  });
+});

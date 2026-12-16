@@ -7,11 +7,12 @@
 
 import { afterEach, describe, expect, it } from "vitest";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import nonllisExtension, { findRoot, makeExecFn } from "../../extensions/nonllis/index.ts";
+import nonllisExtension, { collectInjectionExtras, findRoot, makeExecFn } from "../../extensions/nonllis/index.ts";
+import { writeWorktreeState } from "../../extensions/nonllis/provision.ts";
 import { branch, dirtyCount } from "../../extensions/nonllis/git.ts";
 import { worktreeListOf } from "../../extensions/nonllis/workspace.ts";
 import { makePolyrepo } from "../fixtures/polyrepo.ts";
@@ -335,5 +336,91 @@ describe.skipIf(spawnSync("git", ["--version"]).status !== 0)("nonllis_journal �
     expect(result.isError).toBe(true);
     expect(result.content[0].text).toContain(`Cannot resolve commit ${fake}`);
     expect(result.content[0].text).toContain("in ., backend, frontend");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 每轮注入的额外输入：worktree 装配状态 + spec 路由
+// ---------------------------------------------------------------------------
+
+describe("collectInjectionExtras", () => {
+  const realExec = makeExecFn((async (command: string, args: string[], opts?: { cwd?: string }) => {
+    try {
+      const { execFileSync } = await import("node:child_process");
+      const stdout = execFileSync(command, args, { cwd: opts?.cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+      return { stdout, stderr: "", code: 0, killed: false };
+    } catch (error) {
+      const err = error as { status?: number; stdout?: string; stderr?: string };
+      return { stdout: String(err.stdout ?? ""), stderr: String(err.stderr ?? ""), code: typeof err.status === "number" ? err.status : 1, killed: false };
+    }
+  }) as any, process.cwd());
+
+  /** 临时 git 项目：.nonllis/spec/{worktree,frontend/index}.md + 一个 in_progress 任务 + 会话指针。 */
+  function makeProject(): string {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "nonllis-test-inject-")));
+    cleanedDirs.push(root);
+    mkdirSync(join(root, ".nonllis", "spec", "frontend"), { recursive: true });
+    mkdirSync(join(root, ".nonllis", "tasks", "12-10-x"), { recursive: true });
+    mkdirSync(join(root, ".nonllis", "RUNTIME", "sessions"), { recursive: true });
+    writeFileSync(
+      join(root, ".nonllis", "spec", "worktree.md"),
+      "---\napplies-to:\n  - extensions/nonllis/worktree.ts\nread-when: r\nmax-lines: 10\n---\n# w\n",
+      "utf8",
+    );
+    writeFileSync(
+      join(root, ".nonllis", "spec", "frontend", "index.md"),
+      "---\napplies-to:\n  - frontend/src\nread-when: r\nmax-lines: 10\n---\n# f\n",
+      "utf8",
+    );
+    writeFileSync(
+      join(root, ".nonllis", "tasks", "12-10-x", "task.json"),
+      JSON.stringify({ name: "12-10-x", title: "X", status: "in_progress", created_at: "2026-12-10", completed_at: null, branch: "feat/x", parent: null, notes: "" }),
+      "utf8",
+    );
+    writeFileSync(
+      join(root, ".nonllis", "RUNTIME", "sessions", "s.json"),
+      JSON.stringify({ task: "12-10-x", checkout: ".", branch: "feat/x", updated_at: "2026-12-10T00:00:00.000Z" }),
+      "utf8",
+    );
+    const run = (args: string[]) => spawnSync("git", args, { cwd: root, stdio: "ignore" });
+    run(["init", "-q", "-b", "main"]);
+    run(["config", "user.email", "t@e"]);
+    run(["config", "user.name", "t"]);
+    writeFileSync(join(root, "README.md"), "x", "utf8");
+    run(["add", "-A"]);
+    run(["commit", "-q", "-m", "init"]);
+    run(["checkout", "-q", "-b", "feat/x"]);
+    // 已提交的改动：命中 worktree.md（经分支 diff 采到）
+    mkdirSync(join(root, "extensions", "nonllis"), { recursive: true });
+    writeFileSync(join(root, "extensions", "nonllis", "worktree.ts"), "x", "utf8");
+    run(["add", "-A"]);
+    run(["commit", "-q", "-m", "feat"]);
+    // 未提交的改动：命中 frontend/index.md（经 status 采到）
+    mkdirSync(join(root, "frontend", "src"), { recursive: true });
+    writeFileSync(join(root, "frontend", "src", "a.tsx"), "x\n", "utf8");
+    return root;
+  }
+
+  it("无活动任务 → 空；有任务无状态文件 → 无 worktreeEnv；spec 路由命中已提交与未提交的改动", async () => {
+    const root = makeProject();
+    const ws = { checkoutRoot: root, repoRoot: root, isWorktree: false, sessionKey: "nobody" };
+    expect(await collectInjectionExtras(ws, realExec)).toEqual({});
+
+    const active = { checkoutRoot: root, repoRoot: root, isWorktree: false, sessionKey: "s" };
+    const extras = await collectInjectionExtras(active, realExec);
+    expect(extras.worktreeEnv).toBeUndefined();
+    expect(extras.specsToRead).toEqual([".nonllis/spec/frontend/index.md", ".nonllis/spec/worktree.md"]);
+
+    writeWorktreeState(root, { task: "12-10-x", slug: "x", path: "../x-wt", branch: "feat/x", slot: 2, ports: { api: 8082 }, project: "erp-wt-x", env: ["deploy/.env"] });
+    const withState = await collectInjectionExtras(active, realExec);
+    expect(withState.worktreeEnv).toEqual({ slot: 2, ports: { api: 8082 }, project: "erp-wt-x", env: ["deploy/.env"] });
+    expect(withState.specsToRead).toEqual(extras.specsToRead);
+  });
+
+  it("非 git 目录：git 失败降级为空 specs，不抛", async () => {
+    const root = makeProject();
+    rmSync(join(root, ".git"), { recursive: true, force: true });
+    const extras = await collectInjectionExtras({ checkoutRoot: root, repoRoot: root, isWorktree: false, sessionKey: "s" }, realExec);
+    expect(extras.specsToRead).toBeUndefined();
   });
 });
