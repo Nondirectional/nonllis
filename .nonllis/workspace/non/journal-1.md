@@ -890,3 +890,47 @@ polyrepo 下 archive 的归属扫描把 ws.repos（按会话线算出的代码�
 ### Next Steps
 
 - 在 non-erp 主仓会话（/reload 后）继续 12-16-customer-excel-import：直接 nonllis_task start 确认 → 按注入的 Code root 绝对路径改代码
+
+
+## Session 21: nonllis_worktree 接管 worktree 管理：声明式装配 + polyrepo 任务树 + 注入两行
+<!-- nonllis:session 21 -->
+
+**Date**: 2026-12-16
+**Task**: 12-16-worktree-takeover
+**Branch**: `main`
+
+### Summary
+
+nonllis_worktree 接管 worktree 管理：worktree.json 新增 members/slots/env/steps 四个声明式字段与 {root}/{line}/{slot}/{project}/{port.x} 占位符，up 内建 slot 分配（三源）→ env 渲染（set/inherit）→ steps 执行 → 状态文件；polyrepo 任务树 up/merge/down 逐成员仓编排、task.json 四字段绑定、任务目录不搬；down 分支保险丝；state 段新增 Worktree env: 与 Specs to read: 两行；拆出 worktree-provision.md。reviewer 5 条 should-fix + 5 条 nit 全部修复。
+
+### Decisions
+
+- 接管边界取「通用编排内建 + 声明式步骤」：slots/env/steps 进 worktree.json，项目脚本退化为配置；docker 容器/卷等项目语义不内建，由 slots.occupied.command 以命令声明
+- polyrepo 只做任务树（members 非空启用），常驻线检出仍归 line.sh；基底取线常驻检出当前分支而非复制 lines.conf（同一事实两处维护必漂移）
+- down 的分支保险丝（create:nonllis）：用 merge-base --is-ancestor 判已合流后直接 -D——-d 只认 HEAD 所在分支/上游，在主检出上删「合入了别的分支」的分支会被误拒（polyrepo 实测）
+- 注入两行只给路径不给正文：Worktree env 从状态文件读（hook 模式可由项目脚本写），Specs to read 按改动文件路由 applies-to（status -uall ∪ 分支 diff），按线过滤层
+- 运行期占位符缺值报错而非写字面量（reviewer S1）：校验期用样本值放行 {slot}/{project}/{line}，运行期 renderStrict 复核——compose project 名变成 {project} 这种错很难事后发现
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `f544a22` | feat(worktree): 声明式装配与 polyrepo 任务树——slots/env/steps 内建编排、Worktree env 与 Specs to read 注入 |
+
+### Testing
+
+- [OK] npx vitest run → 18 files / 537 tests 全绿（既有 461 + 新增 76）
+- [OK] npx tsc --noEmit → 通过
+- [OK] docs.test.ts 67/67：新 spec worktree-provision.md 登记、行数 137/200、applies-to 真实路径；design.md §6 与 workflow.md 逐字同步
+- [OK] create:hook 既有 41 条 worktree 用例未改断言全绿 + 新增显式钉住「分支不被 nonllis 删」
+- [OK] reviewer 复现的 3 个探针（占位符泄漏 / 端口越界 throw / 跨线 spec）修复后各有回归用例
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- non-erp 另开任务：把 worktree.json 改成声明式（slots/env/steps），wt_up/wt_down/wt_merge 退化为 occupied.command + 必要的 steps；验证 pnpm lockfile shim、docker 卷清理能否全部声明化
+- biohub-platform 另开任务：worktree.json 配 members + branch 模板 wt/{line}/{slug}，twt.sh 退役；workflow.local.md 里「nonllis_worktree 在本仓库尚不可用」那行要删
+- N1：状态文件加可选 base 字段，down 的分支处置文案优先用 up 时基底（现在用重算的 plan.base，主检出切过分支时文案会指向错误的 upstream）
