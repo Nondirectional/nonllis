@@ -13,6 +13,7 @@
 
 import { existsSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import { readDelegateContext, renderDelegateContext, type DelegateContext } from "../../delegate/context.ts";
 import {
   buildStartupSection,
   buildStateSection,
@@ -22,10 +23,9 @@ import {
   type WorktreeEnvInput,
 } from "./context.ts";
 import { branch, dirtyCount, type ExecFn } from "./git.ts";
-import { readWorktreeState, safeRelativePath } from "./provision.ts";
+import { readWorktreeState } from "./provision.ts";
 import { loadReposConfig } from "./repos-config.ts";
 import { collectChangedFiles, loadSpecMetas, routeSpecs, type CodeRootInput } from "./spec-routing.ts";
-import { readActiveTask, readTaskJson } from "./tasks.ts";
 import { resolveWorkflow } from "./workflow.ts";
 import type { Workspace } from "./workspace.ts";
 
@@ -71,19 +71,19 @@ function isDirectory(path: string): boolean {
 export async function collectInjectionExtras(
   ws: Workspace,
   exec: ExecFn,
-  options: { readOnly?: boolean } = {},
+  _options: { readOnly?: boolean } = {},
 ): Promise<{ worktreeEnv?: WorktreeEnvInput; specsToRead?: string[] }> {
-  const active = readActiveTask(ws, options);
-  if (active === null || active.stale || active.dir === null) {
-    return {};
-  }
+  const ctx = readDelegateContext(ws);
+  return ctx && "task" in ctx ? collectExtras(ws, exec, ctx) : {};
+}
+
+async function collectExtras(ws: Workspace, exec: ExecFn, ctx: DelegateContext) {
+  const { task, root, line, repos, worktreePath } = ctx;
   const out: { worktreeEnv?: WorktreeEnvInput; specsToRead?: string[] } = {};
-  const state = readWorktreeState(ws.repoRoot, active.name);
-  const read = readTaskJson(join(active.dir, "task.json"));
-  const task = read.ok ? read.task : null;
+  const state = readWorktreeState(ws.repoRoot, task.name);
   // polyrepo 文件名只含任务名，必须再核对绑定路径，避免串用另一条线的端口或项目。
-  if (state !== null && state.task === active.name &&
-      (ws.repos === undefined || state.path === safeRelativePath(task?.extra?.worktree_path))) {
+  if (state !== null && state.task === task.name &&
+      (ws.repos === undefined || state.path === worktreePath)) {
     out.worktreeEnv = {
       ...(state.slot !== undefined ? { slot: state.slot } : {}),
       ...(state.ports !== undefined ? { ports: state.ports } : {}),
@@ -92,33 +92,22 @@ export async function collectInjectionExtras(
     };
   }
 
-  // 代码根：polyrepo 按 task.json.worktree_path（任务树）或 ws.repos 根；单仓按任务目录所在 checkout
   const inputs: CodeRootInput[] = [];
   const bases = (id?: string): string[] => {
-    const extras = task?.extra ?? {};
+    const extras = task.extra ?? {};
     const perRepo = extras.worktree_bases;
     const base = perRepo !== null && typeof perRepo === "object" && id !== undefined
       ? (perRepo as Record<string, unknown>)[id]
       : undefined;
     return [typeof base === "string" ? base : "", typeof extras.base_branch === "string" ? extras.base_branch : "", "main", "master"];
   };
-  if (ws.repos !== undefined) {
-    const worktreePath = safeRelativePath(task?.extra?.worktree_path);
-    for (const repo of ws.repos) {
-      const root = worktreePath !== null ? resolve(ws.checkoutRoot, worktreePath, repo.path) : repo.root;
-      if (existsSync(root)) {
-        inputs.push({ root, prefix: repo.path, bases: bases(repo.id) });
-      }
+  for (const repo of repos ?? []) {
+    if (existsSync(repo.root)) {
+      inputs.push({ root: repo.root, prefix: repo.path, bases: bases(repo.id) });
     }
-    inputs.push({ root: ws.checkoutRoot, bases: bases() });
-  } else {
-    // 单仓：spec 是分支作用域，任务目录在哪就到哪查（主仓会话持有 worktree 任务时即 worktree）
-    const taskCheckout = active.checkout !== null ? resolve(ws.repoRoot, active.checkout) : ws.checkoutRoot;
-    inputs.push({ root: existsSync(taskCheckout) ? taskCheckout : ws.checkoutRoot, bases: bases() });
   }
-  const specRoot = join(ws.repos !== undefined ? ws.checkoutRoot : inputs[0]!.root, ".nonllis", "spec");
-  // polyrepo 按线过滤层（ws.repos 存在时 ws.line 为 string | null）；单仓传 undefined 全收
-  const metas = loadSpecMetas(specRoot, ws.repos !== undefined ? ws.line : undefined);
+  inputs.push({ root, bases: bases() });
+  const metas = loadSpecMetas(join(root, ".nonllis", "spec"), line);
   if (metas.length === 0) {
     return out;
   }
@@ -147,8 +136,18 @@ export async function renderState(
   // 项目覆盖的 workflow.md 优先，回退 package 内置；缺块由 context 可见报错
   const workflow = resolveWorkflow(ws.checkoutRoot, packageRoot, WORKFLOW_STATUSES);
   // worktree 装配状态与 spec 路由要读盘 / 跑 git，异步采集后交给纯函数构造
-  const extras = await collectInjectionExtras(ws, exec, options);
-  return buildStateSection({ ws, workflow, ...extras, ...options });
+  const before = readDelegateContext(ws);
+  const extras = before && "task" in before ? await collectExtras(ws, exec, before) : {};
+  // git 查询期间可能发生切换或归档。按最新指针渲染，丢弃旧任务的环境与规范。
+  const current = before && "task" in before ? readDelegateContext(ws) : before;
+  if (current && "warning" in current) return `[nonllis-warning]\n${current.warning}\n`;
+  if (current) {
+    const summary = renderDelegateContext(current);
+    workflow.local = workflow.local ? `${summary}\n\n${workflow.local}` : summary;
+  }
+  const unchanged = before && "task" in before && before.dir === current?.dir &&
+    before.worktreePath === current.worktreePath && before.line === current.line;
+  return buildStateSection({ ws, workflow, ...(unchanged ? extras : {}), ...options });
 }
 
 /**

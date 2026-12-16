@@ -1,0 +1,125 @@
+"""先运行 npm run build:codex。使用临时 HOME 和本地模拟 Responses 服务验证真实 CLI。"""
+import json
+import os
+import shutil
+import subprocess
+import tempfile
+import threading
+import tomllib
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+CLI = ROOT / 'codex/delegate/cli.mjs'
+ROLES = ["acp_researcher", "acp_reviewer"]
+SENTINEL = "PARENT_ONLY_1489"
+
+
+class Provider(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def do_POST(self):
+        request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        first = not self.server.requests
+        self.server.requests.append(request)
+        items = [{"type": "message", "id": "msg_ok", "role": "assistant",
+                  "content": [{"type": "output_text", "text": "OK"}]}]
+        if first:
+            items = [{
+                "type": "function_call", "namespace": "multi_agent_v1", "name": "spawn_agent",
+                "call_id": "call_" + role,
+                "arguments": json.dumps({"agent_type": role, "fork_context": False,
+                                         "message": role + "_ONLY Return OK without running any commands."}),
+            } for role in ROLES]
+        events = [
+            {"type": "response.created", "response": {"id": "resp_test"}},
+            *[{"type": "response.output_item.done", "item": item} for item in items],
+            {"type": "response.completed", "response": {"id": "resp_test", "status": "completed", "output": []}},
+        ]
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.end_headers()
+        for event in events:
+            self.wfile.write(f"event: {event['type']}\ndata: {json.dumps(event)}\n\n".encode())
+
+
+def smoke(project, coexist=False):
+    with tempfile.TemporaryDirectory() as temp, ThreadingHTTPServer(("127.0.0.1", 0), Provider) as server:
+        server.requests = []
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        home = Path(temp).resolve() / "home"
+        cwd = home.parent / "work"
+        cwd.mkdir()
+        codex = home / ".codex"
+        codex.mkdir(parents=True)
+        env = {"HOME": str(home), "USERPROFILE": str(home), "CODEX_HOME": str(codex), "PATH": os.environ["PATH"]}
+
+        def run(*args):
+            subprocess.run(args, cwd=cwd, env=env, stdout=subprocess.DEVNULL, check=True, timeout=30, stdin=subprocess.DEVNULL)
+
+        if coexist:
+            run("node", CLI, "install")
+        if project:
+            (cwd / ".nonllis").mkdir()
+            (cwd / ".nonllis/agents.json").write_text(json.dumps({
+                "reviewer": {"model": "shared", "codex": {"model": "gpt-6.2-sol"}}
+            }), encoding="utf8")
+            run("node", CLI, "install", "--project", cwd)
+            helper = cwd / ".agents/skills/submodel/scripts/submodel.mjs"
+            run("node", helper, "thinking", "reviewer", "high")
+        else:
+            run("node", CLI, "install")
+            helper = home / ".agents/skills/submodel/scripts/submodel.mjs"
+            run("node", helper, "set", "reviewer", "gpt-6.2-sol", "high")
+        target = cwd / ".codex" if project else codex
+        roles = {p.stem: tomllib.loads(p.read_text(encoding="utf8")) for p in (target / "agents").glob("acp_*.toml")}
+        assert len(roles) == 5
+        (codex / "config.toml").write_text(f'''analytics.enabled = false
+check_for_update_on_startup = false
+projects.{json.dumps(str(cwd))}.trust_level = "trusted"
+model_provider = "localtest"
+model = "gpt-5.4"
+[model_providers.localtest]
+name = "Local test"
+base_url = "http://127.0.0.1:{server.server_port}/v1"
+wire_api = "responses"
+request_max_retries = 0
+stream_max_retries = 0
+''', encoding="utf8")
+        market = home.parent / "market"
+        shutil.copytree(ROOT / "dist/codex", market)
+        run("codex", "plugin", "marketplace", "add", market)
+        run("codex", "plugin", "add", "nonllis@nonllis-local")
+        result = subprocess.run([
+            "codex", "exec", "--ephemeral", "--strict-config", "--skip-git-repo-check",
+            "-s", "read-only", "--json",
+            SENTINEL + " Read $nonllis:nonllis-status and $submodel usage. Use $acp-delegate to spawn an acp_reviewer and an acp_researcher in parallel.",
+        ], cwd=cwd, env=env, timeout=45, stdin=subprocess.DEVNULL, capture_output=True, text=True)
+        server.shutdown()
+        assert result.returncode == 0, result.stderr + result.stdout
+        first = server.requests[0]
+        assert all(role in json.dumps(first["tools"]) for role in roles)
+        inputs = [json.dumps(r["input"], ensure_ascii=False) for r in server.requests]
+        assert "协调原生子代理" in inputs[0] and SENTINEL in inputs[0]
+        assert "管理子代理模型" in inputs[0]
+        for skill in ("submodel", "acp-delegate", "nonllis:nonllis-status"):
+            assert inputs[0].count(f"<name>{skill}</name>") == 1, skill
+        assert (cwd / ".nonllis").exists() == project
+        for role in ROLES:
+            prompt = json.dumps(roles[role]["developer_instructions"].strip(), ensure_ascii=False)[1:-1]
+            child, text = next((r, text) for r, text in zip(server.requests, inputs) if prompt in text)
+            assert SENTINEL not in text and role + "_ONLY" in text
+            assert all(other + "_ONLY" not in text for other in ROLES if other != role)
+            if role == "acp_reviewer":
+                assert child["model"] == "gpt-6.2-sol", child["model"]
+                assert child["reasoning"]["effort"] == "high", child.get("reasoning")
+            else:
+                assert child["model"] == "gpt-5.4", child["model"]
+        print("两级共存" if coexist else "项目级" if project else "用户级", "通过：五个角色可见，两个 Skill 已加载，指定模型和思考等级已生效，两个原生子线程分别收到完整角色指令且未复制主对话。")
+
+
+if __name__ == "__main__":
+    smoke(False)
+    smoke(True)
+    smoke(True, coexist=True)

@@ -100,7 +100,7 @@ Workflow: package default
 
 ### state 段（每轮）
 
-- `Task:` 行的 `(in worktree X)` / `(in the main checkout)` 判定改为：任务目录在 `ws.repos` 任一根之下 → `(in <repoId>)`；否则沿用既有 checkout 判定。单仓（`repos` undefined）逻辑不变。`Code root:` 行：`task.json.worktree_path` 非空且可信（相对、无 `..`、无反斜杠/控制字符）时，在 `Task:` 之后输出 `Code root: <id>=<纪律根>/<worktree_path>/<成员仓 path>, …`（按 manifest 顺序）；无该字段 / 不可信 → 不出本行（注入字节不变）。单仓的 Code root 行见 `worktree.md` §任务根 vs 代码根。
+- `Task:` 行的 `(in worktree X)` / `(in the main checkout)` 判定改为：任务目录在 `ws.repos` 任一根之下 → `(in <repoId>)`；否则沿用既有 checkout 判定。单仓（`repos` undefined）逻辑不变。`Code root:` 行：`task.json.worktree_path` 非空且可信（相对、无 `..`、无反斜杠/控制字符）时，在 `Task:` 之后输出 `Code root: <id>=<纪律根>/<worktree_path>/<成员仓 path>, …`（按 manifest 顺序，只列 [已建树成员](./worktree-provision.md)）。路径不可信或成员缺失时禁止派发。单仓的 Code root 行见 `worktree.md` §任务根 vs 代码根。
 - `Others:` 行形态 `12-10-x (in_progress, main, hy)`：线标签来自该任务 `task.json.line`，不是本会话的线；任务无 `line` 字段时不加标签。任务在别的仓时 `(in_progress, backend)`。
 - 未定线会话（`line === null`）的 active 任务带线（`ActiveTask.line` 是字符串）→ `Status:` 之后、`Task:` 之前加一行 `Line: <line> (from active task)`——**会话身份跟随 active 任务**（prd：polyrepo-unbound-line-tasks R8）。有线会话 / 无 active / 平铺任务不出现本行（state 段字节不变）；finish 清指针后行自然消失，不引入回退语义。
 - manifest 非法 → state 段整段替换为：
@@ -180,7 +180,7 @@ repos:
 | 新指针字段被旧代码读 | `readSessionPointer` 只挑已知键，忽略未知键 |
 | 旧指针被新代码读 | `line`/`cwd` 缺失 → null |
 | `tasks/lines/<line>/` 被旧代码读 | 旧代码只扫 `tasks/` 一级，`lines` 是目录但无 `task.json` → 标 broken（接受）；回滚删 `repos.json` 即回到单仓模式（新代码把 `lines/` 当普通目录名跳过） |
-| `worktree.json` + `repos.json` 同时存在 | P0 不处理编排；`nonllis_worktree` 行为不变（在根仓上操作），编排属 P1 |
+| `worktree.json` + `repos.json` 同时存在 | 涉及成员仓时以 [任务树装配](./worktree-provision.md) 为准 |
 
 ## 错误矩阵增量
 

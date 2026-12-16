@@ -1,16 +1,16 @@
 ---
 name: nonllis-brainstorm
-description: "Only in projects with a .nonllis/ directory. Runs requirements discovery during the planning phase: asks one highest-value question at a time, researches the codebase before asking the user, updates prd.md after every answer, writes design.md only when trigger conditions are met, and calls nonllis_task start only after the user approves prd.md. Use when Status is planning or requirements are unclear."
+description: "Only in projects with a .nonllis/ directory. Runs requirements discovery during the planning phase: batches independent decisions, researches the codebase before asking the user, updates prd.md after every answer, writes design.md only when trigger conditions are met, and calls nonllis_task start only after the user approves prd.md. Use when Status is planning or requirements are unclear."
 ---
 
 # nonllis-brainstorm：规划期需求澄清
 
-把用户的一句需求变成一份可批准的 `prd.md`（必要时加 `design.md`）。在 `Status: planning` 时使用；`Status: no_task` 且本回合要改仓库文件时，先 `nonllis_task create` 再进入本流程。
+把用户的一句需求变成一份可批准的 `prd.md`（必要时加 `design.md`）。在 `Status: planning` 时使用；`Status: no_task` 时先检查是否要接续已有任务。接续时读取指定任务的原 PRD。只有新工作需要改文件时才调用 `nonllis_task create`。
 
 ## 不可协商的规划契约
 
 - "帮我做 X"、"可以开始"都**不是**对 prd 内容的批准。只有用户明确批准 `prd.md` 之后，才能调用 `nonllis_task` 的 `start`。
-- 只要还有属于用户的产品决策（范围、交互、兼容性、风险容忍、验收行为）未定，就以一个问题结束回合，不要开工。
+- 只要还有属于用户的产品决策（范围、交互、兼容性、风险容忍、验收行为）未定，就一次列出所有独立问题并结束回合，不要开工。
 - planning 阶段**禁止修改产品代码**。可以写的只有任务目录内的文件：`prd.md`、`design.md`、`research/*.md`。
 
 ## 证据规则：能查代码就不要问用户
@@ -18,21 +18,22 @@ description: "Only in projects with a .nonllis/ directory. Runs requirements dis
 向用户提问之前，先检查答案是否已经在仓库里：
 
 - 代码、测试、配置、文档、`.nonllis/spec/`、历史任务的 prd / Decisions
-- 需要大范围调研时派 `acp_delegate` 的 `researcher`，产物落到 `.nonllis/tasks/<name>/research/`
+- 主会话按需用 `acp_delegate` 的 `researcher` 查证据、`planner` 拆解步骤、`oracle` 比较取舍。三者只读，禁止写文件、再派发和操作任务生命周期。主会话按需把报告写入当前任务的 `research/`。
+- 派发首行用本轮 `Active task:` 路径，并附 PRD、已有设计、规范索引、实际代码根的绝对路径及客户线，写明目标、只读范围和验收证据。
 
 只有产品意图、偏好、范围边界、风险取舍才问用户。仓库能回答的事实（现状行为、技术约束）自己查。已有的代码模式只是选项与建议证据，不等于用户已经做过决策。
 
 ## 规划流程
 
 1. 用户提出需求且需要建任务：`nonllis_task create`（title 从用户原话提炼），进入 planning。
-2. 把已知信息先写进 `.nonllis/tasks/<name>/prd.md`（模板已由 create 生成）：Goal、Requirements、Acceptance Criteria。
-3. 查证据（自己查或派 researcher），把发现分成三类：已确认事实（写进 prd 对应节）、仍需用户拍板的决策、判定为范围外的事项。
-4. 若还有需要用户拍板的问题：**只问一个最高价值的问题**，附你的建议与取舍，然后结束回合。同一回合不做实现。
+2. 把已知信息先写进实际任务目录的 `prd.md`（模板已由 create 生成）：Goal、Requirements、Acceptance Criteria。
+3. 查证据（自己查或派 `researcher`），把发现分成三类：已确认事实（写进 prd 对应节）、仍需用户拍板的决策、判定为范围外的事项。
+4. 若还有需要用户拍板的问题：**按下方批量问答规则提问**，附你的建议与取舍，然后结束回合。同一回合不做实现。
 5. 用户回答后：**立即更新 prd.md**，重新盘点未决问题，回到第 3 步。
-6. 未决问题清零后：检查是否满足 design.md 触发条件（见下），满足才写 `.nonllis/tasks/<name>/design.md`。
+6. 未决问题清零后：检查是否满足 design.md 触发条件（见下），满足才在同目录写 `design.md`。
 7. 通读一遍 prd.md 收敛：去掉重复事实、清掉已解决的临时讨论、确认每条验收标准可观测可测试、保留 file:line 锚点。
-8. 把 prd.md（及 design.md 摘要）展示给用户，请求批准，结束回合。
-9. 用户在后续消息里明确批准：调用 `nonllis_task` 的 `start`。批准之后 prd 又发生实质变化时，重新展示并请求批准。
+8. 把 prd.md（及 design.md 摘要）和工作提交笔数（不含收尾提交）展示给用户，请求批准，结束回合。
+9. 用户在后续消息里明确批准：主会话调用 `nonllis_task` 的 `start` 并传入已批准的 `commits`。批准之后 prd 又发生实质变化时，重新展示并请求批准。
 
 ## 批量问答
 
@@ -63,7 +64,7 @@ design.md 记录：方案与模块边界、数据流与契约、兼容性影响�
 - `## Goal`：一句话，要达成什么
 - `## Requirements`：条目化需求，保留 file:line 锚点
 - `## Acceptance Criteria`：可观测、可测试的验收标准
-- `## Plan`（可选）：多步任务才写执行顺序
+- `## Plan`（`large` 必写）：分片列出执行顺序，`large` 每片 ≤45 分钟且自带验证命令
 - `## Decisions`（可选）：做过的取舍与理由
 
 ## 完成标准（start 之前自查）

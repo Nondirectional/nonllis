@@ -1,9 +1,9 @@
 ---
 description: 收尾当前任务：校验工作提交、沉淀 spec、归档、记录 journal，并执行已批准的收尾提交
 ---
-收尾 nonllis 当前任务。
+仅主会话收尾 nonllis 当前任务。
 
-**前置**：实现完成、校验已跑过且 `reviewer` 干净（未派 `reviewer` 的任务为自检结论已进 journal），且提交形态**已在 `prd` 批准时预授权**（`nonllis_task start` 的 `commits=<n>` → `task.json` 的 `commit_plan`）。没有 `commit_plan` 的任务说明预授权缺失 → 先补一次门禁，别往下走。
+**前置**：实现完成、校验通过。`large` 和命中阈值的 `normal` 必须有独立只读 `reviewer` 的通过结论（实现者修复、复验后交回复审）。缺失、失败、取消均保持待独立评审，停止收尾。`trivial` 和未命中阈值的 `normal` 备好逐行自检结论供第 3 步记录。提交形态**已在 `prd` 批准时预授权**（`nonllis_task start` 的 `commits=<n>` → `task.json` 的 `commit_plan`）。没有 `commit_plan` 的任务说明预授权缺失 → 先补一次门禁，别往下走。
 
 **一次任务两次提交**：工作提交（实现 + 规划产物 + spec 沉淀）已完成；finish 只执行收尾提交（归档移动 + journal + workspace index），**不再重复征求确认**——除非出现计划外文件，或归档被 `commit_plan` 核对挡下。
 
@@ -15,7 +15,7 @@ description: 收尾当前任务：校验工作提交、沉淀 spec、归档、�
 git status --porcelain
 ```
 
-- 本任务的实现 / 规划产物（`prd.md` / `design.md` / `research/`）/ spec 沉淀仍有未提交文件 → **停下回报，回 commit 门禁**（本步不执行任何 commit：先批准含两次提交的批量计划，再做工作提交，然后重新跑 `/nonllis-finish`）。
+- 本任务的实现 / 规划产物（`prd.md` / `design.md` / `research/`）/ spec 沉淀仍有未提交文件 → **停下回报，回 commit 门禁**（本步不执行任何 commit：按预授权计划做工作提交，然后重新跑 `/nonllis-finish`）。
 - 脏文件都属于本任务范围之外 → 列出并说明"留给另一个窗口"，继续，且**不要提交它们**。
 
 然后判断 spec 沉淀（nonllis-update-spec 触发场景：新模式/约定、修了本可由规范预防的 bug、同一 bug 反复修、技术决策、代码契约变更）：
@@ -42,6 +42,7 @@ git status --porcelain
   如 `task: 12-10-add-login`）。任务已归档后，省略 `task` 会让 Task 行退回用 title、Branch 行退回当前分支；
   显式传 `task` 才能让条目取到 start 时记录的任务名与分支。
 - `title`：任务标题；`summary`：一句话摘要；`commits`：逗号分隔的 oid；`decisions` / `tests` / `next`：可选清单。
+- 在 `tests` 记录校验命令与结果，在 `decisions` 记录自检或独立评审结论和修复复验情况，分清失败、取消和缺失的派发。
 - **记下派发成本**：本任务派了几次 `worker` / `reviewer`，以及各耗了多久（没有派就写 `0`），这是校准 `skills/nonllis-check/SKILL.md` 阈值表的唯一数据来源。统一写进 `decisions`，形如 `dispatch: worker=1(~3m) reviewer=1(~8m)`（可 `grep 'dispatch:'` 聚合）；不要塞进 `summary`——模板里它是「一句话摘要」，塞进去既撑破模板也不好聚合。
 - 每个 oid 必须能解析出真实 commit subject，解析失败工具会整条报错不写文件——这时停下报错，不写占位。
 - 本任务没有 commit（纯规划会话）时省略 `commits`。

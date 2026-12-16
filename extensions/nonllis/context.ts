@@ -84,11 +84,30 @@ export function buildWarning(lines: string[]): string {
 }
 
 /**
- * polyrepo 任务树的 `worktree_path` 是否可信：非空、相对、无 `..` 段、无反斜杠、无控制字符。
- * 实现在 provision.ts（index.ts 的注入采集与这里共用同一份，避免三处判定漂移）。
+ * 按 manifest 顺序解析已校验的任务树相对路径。up 只记录实际参与建树的成员，
+ * 旧任务缺少 worktree_bases 时只认有 .git 标记的检出，避免把普通目录当作仓库。
+ * 只读探测，绑定损坏或已登记检出缺失返回警告，不能切回常驻检出代写。
  */
-function safeWorktreePath(value: unknown): string | null {
-  return safeRelativePath(value);
+export function taskTreeRepos(
+  ws: Workspace,
+  worktreePath: string,
+  bases: unknown,
+): RepoView[] | { warning: string } {
+  const repos: RepoView[] = [];
+  const invalid = { warning: "Invalid worktree_bases. Verify task tree membership before editing." };
+  if (bases !== undefined && (!bases || typeof bases !== "object" || Array.isArray(bases))) return invalid;
+  for (const repo of ws.repos ?? []) {
+    if (bases !== undefined && !Object.hasOwn(bases, repo.id)) continue;
+    const root = resolve(ws.repoRoot, worktreePath, repo.path);
+    if (!existsSync(join(root, ".git"))) {
+      if (bases === undefined) continue;
+      return { warning: `Missing task worktree checkout for ${repo.id}. Check nonllis_worktree status.` };
+    }
+    repos.push({ ...repo, root, rel: relativeCheckout(ws.checkoutRoot, root), fallback: false });
+  }
+  // 数量不符也可能是 manifest 删掉了原成员，不能把剩余部分说成完整任务树。
+  if (bases !== undefined && repos.length !== Object.keys(bases).length) return invalid;
+  return repos.length ? repos : { warning: "No task worktree checkouts found. Check nonllis_worktree status." };
 }
 
 /**
@@ -96,23 +115,23 @@ function safeWorktreePath(value: unknown): string | null {
  * - 单仓：任务目录不在会话 checkout 之下时，给出任务根所在 checkout 的绝对路径
  *   （主仓会话里的 worktree 任务，或 worktree 会话里的主仓任务）；
  * - polyrepo：task.json 的 `worktree_path`（任务树脚本写的相对纪律根路径）可信时，
- *   按 manifest 顺序列出每个成员仓的代码根；
+ *   按 manifest 顺序只列参与建树的成员仓代码根；
  * - 任务就在会话 cwd 所在 checkout 且无 worktree_path 时返回 null（注入字节不变）。
  */
 function buildCodeRootLine(
   ws: Workspace,
   taskDirPath: string | null,
   taskCheckoutRel: string | null,
-  worktreePath: string | null,
+  treeRepos: RepoView[] | null,
 ): string | null {
   if (taskDirPath === null) {
     return null;
   }
   if (ws.repos !== undefined) {
-    if (worktreePath === null) {
+    if (treeRepos === null) {
       return null;
     }
-    const roots = ws.repos.map((repo) => `${repo.id}=${resolve(ws.checkoutRoot, worktreePath, repo.path)}`);
+    const roots = treeRepos.map((repo) => `${repo.id}=${repo.root}`);
     return `Code root: ${roots.join(", ")}`;
   }
   if (taskCheckoutRel === null) {
@@ -210,7 +229,7 @@ export function buildStateSection(input: StateInput): string {
   let taskTitle: string | null = null;
   let taskDirPath: string | null = null;
   let taskTier: Tier | undefined;
-  let taskWorktreePath: string | null = null;
+  let treeRepos: RepoView[] | null = null;
   if (active === null || active.stale || active.dir === null) {
     status = "no_task";
   } else {
@@ -226,8 +245,12 @@ export function buildStateSection(input: StateInput): string {
     taskTitle = read.task.title;
     taskDirPath = active.dir;
     taskTier = read.task.tier;
-    // polyrepo 任务树绑定（任务树脚本写进 task.json）：只信可信的相对路径，见 safeWorktreePath
-    taskWorktreePath = safeWorktreePath(read.task.extra?.worktree_path);
+    const path = safeRelativePath(read.task.extra?.worktree_path);
+    if (ws.repos && path !== null) {
+      const members = taskTreeRepos(ws, path, read.task.extra?.worktree_bases);
+      if ("warning" in members) return buildWarning([members.warning]);
+      treeRepos = members;
+    }
   }
 
   // Artifacts：任务目录实际存在的产物文件/目录（任务目录可能在别的 checkout）
@@ -296,7 +319,7 @@ export function buildStateSection(input: StateInput): string {
   }
   // Code root 行（`spec/worktree.md` §任务根与代码根）：任务根 ≠ 会话 cwd 所在 checkout、
   // 或 polyrepo 任务树绑定存在时，告诉模型代码在哪；两者都不成立时不出本行（注入字节不变）。
-  const codeRootLine = buildCodeRootLine(ws, taskDirPath, taskCheckoutRel, taskWorktreePath);
+  const codeRootLine = buildCodeRootLine(ws, taskDirPath, taskCheckoutRel, treeRepos);
   if (codeRootLine !== null) {
     lines.push(codeRootLine);
   }

@@ -1,0 +1,319 @@
+/**
+ * 整套自检与真实 Pi 进程共用一次性沙盒。只传运行所需环境，
+ * 防止继承用户模型凭据、代理或真实 Pi 配置目录。
+ */
+import assert from "node:assert/strict";
+import { execFile, spawn } from "node:child_process";
+import { createServer } from "node:http";
+import { promisify } from "node:util";
+import { setTimeout as delay } from "node:timers/promises";
+import { existsSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const root = fileURLToPath(new URL("../../", import.meta.url));
+const cli = process.env.NONLLIS_TEST_PI_CLI || join(dirname(fileURLToPath(import.meta.resolve("@earendil-works/pi-coding-agent"))), "bundle", "cli.js");
+const temp = mkdtempSync(join(tmpdir(), "nonllis-pi-"));
+const cwd = join(temp, "workspace");
+const agentDir = join(temp, "agent");
+const orig = process.cwd();
+try {
+  for (const key of Object.keys(process.env)) {
+    if (!["PATH", "SystemRoot", "LANG"].includes(key)) delete process.env[key];
+  }
+  Object.assign(process.env, {
+    HOME: temp, USERPROFILE: temp, TMPDIR: temp, TEMP: temp, TMP: temp,
+    PI_CODING_AGENT_DIR: agentDir, PI_OFFLINE: "1", PI_SKIP_VERSION_CHECK: "1",
+  });
+  mkdirSync(cwd);
+  mkdirSync(agentDir);
+  process.chdir(cwd);
+  // 走宿主自带的 jiti，避免额外的 TS 运行时依赖。
+  const { createJiti } = createRequire(cli)("jiti");
+  const jiti = createJiti(import.meta.url, { tryNative: false, fsCache: false });
+  await jiti.import("./selftest.ts");
+  await smoke(jiti);
+} finally {
+  process.chdir(orig);
+  rmSync(temp, { recursive: true, force: true });
+}
+
+// 只监听回环地址。第一次工具调用使会话真正写盘，第二次请求阻塞，
+// 这样取消续跑能验证历史确实进入了新请求。
+function mockProvider(requests) {
+  return createServer(async (req, res) => {
+    let body = "";
+    for await (const chunk of req) body += chunk;
+    const request = JSON.parse(body);
+    requests.push(request);
+    const { model, messages } = request;
+    const last = messages.at(-1);
+    if (model === "denied" || model === "retry") {
+      const code = model === "retry" ? 503 : 403;
+      res.writeHead(code, { "content-type": "application/json" });
+      return res.end(JSON.stringify({ error: { message: code + " local rejection" } }));
+    }
+    if (model === "pause" && last.role === "tool") return;
+    res.writeHead(200, { "content-type": "text/event-stream" });
+    const emit = (delta, finish_reason = null) => {
+      const frame = { id: "test", object: "chat.completion.chunk", model, created: 1, choices: [{ index: 0, delta, finish_reason }] };
+      res.write("data: " + JSON.stringify(frame) + "\n\n");
+    };
+    emit({ role: "assistant" });
+    const rpc = model === "rpc-abort" || model === "rpc-success";
+    if (rpc && last.role === "user" && !messages.some(m => m.role === "tool")) {
+      const args = { agent: "worker", task: "RPC child", model: model === "rpc-abort" ? "local/pause" : "local/ok",
+        timeoutMinutes: 0.5 };
+      emit({ tool_calls: [{ index: 0, id: "rpc-call", type: "function", function: {
+        name: "acp_delegate", arguments: JSON.stringify(args),
+      } }] });
+      emit({}, "tool_calls");
+    } else if ((model === "parent" || model === "pause") && last.role === "user") {
+      const name = model === "parent" ? "acp_delegate" : "read";
+      const args = model === "parent" ? { agent: "worker", task: "child", model: "local/ok" } : { path: "marker.txt" };
+      emit({ tool_calls: [{ index: 0, id: "testcall", type: "function", function: { name, arguments: JSON.stringify(args) } }] });
+      emit({}, "tool_calls");
+    } else if (model === "length") {
+      emit({ content: "未完成的部分输出" });
+      emit({}, "length");
+    } else {
+      emit({ content: "本地成功 " + model });
+      emit({}, "stop");
+    }
+    res.end("data: [DONE]\n\n");
+  });
+}
+
+async function smoke(jiti) {
+  const requests = [];
+  const server = mockProvider(requests);
+  await new Promise((resolve, reject) => server.once("error", reject).listen(0, "127.0.0.1", resolve));
+  const entry = join(root, "extensions/delegate/index.ts");
+  const args = ["-ne", "-e", join(root, "extensions/nonllis/index.ts"), "-e", entry];
+  const provider = {
+    baseUrl: "http://127.0.0.1:" + server.address().port + "/v1",
+    api: "openai-completions", apiKey: "offline",
+    models: ["ok", "denied", "retry", "pause", "parent", "rpc-abort", "rpc-success", "length"].map(id => ({ id })),
+  };
+  writeFileSync(join(cwd, "marker.txt"), "RESUME_MARKER");
+  writeFileSync(join(agentDir, "models.json"), JSON.stringify({ providers: { local: provider } }));
+  writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ retry: { enabled: true, maxRetries: 4, baseDelayMs: 20 } }));
+  const tools = new Map(), hooks = new Map(), commands = new Map(), widgets = [], sent = [], notes = [];
+  const ctx = {
+    mode: "rpc", hasUI: true, cwd, model: { provider: "local", id: "ok" },
+    modelRegistry: { find: () => true },
+    ui: { notify: msg => notes.push(msg), setWidget: (_id, lines) => widgets.push(lines), setStatus() {} },
+  };
+  const register = (map, name, value) => {
+    assert(!map.has(name), "重复注册 " + name);
+    map.set(name, value);
+  };
+  try {
+    // 一次性模式用真正的主进程和子进程完成一次工具调用。
+    const call = promisify(execFile)(process.execPath, [
+      cli, ...args, "--mode", "json", "-p", "--no-session", "--model", "local/parent", "delegate",
+    ], { cwd, timeout: 45000, maxBuffer: 8 * 1024 * 1024 });
+    call.child.stdin.end();
+    const result = await call;
+    assert.doesNotMatch(result.stderr, /conflict|failed to load/i);
+    const names = r => r.tools?.map(t => t.function.name) ?? [];
+    for (const name of ["acp_delegate", "acp_delegate_wait", "acp_delegate_cancel", "subagent_models"]) {
+      assert.equal(names(requests[0]).filter(t => t === name).length, 1, result.stderr || name);
+    }
+    const child = requests.find(r => r.model === "ok");
+    assert(child, result.stdout.slice(-1500));
+    assert(!names(child).some(n => /^(acp_delegate|nonllis_|subagent_models)/.test(n)));
+    assert.match(JSON.stringify(child.messages), /直接作为结果/);
+    assert.match(JSON.stringify(requests.at(-1).messages.at(-1)), /本地成功 ok/);
+    assert(!existsSync(join(cwd, ".nonllis")));
+    console.log("Pi CLI 双入口、一次性同步、子代理隔离通过");
+
+    await realRpc(args, requests, "rpc-abort");
+    await realRpc(args, requests, "rpc-success");
+
+    // 用 RPC 的宿主回调控制等待时序，派发的每个子进程仍然运行真实 Pi。
+    process.argv.splice(1, process.argv.length - 1, cli, ...args);
+    process.env.PI_ACP_DELEGATE_MAX_CONCURRENT = "1";
+    process.env.PI_ACP_DELEGATE_ERROR_STREAK = "2";
+    const { default: extension } = await jiti.import(entry);
+    extension({
+      on: (name, fn) => register(hooks, name, fn),
+      registerTool: t => register(tools, t.name, t),
+      registerCommand: (name, t) => register(commands, name, t),
+      registerShortcut() {}, registerMessageRenderer() {}, sendMessage: m => sent.push(m),
+    });
+    assert.deepEqual([...commands.keys()].sort(), ["acp-fleet", "submodel"]);
+    await hooks.get("session_start")({}, ctx);
+    const execute = (name, input) => tools.get(name).execute("test", input, undefined, undefined, ctx);
+    const launch = async (model, options = {}) => {
+      const r = await execute("acp_delegate", { agent: "worker", task: "local " + model, model: "local/" + model, timeoutMinutes: 0.5, ...options });
+      assert(r.details?.async, r.content[0].text);
+      return r.details.runId;
+    };
+    const wait = runId => execute("acp_delegate_wait", { runId, timeout: 35000 });
+    const check = async (id, status, pattern) => {
+      const result = await wait(id);
+      assert.equal(result.details.status, status, result.content[0].text);
+      assert.match(result.content[0].text, pattern);
+    };
+    const running = await launch("pause");
+    // TUI 的 Esc 同样只结束等待，后续仍能取消并续跑这个子进程。
+    let onKey;
+    const tui = { ...ctx, mode: "tui", ui: {
+      onTerminalInput: handler => {
+        onKey = handler;
+        return () => { onKey = undefined; };
+      },
+    } };
+    const waiting = hooks.get("agent_before_settle")({}, tui);
+    assert.equal(onKey("x"), undefined);
+    assert.deepEqual(onKey("\x1b"), { consume: true });
+    assert.equal(await waiting, undefined);
+    assert.equal(onKey, undefined);
+    const queued = await launch("ok");
+    const skipped = await launch("denied");
+    assert.match(JSON.stringify(widgets), /worker/);
+    await commands.get("acp-fleet").handler("", ctx);
+    assert.match(notes.at(-1), /1 运行中 \/ 2 排队/);
+    await execute("acp_delegate_cancel", { runId: skipped });
+    await check(skipped, "cancelled", /CANCELLED/);
+    for (let i = 0; i < 400 && requests.at(-1).model !== "pause"; i++) await delay(25);
+    for (let i = 0; i < 400 && requests.at(-1).messages.at(-1).role !== "tool"; i++) await delay(25);
+    assert.equal(requests.at(-1).model, "pause");
+    assert.match(JSON.stringify(requests.at(-1).messages.at(-1)), /RESUME_MARKER/);
+    await execute("acp_delegate_cancel", { runId: running });
+    await check(running, "cancelled", /resumeFrom/);
+    await check(queued, "completed", /本地成功 ok/);
+    await check(queued, "completed", /不重复正文/);
+    const refused = await execute("acp_delegate", { agent: "reviewer", resumeFrom: running, task: "review" });
+    assert.match(refused.content[0].text, /禁止跨角色续跑/);
+    assert(!refused.details?.runId);
+    await check(await launch("ok", { resumeFrom: running, task: "resume" }), "completed", /本地成功 ok/);
+    assert.match(JSON.stringify(requests.at(-1).messages), /RESUME_MARKER/);
+    assert.equal(sent.length, 0);
+    console.log("Pi 异步、Fleet、排队、取消续跑与 wait 去重通过");
+
+    await check(await launch("length"), "failed", /stopReason=length/);
+    // RPC widget 清空时 run 已进入终态，通知合并定时器尚未执行。此时模拟真实 tool_result。
+    const finishedRun = async () => {
+      const original = ctx.ui.setWidget;
+      let done;
+      const ended = new Promise(resolve => { done = resolve; });
+      ctx.ui.setWidget = (id, lines) => {
+        original(id, lines);
+        if (!lines) done();
+      };
+      try {
+        const id = await launch("ok");
+        await ended;
+        return { id, path: join(temp, "acp-delegate", id + ".out") };
+      } finally {
+        ctx.ui.setWidget = original;
+      }
+    };
+    const resultEvent = (toolName, input, text, isError = false) => hooks.get("tool_result")({
+      type: "tool_result", toolName, input, isError, content: [{ type: "text", text }],
+    }, ctx);
+    const unseen = await finishedRun();
+    resultEvent("bash", { command: "wc -c " + unseen.path }, "16");
+    resultEvent("read", { path: unseen.path }, "本地成功 ok", true);
+    resultEvent("read", { path: unseen.path }, "本地");
+    await check(unseen.id, "completed", /<acp_delegate_result/);
+    const read = await finishedRun();
+    resultEvent("read", { path: read.path }, "本地成功 ok");
+    await check(read.id, "completed", /你已读取过结果文件/);
+    assert.equal(sent.length, 0);
+    console.log("Pi 工具结果仅在成功返回全文后抑制重复交付");
+    await check(await launch("denied"), "failed", /403/);
+    await check(await launch("retry"), "failed", /error streak 2/);
+    await check(await launch("pause", { timeoutMinutes: 0.002 }), "failed", /timed out/);
+    const notified = await launch("ok");
+    const settled = await hooks.get("agent_before_settle")({}, ctx);
+    assert.deepEqual(settled.entries[0].details.runs, [notified]);
+    await check(notified, "completed", /不重复正文/);
+    assert.equal(await hooks.get("agent_before_settle")({}, ctx), undefined);
+    await delay(350);
+    assert.equal(sent.length, 0);
+    console.log("Pi 失败、连续错误看门狗、硬时限与 settle 通知去重通过");
+
+    mkdirSync(join(cwd, ".nonllis"));
+    writeFileSync(join(cwd, ".nonllis/agents.json"), JSON.stringify({
+      worker: { model: "local/denied", pi: { model: "local/ok" } },
+    }));
+    const submodel = commands.get("submodel").handler;
+    await submodel("set bc:worker local/denied:low", ctx);
+    assert.match(notes.at(-1), /local\/ok.*agents\.json/);
+    await submodel("reset bc:worker model", ctx);
+    const list = await execute("subagent_models", { action: "list" });
+    assert.match(list.content[0].text, /worker.*local\/ok.*thinking=low/);
+    await check(await launch("ok", { model: undefined }), "completed", /本地成功 ok/);
+    console.log("Pi 命令写入、单字段重置、项目模型覆盖与下一次派发通过");
+  } finally {
+    hooks.get("session_shutdown")?.();
+    server.closeAllConnections();
+    server.close();
+  }
+}
+
+// 用真实 CLI 的 stdin 和 stdout，覆盖低层 agent 已结束而 RPC 会话还在等子进程的窗口。
+async function realRpc(args, requests, model) {
+  const first = requests.length;
+  const child = spawn(process.execPath, [cli, ...args, "--mode", "rpc", "--no-session", "--model", "local/" + model], {
+    cwd, stdio: ["pipe", "pipe", "pipe"],
+  });
+  const closed = new Promise(resolve => child.once("close", resolve));
+  let pending = "", stderr = "", ended = false;
+  const events = [];
+  child.stderr.setEncoding("utf8").on("data", part => { stderr = (stderr + part).slice(-2000); });
+  child.stdout.setEncoding("utf8").on("data", part => {
+    const lines = (pending + part).split("\n");
+    pending = lines.pop();
+    for (const line of lines) if (line) events.push(JSON.parse(line));
+  });
+  closed.then(() => { ended = true; });
+  const until = async (label, condition, ms) => {
+    const deadline = Date.now() + ms;
+    while (!condition()) {
+      if (ended || Date.now() > deadline) {
+        throw new Error(label + " 超时或进程退出 " + stderr + " " + events.slice(-8).map(e => e.type).join(","));
+      }
+      await delay(20);
+    }
+  };
+  const settled = () => events.find(e => e.type === "agent_settled");
+  try {
+    child.stdin.write(JSON.stringify({ type: "prompt", id: "start", message: "RPC delegate" }) + "\n");
+    if (model === "rpc-abort") {
+      await until("等待 RPC 主轮结束和子进程挂起", () => events.some(e => e.type === "agent_end") &&
+        requests.slice(first).some(r => r.model === "pause" && r.messages.at(-1).role === "tool"), 15000);
+      // 普通命令含嵌套同名字段不应中止。真正的 abort 分块送入，验证跨 chunk 的 JSONL 分帧。
+      child.stdin.write('{"type":"get_state","id":"probe","data":{"type":"abort"}}\n');
+      await until("RPC 仍能处理普通命令", () => events.some(e => e.id === "probe" && e.success), 2000);
+      assert(!settled());
+      const started = Date.now();
+      child.stdin.write('{"type":"ab');
+      await delay(20);
+      child.stdin.write('ort","id":"interrupt"}\n');
+      await until("RPC 中止等待", () => settled() && events.some(e => e.id === "interrupt" && e.success), 3000);
+      assert.equal(settled().aborted, true);
+      assert.equal(requests.slice(first).filter(r => r.model === model).length, 2);
+      console.log("真实 RPC abort 解除等待，耗时 " + (Date.now() - started) + "ms");
+    } else {
+      await until("正常 RPC 收尾", settled, 20000);
+      assert.equal(settled().aborted, false);
+      const turns = requests.slice(first).filter(r => r.model === model);
+      assert.equal(turns.length, 3);
+      const delivered = turns.at(-1).messages.filter(message => message.role === "user")
+        .filter(message => JSON.stringify(message).includes("[acp_delegate completed]"));
+      assert.equal(delivered.length, 1);
+      console.log("真实 RPC 正常派发和收尾通知通过");
+    }
+  } finally {
+    child.stdin.end();
+    const timer = setTimeout(() => child.kill("SIGKILL"), 5000);
+    await closed;
+    clearTimeout(timer);
+  }
+}

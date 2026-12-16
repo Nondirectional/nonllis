@@ -1,0 +1,45 @@
+import { expect, it } from "vitest";
+import { readFileSync, readdirSync } from "node:fs";
+import { join } from "node:path";
+import { roleNames } from "../../delegate/models.mjs";
+import { parseFrontmatter } from "@earendil-works/pi-coding-agent";
+
+it("两端共用五个角色与通用守则，模板不嵌入宿主专属命令", () => {
+  expect(readdirSync("agents").filter(name => name.endsWith(".md")).sort()).toEqual(roleNames.map(n => n + ".md"));
+  const shared = readFileSync("agents/_shared/subagent-conduct.md", "utf8");
+  expect(shared).toContain("禁止再派发");
+  for (const name of roleNames) {
+    const { frontmatter, body } = parseFrontmatter(readFileSync(join("agents", name + ".md"), "utf8"));
+    expect(frontmatter).toMatchObject({ name, include: ["subagent-conduct"] });
+    expect(shared + body).not.toMatch(/acp_delegate|spawn_agent|\.session\.jsonl/);
+    expect(body.trim()).toMatch(/^你是一名/);
+    if (name !== "worker") expect(body).toContain("不修改任何文件");
+  }
+});
+
+it("Pi 与 Codex 从同一文件生成相同角色正文，各自保留交付规则", async ({ onTestFinished }) => {
+  const { builtinAgentTemplates } = await import("../../extensions/delegate/agents.ts");
+  const { spawnSync } = await import("node:child_process");
+  const { mkdtempSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const dir = mkdtempSync(join(tmpdir(), "nonllis-role-pair-"));
+  onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+  const result = spawnSync(process.execPath, ["codex/delegate/cli.mjs", "install"], {
+    env: { HOME: dir, USERPROFILE: dir, CODEX_HOME: join(dir, ".codex") }, encoding: "utf8",
+  });
+  expect(result.status, result.stderr).toBe(0);
+  const skill = readFileSync(join(dir, ".agents/skills/acp-delegate/SKILL.md"), "utf8");
+  expect(skill).toMatch(/原样复制.*Active task:.*lines\/<line>\//);
+  expect(skill).not.toContain("Active task: .nonllis/tasks/<name>");
+  const pi = builtinAgentTemplates();
+  expect(pi.map(r => r.name).sort()).toEqual(roleNames);
+  for (const role of pi) {
+    const { body } = parseFrontmatter(readFileSync(join("agents", role.name + ".md"), "utf8"));
+    const toml = readFileSync(join(dir, ".codex/agents/acp_" + role.name + ".toml"), "utf8");
+    const encoded = body.trim().split("\n").map(line => JSON.stringify(line).slice(1, -1)).join("\n");
+    expect(toml).toContain(encoded);
+    expect(role.systemPrompt).toContain(body.trim());
+    for (const prompt of [toml, role.systemPrompt]) expect(prompt).toContain("禁止再派发");
+    expect(toml).not.toContain("acp_delegate_wait");
+  }
+});

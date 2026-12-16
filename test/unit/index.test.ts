@@ -424,3 +424,17 @@ describe("collectInjectionExtras", () => {
     expect(extras.specsToRead).toBeUndefined();
   });
 });
+
+it("Pi 子进程不会注册任务工具、日志命令或会话注入", () => {
+  const previous = process.env.PI_ACP_DELEGATE_DEPTH;
+  try {
+    process.env.PI_ACP_DELEGATE_DEPTH = "1";
+    const api = new Proxy({} as ExtensionAPI, {
+      get(_target, key) { throw new Error("子进程使用了主会话接口 " + String(key)); },
+    });
+    nonllisExtension(api);
+  } finally {
+    if (previous === undefined) delete process.env.PI_ACP_DELEGATE_DEPTH;
+    else process.env.PI_ACP_DELEGATE_DEPTH = previous;
+  }
+});

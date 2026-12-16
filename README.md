@@ -1,10 +1,106 @@
 # nonllis
 
-在 pi 和 Codex CLI 之间共享任务、项目规范、工作树和开发日志。已有 `.nonllis/` 项目可以直接打开，无需迁移。新窗口先选择要继续的任务。
+在 Pi 和 Codex CLI 之间共享任务、工程规范、工作树、日志和五个子代理角色。在没有 `.nonllis/` 的目录也能调研、评审或管理模型。已有项目无需重新初始化，切换窗口时显式选择要接续的任务。
 
-## Codex CLI
+## 安装到新设备
 
-本地插件已在 macOS、Codex CLI 0.172.0 下验证。构建和运行需要 Node.js 20 以上及 Git。运行插件不需要启动 pi。
+需要 Node.js 20+、Git 和要使用的宿主。已在 macOS 上用 Pi 1.9.0、1.10.0 和 Codex CLI 0.178.0 验证。只使用 Codex 时无需安装 Pi，反之亦然。
+
+从源码构建一次，分发 `dist/nonllis.tar.gz` 即可。构建需要 npm 和 tar。
+
+```sh
+npm ci
+npm run build
+```
+
+在目标设备解压到固定目录。以下命令按两端同装示例，单独安装可将 `all` 换成 `pi` 或 `codex`。
+
+```sh
+tar -xzf nonllis.tar.gz
+cd nonllis
+node install.mjs all --dry-run
+node install.mjs all
+node install.mjs doctor all
+```
+
+保留解压目录，宿主会引用这里的 Pi 包和 Codex 本地 marketplace。分发包无需再运行 npm。也可以直接在已构建的源码根目录执行相同的安装命令。重开宿主。在 Codex 的 `/hooks` 中检查并信任需要的 Hook，然后打开新会话。安装器不代为授权。
+
+| 目标 | 命令 |
+|---|---|
+| 只安装一个宿主 | `node install.mjs pi` 或 `node install.mjs codex` |
+| 检查当前安装和角色文件 | `node install.mjs doctor codex` 或 `node install.mjs doctor pi` |
+| 原路径换入新分发物后更新 | `node install.mjs update all` |
+| 只移除指定宿主 | `node install.mjs uninstall codex` 或 `node install.mjs uninstall pi` |
+| 仅为可信项目生成 Codex 角色和模型脚本 | `node install.mjs codex --project /path/to/project` |
+| 检查或移除项目生成物 | `node install.mjs doctor --project /path/to/project` 或 `node install.mjs uninstall --project /path/to/project` |
+
+所有操作可加 `--dry-run`。`update` 只更新已安装项。Pi 直接加载固定位置的新源码，重启生效。遇到独立版 Codex 资源时，需要先预览并显式安装迁移。同装时先预检两端。宿主包管理器分步写入，如遇中途失败，用 `doctor` 分别核实，再对未完成的宿主重试。项目模式只管理 Codex 角色和 Skill，工作流插件仍在用户级安装。
+
+## 从独立扩展迁移
+
+- **Pi**　先运行 `pi list`。旧 `pi-acp-delegate` 与集成版使用同名工具，不能同时加载。确认切换后，使用 `pi remove <旧包来源>` 移除旧注册。若已从其他来源安装 nonllis，选择更新原来源或先移除其注册再安装新来源。安装器检测到冲突时会报告来源并停止。保留自定义角色和旧版本，方便回退。
+- **Codex**　安装前运行 `node install.mjs codex --dry-run`。可接管校验通过的 `codex-acp-delegate` v0.2 生成物并保留偏好。手改文件需先移到受管目录之外，核实差异后再装。若 `nonllis-local` 指向其他路径，先从原目录管理或按下文的手动卸载步骤移除旧来源。
+- **回退**　先按项目、后按宿主卸载集成版。卸载保留项目任务、非托管文件和模型偏好。需要回到独立版时，在原位置重新安装原版 nonllis 和对应的旧 delegate 包。不要混用两个版本的卸载脚本。
+
+## 子代理协作
+
+| 分工 | Pi | Codex |
+|---|---|---|
+| 只读追踪调用链与证据 | researcher | acp_researcher |
+| 只读规划、拆分步骤和验证 | planner | acp_planner |
+| 只读比较方案、解释取舍 | oracle | acp_oracle |
+| 按授权文件范围实现并验证 | worker | acp_worker |
+| 独立只读评审 | reviewer | acp_reviewer |
+
+在 Codex 对话中可输入以下内容。
+
+```text
+$acp-delegate 并行派两个只读子代理，一个梳理入口和调用链，一个检查测试缺口。按文件和行号汇总结论。
+$submodel list
+$submodel models
+$submodel set reviewer gpt-6.2-sol high
+$submodel thinking all medium --dry-run
+$submodel reset reviewer thinking
+```
+
+Codex 通过原生线程派发，CLI 可用 `/subagents` 查看。短名 Skill 由安装器单独管理，工作流 Skill 保留 `$nonllis:` 前缀。能否按角色使用指定模型取决于宿主支持，角色的只读约束不能替代权限隔离。
+
+Pi 继续提供 `acp_delegate`、`acp_delegate_wait`、`acp_delegate_cancel` 和 `subagent_models`。TUI 与 RPC 下异步派发，`/acp-fleet` 或 Ctrl+Alt+D 查看运行列表。完成通知指向临时目录下的结果文件。取消后可用 `resumeFrom` 在同一角色下续跑保留了会话的任务。独立评审需启动新会话。一次性调用同步返回。默认同步时限 5 分钟、异步空闲时限 5 分钟、异步总时限 30 分钟。可用 `PI_ACP_DELEGATE_MAX_CONCURRENT` 控制并发，其他设置见 `extensions/delegate/config.ts`。子进程不注册嵌套派发或任务管理工具。
+
+```text
+/submodel list
+/submodel set bc:reviewer provider/model-id high
+/submodel set bc:worker thinking high
+/submodel set bc:thinking medium
+/submodel reset bc:reviewer model
+```
+
+项目内派发遵守档位与审批。主会话将当前任务路径、客户线、代码根、写入范围和验收方式传给子代理。调研报告由主会话按需保存。评审只报告问题，由实现者修复和复验。必需的独立评审未完成时保持待评审状态。
+
+Pi 1.9 在等待子代理收尾时没有提供可用的 RPC 中止信号。扩展仅在 RPC 等待期间临时监听宿主已在读取的标准输入，识别顶层 `abort` 后解除等待，退出时移除监听。
+
+## 模型偏好
+
+可选的 `.nonllis/agents.json` 按字段覆盖角色。示例里的 Pi 模型 ID 是占位值，需替换为本机可用值。配置只存标识和思考等级，不存凭据。
+
+```json
+{
+  "reviewer": {
+    "thinking": "high",
+    "pi": { "model": "provider/model-id" },
+    "codex": { "model": "gpt-6.2-sol" }
+  }
+}
+```
+
+- 项目偏好中宿主专属字段优先，其次共享字段。两端通用等级为 `minimal / low / medium / high / xhigh / max`。专属值应放进 `pi` 或 `codex`，并核实所选模型支持。
+- Pi 在派发时重读配置。沿用 `.pi/agents/`、用户角色目录和内置模板，`/submodel` 显示生效文件。显式派发参数按 Pi 规则优先。内置角色默认思考等级为 max。
+- Codex 项目级解析在上述项目偏好之后，按字段回退到 `.codex/acp-delegate.json`、本机 `$CODEX_HOME/acp-delegate.json`（默认 `~/.codex/acp-delegate.json`）及宿主默认。用户级只读本机偏好和宿主默认。更改共享设置、本机偏好或用户级 Skill 安装状态后，对已有项目重新运行 `node install.mjs codex --project /path/to/project`，再新开会话。项目生成物可能含本机模型选择，跨设备只同步共享配置即可。
+- Codex 两级共存时复用已托管的用户级 Skill。项目偏好脚本可用 `node /path/to/project/.agents/skills/submodel/scripts/submodel.mjs list` 显式调用。用户级用 `node ~/.agents/skills/submodel/scripts/submodel.mjs list`。项目覆盖的字段要在项目配置中调整。
+
+## 手动管理 Codex 工作流插件
+
+以下命令只安装工作流插件。需要五角色和两个短名 Skill 时请使用前面的统一安装器。
 
 在 nonllis 仓库根目录执行以下命令。
 
@@ -50,7 +146,7 @@ codex plugin remove nonllis@nonllis-local
 codex plugin marketplace remove nonllis-local
 ```
 
-## pi
+## 手动安装 Pi 包
 
 ```bash
 pi install ~/Projects/nonllis        # 或 pi install git:github.com/Nondirectional/nonllis@main
@@ -84,12 +180,18 @@ pi install ~/Projects/nonllis        # 或 pi install git:github.com/Nondirectio
 - 提交形态契约（一个任务两次提交）：`.nonllis/spec/commit-workflow.md`
 - polyrepo 落地清单：`docs/polyrepo-rollout.md`
 
-## 开发
+## 来源与开发
+
+集成的运行器和角色源自 `pi-acp-delegate` 的 `f3ac6b2`，Codex 角色管理与安装逻辑源自 `codex-acp-delegate` 的 `c470c41`，两者均采用 MIT 许可，见 LICENSE。构建不依赖两个来源仓库。
+
 
 ```bash
 npm test         # vitest
 npm run typecheck
-npm run build:codex
+npm run build                # 同时生成 marketplace 和可复制的发布包
+npm run test:install         # 两个隔离 HOME，需有 Pi、Codex CLI 和 tar
+npm run test:pi              # 本地回环服务、真实 Pi 子进程，可用 NONLLIS_TEST_PI_CLI 指定 cli.js 绝对路径
+npm run test:delegate        # 真实 Codex 子线程，需 Python 3.11+
 npm run test:codex -- install   # 原始发行配置的独立安装和卸载
 npm run test:codex             # 隔离 HOME + 真实 CLI + 回环模型服务，包含临时 Git 提交
 ```

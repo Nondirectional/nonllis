@@ -354,3 +354,23 @@ describe("spec 分层：按内容性质分工，不建跨线交付模型", () =>
     expect(parent).not.toContain("spec 线覆盖");
   });
 });
+
+describe("派发手册与收尾门禁", () => {
+  const skill = (name: string) => readFileSync(join(SKILLS_DIR, "nonllis-" + name, "SKILL.md"), "utf8");
+
+  it.each(["brainstorm", "before-dev"])("%s 的只读调研由主会话保存", name => {
+    expect(skill(name)).toMatch(/researcher.*planner.*oracle.*只读.*主会话.*research\//);
+  });
+
+  it("评审只读，强制评审未完成时不允许按自检收尾", () => {
+    const check = skill("check");
+    expect(check).toContain("`reviewer` 只读");
+    expect(check).toContain("交实现者修复并复验");
+    expect(check).toContain("不可用自检替代");
+    expect(check).not.toContain("发现问题直接修复");
+    for (const text of [skill("update-spec"), readFileSync(join(REPO_ROOT, "prompts/nonllis-finish.md"), "utf8")]) {
+      expect(text).toMatch(/large.*命中阈值.*normal.*独立只读/);
+      expect(text).not.toContain("自检结论已进 journal");
+    }
+  });
+});

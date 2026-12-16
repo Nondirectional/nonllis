@@ -67,6 +67,8 @@ export { collectInjectionExtras, findRoot };
  * 扩展入口：pi 通过 package.json 的 pi.extensions 加载本文件的默认导出。
  */
 export default function nonllisExtension(pi: ExtensionAPI): void {
+  // 子进程会重新加载同一包。任务指针和生命周期工具只属于派发它的主会话。
+  if (Number(process.env.PI_ACP_DELEGATE_DEPTH) > 0) return;
   /**
    * `nonllis_task` 工具。
    * 参数 schema 与执行都来自共享 tools.ts；这里只包一层 pi 的结果协议。

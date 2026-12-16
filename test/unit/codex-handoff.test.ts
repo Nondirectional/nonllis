@@ -1,8 +1,8 @@
 /**
  * codex-handoff.test.ts — pi 与 Codex CLI 跨宿主指针归属与显式接管测试。
  *
- * 覆盖设计中的四类盘上状态：自有指针/墓碑优先、镜像被其他会话持有且涉 Codex 时
- * 视为无自有任务且零写盘、纯 pi 与无持有者旧镜像保持兼容读取；以及显式 start
+ * 覆盖设计中的四类盘上状态：自有指针/墓碑优先、镜像被其他会话持有时
+ * 视为无自有任务且零写盘、无持有者旧镜像保持兼容读取；以及显式 start
  * 双向接管（规划 → 进行中）、字段保留、finish 只清自己、archive 清同任务指针。
  */
 
@@ -284,7 +284,7 @@ describe("Codex 会话键识别", () => {
 });
 
 describe("跨宿主镜像归属", () => {
-  it("镜像被其他会话持有：读者或任一持有者为 Codex 时不继承且零写盘", () => {
+  it("镜像被其他会话持有：所有宿主均不继承且零写盘", () => {
     const { root, pkg } = makeProject();
     const name = "12-16-shared";
     makeTask(root, name, { status: "in_progress", branch: "feat-x" });
@@ -300,16 +300,10 @@ describe("跨宿主镜像归属", () => {
     expect(existsSync(sessionFile(root, CODEX_A))).toBe(false);
     expect(readFileSync(legacyFile(root), "utf8")).toBe(name);
 
-    // 纯 pi 新窗口：持有者与读者都是 pi → 保持原有镜像回退
     const piB = wsFor(root, PI_B);
-    expect(readOwnPointer(piB)).toEqual<OwnPointer>({
-      task: name,
-      source: "legacy",
-      checkout: null,
-      line: null,
-    });
+    expect(readOwnPointer(piB)).toBeNull();
 
-    // 加入一个 Codex 持有者后，纯 pi 新窗口也不再继承镜像
+    // 即使多个窗口持有同一任务，归属判据也不变。
     writeOwnPointer(wsFor(root, CODEX_B), name, "feat-x");
     expect(readOwnPointer(piB)).toBeNull();
     expect(readOwnPointer(codexWs)).toBeNull();
@@ -399,7 +393,7 @@ describe("跨宿主镜像归属", () => {
     expect(readOwnPointer(wtWs)).toBeNull();
   });
 
-  it("Codex 新窗口：current/list/注入不误认，隐式 action 全部拒绝且项目零写盘", async () => {
+  it.each([CODEX_A, PI_B])("%s 新窗口：current/list/注入不误认，隐式 action 全部拒绝且项目零写盘", async (key) => {
     const { root, pkg } = makeProject();
     const name = "12-16-shared";
     makeTask(root, name, { title: "演示任务", status: "in_progress", branch: "feat-x" });
@@ -411,39 +405,39 @@ describe("跨宿主镜像归属", () => {
       "utf8",
     );
 
-    const codexWs = wsFor(root, CODEX_A);
+    const reader = wsFor(root, key);
     const snapshot = treeHash(root);
 
     // 注入：Status no_task，不出现 Task: <镜像任务>，可接续任务由 Others 列出
-    const state = stateText(root, pkg, CODEX_A);
+    const state = stateText(root, pkg, key);
     expect(state).toContain("Status: no_task\n");
     expect(state).not.toContain(`Task: ${name}`);
     expect(state).toContain(`Others: ${name} (in_progress, main)`);
 
     // current 不报自有任务
-    const current = await runTaskAction({ action: "current" }, codexWs, pkg, gitExec);
+    const current = await runTaskAction({ action: "current" }, reader, pkg, gitExec);
     expect(okText(current)).toBe("No active task.");
 
     // list 不把该任务标成 active，仍标出其他会话持有
-    const list = okText(await runTaskAction({ action: "list" }, codexWs, pkg, notGitExec));
+    const list = okText(await runTaskAction({ action: "list" }, reader, pkg, notGitExec));
     expect(list).not.toContain(`* ${name}`);
     expect(list).toContain(`session ${PI_A.slice(0, 8)}`);
     expect(list).not.toContain("(active:");
 
     // 隐式 start / finish / archive 拒绝
-    expect(errText(await runTaskAction({ action: "start" }, codexWs, pkg, gitExec))).toContain("No active task");
-    expect(errText(await runTaskAction({ action: "finish" }, codexWs, pkg, gitExec))).toContain("No active task to finish");
-    expect(errText(await runTaskAction({ action: "archive" }, codexWs, pkg, gitExec))).toContain("No active task to archive");
+    expect(errText(await runTaskAction({ action: "start" }, reader, pkg, gitExec))).toContain("No active task");
+    expect(errText(await runTaskAction({ action: "finish" }, reader, pkg, gitExec))).toContain("No active task to finish");
+    expect(errText(await runTaskAction({ action: "archive" }, reader, pkg, gitExec))).toContain("No active task to archive");
 
     // 隐式 worktree up / merge / down 拒绝（错在解析任务名，未进入 git 写路径）
     for (const action of ["up", "merge", "down"] as const) {
-      const err = errText(await runWorktreeAction({ action }, codexWs, notGitExec));
+      const err = errText(await runWorktreeAction({ action }, reader, notGitExec));
       expect(err).toContain("no active task in this session; pass task: <name>");
     }
 
     // 真正读指针也不触发 stale 清理：整棵项目树逐字节不变，且未为本会话落墓碑
     expect(readFileSync(legacyFile(root), "utf8")).toBe(name);
-    expect(existsSync(sessionFile(root, CODEX_A))).toBe(false);
+    expect(existsSync(sessionFile(root, key))).toBe(false);
     expect(treeHash(root)).toBe(snapshot);
   });
 });

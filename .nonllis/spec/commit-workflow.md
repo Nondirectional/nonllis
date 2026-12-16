@@ -87,7 +87,7 @@ Task: 12-14-tier-task-flow
 
 ## 执行规则
 
-- **门禁一次批准整个计划**：实现完成 + 校验通过（命中阈值的任务含 `reviewer` 干净；未命中则为自检结论已进 journal）+ `nonllis-update-spec` 跑过之后，一次性展示两个 commit 的分组文件与消息（收尾提交写「archive 移动 + journal + index + 门禁后兜底 spec（若有）」），等一次确认。
+- **PRD 批准时约定工作提交笔数**。实现与校验完成后，large 和命中阈值的 normal 须通过独立只读评审。实现者修复并复验后交回评审。其余任务自检，收尾时把结论写入 journal。完成 `nonllis-update-spec` 后展示工作与收尾两组文件及消息，按已获批准的计划执行。
 - **finish 只执行收尾提交，不再二次询问**；`prompts/nonllis-finish.md` 第 1 步 `git status --porcelain` 发现工作提交未落地时**停下回报、回门禁**，不在 finish 里补做工作提交。第 4 步只允许出现约定内容，出现计划外文件就停下报告，不夹带。
 - **显式路径 add**（路径一律取 `git status --porcelain` 的实际输出，不要照抄模板——polyrepo 线任务的源目录是 `.nonllis/tasks/lines/<line>/<name>/`）：
 

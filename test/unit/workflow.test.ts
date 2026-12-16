@@ -4,7 +4,7 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseWorkflowBlocks, resolveWorkflow } from "../../extensions/nonllis/workflow.ts";
@@ -143,5 +143,27 @@ describe("resolveWorkflow", () => {
     } finally {
       s.cleanup();
     }
+  });
+});
+
+describe("默认工作流的实际注入", () => {
+  const text = readFileSync(join(process.cwd(), "workflow.md"), "utf8");
+  const blocks = parseWorkflowBlocks(text);
+
+  it("控制每轮面包屑与全文预算", () => {
+    expect([...blocks.keys()]).toEqual(["no_task", "planning", "in_progress"]);
+    expect(text.trim().split("\n").length).toBeLessThanOrEqual(80);
+    const lines = [...blocks.values()].flatMap(body => body.trim().split("\n"));
+    expect(lines.length).toBeLessThanOrEqual(15);
+  });
+
+  it("规划只读，执行按档位评审，修复与复验交回实现者", () => {
+    expect(blocks.get("planning")).toMatch(/read-only .*researcher.*planner.*oracle/);
+    const progress = blocks.get("in_progress")!;
+    expect(progress).toMatch(/trivial.*no design or independent review/);
+    expect(progress).toMatch(/normal.*≥2 top-level directories.*invariants.*public interfaces.*300.*test coverage/);
+    expect(progress).toMatch(/large.*Always require independent read-only .*reviewer/);
+    expect(progress).toContain("Implementers fix, retest and resubmit");
+    expect(progress).toContain("stay pending and block commits");
   });
 });

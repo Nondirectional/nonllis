@@ -275,6 +275,28 @@ describe("Codex skills 构建：宿主适配", () => {
     }
   });
 
+  it("五角色按原生名派发，保持工作流门禁和跨宿主日志格式", () => {
+    const workflow = read(pluginRoot, "workflow.md");
+    const blocks = parseWorkflowBlocks(workflow);
+    for (const role of ["researcher", "planner", "oracle"]) {
+      expect(blocks.get("planning")).toContain("acp_" + role);
+      expect(read(pluginRoot, skillPath("nonllis-brainstorm"))).toContain("acp_" + role);
+    }
+    for (const role of ["worker", "reviewer"]) expect(blocks.get("in_progress")).toContain("acp_" + role);
+    expect(blocks.get("in_progress")).toContain("fork_context=false");
+    expect(workflow.trim().split("\n").length).toBeLessThanOrEqual(80);
+    expect(read(pluginRoot, skillPath("nonllis-check"))).toContain("`acp_reviewer` 只读");
+    expect(read(pluginRoot, skillPath("nonllis-before-dev"))).toContain("`acp_worker`");
+    for (const name of ["nonllis-finish", "nonllis-journal"]) {
+      expect(read(pluginRoot, skillPath(name))).toContain("dispatch: worker=1(~3m) reviewer=1(~8m)");
+    }
+    for (const name of ALL_SKILLS) {
+      const skill = read(pluginRoot, skillPath(name));
+      expect(skill).not.toMatch(/`(?:researcher|planner|oracle|worker|reviewer)`|acp_acp_/);
+      expect(skill).toContain("fork_context=false");
+    }
+  });
+
   it("技能与工作流使用 $技能调用、实际 MCP 工具名与原评审门禁", () => {
     const workflow = read(pluginRoot, "workflow.md");
     expect(workflow).toContain("### Gates");

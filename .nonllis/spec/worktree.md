@@ -39,7 +39,7 @@ max-lines: 160
 
 - `checkout` 是**相对 `repoRoot`** 的路径（主 checkout 为 `"."`；worktree 通常形如 `../<repo>-wt/<slug>`，`..` 是正常值）。读取时只拒绝绝对路径与反斜杠，其余原样使用。
 - 读取链：本会话文件 → `active-task` 镜像 →（worktree 时）本 checkout 镜像。
-- Codex 使用 `cx-` 加线程 ID 的完整 SHA-256 小写十六进制摘要，pi 沿用原键。镜像指向其他会话持有的任务时，若读取方或任一持有者为 Codex，按无任务处理，须显式指定名称接管。纯 pi 与无持有者的旧镜像保持原有行为。见 [Codex CLI](./codex-cli.md)。
+- Codex 使用 `cx-` 加线程 ID 的完整 SHA-256 小写十六进制摘要，pi 沿用原键。镜像指向其他会话持有的任务时，两个宿主都按无任务处理，须显式指定名称接管。无持有者的旧镜像保持兼容。见 [Codex CLI](./codex-cli.md)。
 - `task: null` 是**墓碑**：本会话已清空，禁止再回退到镜像（否则 `finish` 后会继承别的会话刚写的任务）。
 - `archive` 清掉指向该任务的会话文件与镜像，保留其他客户线仍有同名活动目录的会话文件。`finish` 只清本会话。
 - Codex Hook 的只读快照不会写墓碑或删除镜像。失效指针清理由工作区校验通过的工具调用处理。
@@ -58,7 +58,7 @@ pi 的会话 cwd 在构造时定死、没有 setter（`newSession` / `fork` 也�
 - `up` 成功**不再清本会话指针**：改为 `writeOwnPointer(..., checkoutOverride = 相对 repoRoot 的 worktree 路径)`。`readActiveTask` 按 `own.checkout` 找到 worktree 里的任务目录，主仓会话继续持有任务；新开会话降为可选项。
 - 注入：任务根 ≠ 会话 checkout（单仓），或 `task.json.worktree_path` 非空且可信（polyrepo：相对、无 `..`、无反斜杠）时，`Task:` 行后、`Tier:` 行前加一行 `Code root:`：
   - 单仓：`Code root: <任务根 checkout 绝对路径>`
-  - polyrepo：`Code root: backend=<纪律根>/<worktree_path>/<path>, frontend=…`（manifest 顺序）
+  - polyrepo：`Code root: backend=<纪律根>/<worktree_path>/<path>, frontend=…`（manifest 顺序，限任务树实际成员，详见 [成员范围](./worktree-provision.md)）
   - 两者都不成立时不出本行（注入字节不变）。
 - `start`（幂等 / 收养路径）在任务根 ≠ 会话 checkout 时返回文本同样带 `Code root:` 与一句绝对路径纪律说明（文件工具用绝对路径、git 用 `git -C <Code root>`）；不拦（pi 无法机器拦截内置工具落点）。
 - spec 是分支作用域：单仓下任务在 worktree 时 spec 的权威副本在任务根 checkout，读/写用 `<Code root>/.nonllis/spec/...`；polyrepo 的 spec 恒在纪律根，不随任务树移动。

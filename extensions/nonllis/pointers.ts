@@ -157,29 +157,19 @@ export function readSessionPointer(repoRoot: string, sessionKey: string): Sessio
 }
 
 /**
- * 仓库级镜像（active-task）的任务能否被本会话当作自己的任务继承。
- *
- * 镜像文件只有任务名、没有持有者字段，归属只能靠同仓的会话指针反推：
- * - 没有任何会话持有该任务 → 旧版本遗留镜像，保留原有兼容读取（不改文件格式）；
- * - 持有者与本会话都是纯 pi → 维持既有共享镜像行为，纯 pi 多窗口不受影响；
- * - 读者或任一持有者是 Codex → 不能把其他会话的任务当成自己的：无自有指针的
- *   Codex 新窗口会误认领，与 Codex 并行的 pi 新窗口也会被镜像带去开发别人的任务。
- *   此时按「无自有任务」处理，由调用方提示/显式接管，且不做任何写盘。
+ * 镜像没有持有者字段。仅在没有其他会话持有该任务时兼容旧格式，
+ * 否则新窗口必须显式指定名称，防止读取、启动和归档误操作别人的任务。
  */
 function mirrorInheritable(ws: Workspace, task: string): boolean {
-  const holders = readAllPointers(ws.repoRoot).filter(
+  return !readAllPointers(ws.repoRoot).some(
     (entry) => entry.key !== ws.sessionKey && entry.pointer.task === task,
   );
-  if (holders.length === 0) {
-    return true;
-  }
-  return !isCodexSessionKey(ws.sessionKey) && !holders.some((entry) => isCodexSessionKey(entry.key));
 }
 
 /**
  * 读本会话的 active 指针。三级回退（design.md §3.2）：
  * 会话文件 → repoRoot 镜像 →（worktree 且 repoRoot 无镜像时）checkoutRoot 镜像。
- * 镜像属于其他会话且涉及 Codex 时直接视为无自有任务（不回退、不清理、不写墓碑）。
+ * 镜像属于其他会话时直接视为无自有任务（不回退、不清理、不写墓碑）。
  */
 export function readOwnPointer(ws: Workspace): OwnPointer | null {
   const session = readSessionPointer(ws.repoRoot, ws.sessionKey);
@@ -188,7 +178,6 @@ export function readOwnPointer(ws: Workspace): OwnPointer | null {
   }
   const mirror = readLegacyPointer(ws.repoRoot);
   if (mirror !== null) {
-    // 镜像被其他会话持有且读者/持有者含 Codex：不继承，也不落任何清理副作用
     if (!mirrorInheritable(ws, mirror)) {
       return null;
     }

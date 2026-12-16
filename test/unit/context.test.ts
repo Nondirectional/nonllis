@@ -781,6 +781,10 @@ describe.skipIf(spawnSync("git", ["--version"]).status !== 0)("polyrepo：注入
     const file = join(dir, "task.json");
     const raw = JSON.parse(readFileSync(file, "utf8"));
     raw.worktree_path = "lines/hy/wt/foo";
+    // 旧任务没有基底表，按检出标记识别成员，兼容 .git 文件和目录。
+    mkdirSync(join(fx.platform, raw.worktree_path, "backend/.git"), { recursive: true });
+    mkdirSync(join(fx.platform, raw.worktree_path, "frontend"), { recursive: true });
+    writeFileSync(join(fx.platform, raw.worktree_path, "frontend/.git"), "gitdir: ../metadata");
     writeFileSync(file, `${JSON.stringify(raw)}\n`, "utf8");
 
     const text = buildStateSection({ ws: polyWs(fx), workflow });
@@ -790,6 +794,19 @@ describe.skipIf(spawnSync("git", ["--version"]).status !== 0)("polyrepo：注入
     const rows = text.split("\n");
     const taskIdx = rows.findIndex((l) => l.startsWith("Task:"));
     expect(rows[taskIdx + 1].startsWith("Code root:")).toBe(true);
+
+    // 同目录出现其他仓也不能扩大 up 当时绑定的成员范围。
+    raw.worktree_bases = { backend: "DMS/HY/main" };
+    writeFileSync(file, JSON.stringify(raw));
+    const subset = buildStateSection({ ws: polyWs(fx), workflow });
+    expect(subset.split("\n").find(line => line.startsWith("Code root:"))).toBe(
+      `Code root: backend=${join(fx.platform, raw.worktree_path, "backend")}`,
+    );
+    raw.worktree_path = "lines/hy/wt/missing";
+    writeFileSync(file, JSON.stringify(raw));
+    const missing = buildStateSection({ ws: polyWs(fx), workflow });
+    expect(missing).toContain("Missing task worktree checkout for backend");
+    expect(missing).not.toContain("Code root:");
 
     // 绝对路径 / 含 .. 的 worktree_path 不可信 → 不出现 Code root 行
     raw.worktree_path = "../evil";

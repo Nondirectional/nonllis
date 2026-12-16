@@ -12,12 +12,11 @@ const skillRef = new RegExp(`(?<![\\w$:.\\/-])(?:\\/)?(${names.join("|")})(?![\\
 const footer = `## Codex 宿主约束
 
 - 使用 MCP 工具 \`nonllis_init\`、\`nonllis_task\`、\`nonllis_journal\` 和 \`nonllis_worktree\`。仅根线程执行任务操作，子代理不得代行生命周期写入。
-- 使用 Codex 可用的子代理。无法委派时可在主线程调研和实现。若项目要求独立评审却没有可用的独立上下文，标记为「待独立评审」，说明原因，保持评审门禁，不得伪称通过。
+- 使用 Codex 原生子线程，按名选择 \`acp_\` 角色，支持时关闭历史复制（\`fork_context=false\`）。仅主线程派发，子线程简报证据与未验证项。无法委派时可在主线程调研和实现。若项目要求独立评审却没有可用的独立上下文，标记为「待独立评审」，说明原因，保持评审门禁，不得伪称通过。
 - 新线程先检查当前任务。用户指定已有任务时先读原 PRD，规划获批后或接管进行中任务时使用 \`nonllis_task\` 的 \`start\` 和明确的 \`name\`。避免同时在两个窗口编辑。`;
 
 const dispatch = `### Sub-agent dispatch
-
-- **Codex host constraints**. Use available Codex agents. If required independent review is unavailable, keep the review pending and never claim an independent reviewer ran.
+- **Codex host constraints**. Use native Codex threads and named roles, with fork_context=false when supported. If required independent review is unavailable, keep the review pending and never claim an independent reviewer ran.
 - **Sub-agents never own lifecycle writes**. Only the root thread may manage tasks, worktrees, and the journal.`;
 
 /** 原文件采用单行 description，允许 YAML 普通文本和 JSON 双引号字符串。格式变更时让构建立刻失败。 */
@@ -38,15 +37,10 @@ function adapt(text) {
     .replaceAll("../../.nonllis/spec/interaction.md", "references/interaction.md")
     .replaceAll("`.nonllis/spec/interaction.md`", "交互规范")
     .replace(/skills\/(nonllis-[a-z-]+)\/SKILL\.md/g, "$1")
-    .replaceAll("`acp_delegate` 的 ", "Codex 可用的 ")
-    .replaceAll("via acp_delegate", "via Codex agents")
-    .replace("`no_task`：本回合要改仓库文件就先 `nonllis_task create`；纯问答不建任务。",
-      "`no_task` 时先检查是否要接续已有任务。接续时按名称读取原 PRD，获批后或接管进行中任务时按名称 `start`。只有新工作需要改文件时才调用 `nonllis_task create`。")
-    .replace("`Status: no_task` 且本回合要改仓库文件时，先 `nonllis_task create` 再进入本流程。",
-      "`Status: no_task` 时先检查是否要接续已有任务。接续时读取指定任务的原 PRD。只有新工作需要改文件时才调用 `nonllis_task create`。")
-    .replace("No active task. If this turn will modify repository files, call nonllis_task create first,",
-      "No active task. For a requested handoff, list existing tasks and read the named PRD. Use nonllis_task start with its name after approval or to adopt work already in progress. For new work that edits files, call nonllis_task create first,")
-    .replace("ask for approval before nonllis_task start", "ask for approval of the PRD and work commit count before nonllis_task start (pass commits, excluding close-out)")
+    .replaceAll("`acp_delegate`", "Codex 原生子线程")
+    .replaceAll("via acp_delegate", "via native Codex threads (fork_context=false when supported)")
+    // journal 的 dispatch: worker=N reviewer=N 是跨宿主统计字段，保持原键名。
+    .replace(/\b(researcher|planner|oracle|worker|reviewer)\b(?!\s*=)/g, "acp_$1")
     .replaceAll("本会话下一轮起扩展自动生效（每轮 `before_agent_start` 自动识别），无需 `/reload`", "本会话下次输入时 Codex Hook 将加载新项目，无需重启")
     .replaceAll("用 package 内置", "用插件内置")
     .replace(skillRef, (_, name) => invocation(name));

@@ -1,33 +1,37 @@
 {
   "name": "nonllis",
-  "version": "0.1.0",
-  "description": "pi 与 Codex CLI 共享的工程工作流，管理任务、规范、工作树和日志",
+  "version": "0.2.0",
+  "description": "pi 与 Codex CLI 共享的工程工作流，管理任务、子代理、模型偏好、规范、工作树和日志",
   "type": "module",
   "license": "MIT",
   "keywords": ["pi-package", "pi-extension", "codex-plugin"],
   "pi": {
-    "extensions": ["./extensions/nonllis/index.ts"],
+    "extensions": ["./extensions/nonllis/index.ts", "./extensions/delegate/index.ts"],
     "skills": ["./skills"],
     "prompts": ["./prompts"]
   },
   "peerDependencies": {
     "@earendil-works/pi-ai": "*",
-    "@earendil-works/pi-coding-agent": "*"
+    "@earendil-works/pi-coding-agent": "*",
+    "@earendil-works/pi-tui": "*",
+    "typebox": "*"
   },
   "engines": { "node": ">=20" },
   "scripts": {
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "build:codex": "node codex/build.mjs",
-    "test:codex": "node test/codex/cli.mjs"
+    "test:codex": "node test/codex/cli.mjs",
+    "test:install": "node test/install.mjs",
+    "test:pi": "node test/pi/test.mjs",
+    "test:delegate": "python3 test/codex/delegate-smoke.py",
+    "build": "npm run build:codex && node delegate/build.mjs"
   },
   "devDependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
     "esbuild": "^0.28.2",
     "typescript": "^5.7",
+    "typebox": "^1.4.9",
     "vitest": "^3"
-  },
-  "dependencies": {
-    "typebox": "^1.4.9"
   }
 }

@@ -244,6 +244,7 @@ Artifacts: prd.md, design.md, research   ← 任务目录实际存在的产物�
 Next: <一行下一步>               ← 来自 workflow.md 面包屑块首行
 
 <面包屑块正文（[workflow-state:STATUS] 内容）>
+<本会话派发摘要，只有 planning / in_progress 自有任务才提供>
 <workflow.local.md 内容，若存在>
 ```
 
@@ -276,10 +277,12 @@ Workflow: package default
 
 构造规则：
 - 文本**只由盘上状态决定**，同一状态字节一致；不含时间戳、随机值。
-- state 段的**档位行**：`Tier: <tier>` 紧跟在 `Task:` 行之后，**只在 `task.json` 带 `tier` 字段时出现**（旧任务不迁移 → 注入字节不变）。它让每回合的面包屑块能按档位分支（`workflow.md` 的 `[workflow-state:*]` 块）。
+- state 段的**档位行**：`Tier: <tier>` 紧跟在 `Task:` 行之后，**只在 `task.json` 带 `tier` 字段时出现**（旧任务不迁移，缺省按 normal）。它让每回合的面包屑块能按档位分支（`workflow.md` 的 `[workflow-state:*]` 块）。
 - state 段的 polyrepo 增量：`configError`（manifest 非法）→ 整段替换为 `[nonllis-warning]`（见下）；`lineWarning`（env 指向不存在的线目录）→ 只在段**首行**加 `Line ignored: …`；`Others:` 行的线标签（`12-10-x (in_progress, main, hy)`）来自该任务自己的 `task.json.line`，不是本会话的线，任务无 `line` 字段时不加标签。
 - 读取失败（文件缺失/JSON 损坏）→ section 文本为 `<nonllis-warning>` 段，说明哪个文件、什么问题、建议命令。
 - workflow.md 缺当前 status 的块 → `Next:` 行写 `[missing workflow-state:<status> block in <file>]`，其余照常。
+
+两端通过 `runtime.ts` 的 `renderState` 读取 `delegate/context.ts` 的只读快照。派发摘要从 `Active task:` 开始，带绝对 PRD、可选设计、规范入口、客户线和独立的 `Dispatch paths:` 代码根列表。该列表不改变原有 `Code root:` 行的出现条件。单仓使用实际任务所在 checkout。多仓的任务和规范留在纪律根，代码优先取任务树，否则按有效客户线解析成员仓，与规范路由共用路径。路径超长时提示核实，禁止截断后使用。仅主会话补充目标、独占写入文件、验收标准和证据。镜像不产生派发摘要，其他会话持有的镜像不能授权接管。
 
 ### 3.4 workflow.md 解析（`workflow.ts`）
 
@@ -482,7 +485,7 @@ parameters: Type.Object({
 ## Phase Index
 
 Plan     → create task → write prd.md (+ design.md if needed) → user approves → start
-Execute  → worker implements → check (reviewer dispatched only when a threshold is hit) → fix → repeat until clean → spec deposits (nonllis-update-spec)
+Execute  → implement and validate → self-check (trivial or below threshold) or independent read-only review (normal threshold hit or large) → implementer fixes and retests → repeat required review until clean → spec deposits (nonllis-update-spec)
 Finish   → commit plan pre-authorized at prd approval (work, then close-out) → commit the work → merge in the main checkout (`nonllis_worktree merge` when worktree.json exists, else `git merge --no-ff`) → archive + journal there → commit the close-out → `nonllis_worktree down` once the worktree is retired
 
 ### Gates
@@ -491,7 +494,7 @@ Finish   → commit plan pre-authorized at prd approval (work, then close-out) �
 - **commit gate**: the gate opens **at prd approval, not after implementation** — when the user approves `prd.md`, agree the number of **work** commits too and pass it to `nonllis_task start` as `commits=<n>`; it lands in `task.json` as `commit_plan` (the close-out commit is not counted — `archive` runs before it). After implementation, show the batch plan once and execute it; do not ask a second time.
   - Shape: commit 1 "work" (implementation + `prd.md` / `design.md` / `research/` + spec deposits written before the gate), commit 2 "close-out" (archive move + journal + workspace index, message `chore(task): <name> 归档与 journal`). A third `docs(spec)` commit only when the deposits are unrelated to the implementation.
   - **Every work commit body carries a line `Task: <task-dir-name>`.** `archive` counts those lines against `commit_plan`: mismatch → one explicit `confirmCommits=true`; zero matches (legacy tasks without the line) → check skipped with a note, never a hard failure.
-  - `archive` runs before the close-out commit, so a blocked archive means no commit yet — fixing the plan first loses nothing.
+  - `archive` runs after work commits. If blocked, resolve the mismatch before the close-out commit.
   - **Checkpoints are allowed but must be squashed.** A commit whose subject starts with `wip:` is a throwaway checkpoint on a task branch: it must carry the same `Task: <name>` line so `archive` can see it, it is excluded from the `commit_plan` count, and `archive` refuses while any remain. Squash with `git reset --soft` + one commit — never `--amend`. Never `push`.
 
 ### Task tiers
@@ -504,59 +507,64 @@ Finish   → commit plan pre-authorized at prd approval (work, then close-out) �
 | `normal` | 默认；推断不确定也落这里 | 按既有触发条件 | 命中阈值才派（见 `### Sub-agent dispatch`） | 建议 |
 | `large` | 跨**可执行**层（≥2 个顶层目录且含 `extensions/`）/ 碰不变量 / 新增接口 / 预估 diff > 300 行 | 按既有触发条件 | 派（判据即阈值，恒命中） | 强制，每片 ≤45 分钟且自带验证命令 |
 
-- **推断（`start`）**：prd 里的 `Tier: <档>` 声明 > `design.md` 存在（→ `large`）> `normal`（判不出来就落 normal：宁可多点仪式）。纯文档改动（只碰 `skills/` / `prompts/` / `docs/` / `.nonllis/spec/`）没有可执行面，按意图落 `normal`，但**仍命中 reviewer 阈值**——文档接缝真会漏。**永不自动推断 `trivial`**——缺少证据（没写 design.md）不等于证据表明改动简单。
-- **注入**：state 段的 `Tier:` 行只在 `task.json` 真的带该字段时出现；旧任务不迁移，注入字节不变。
-- **「碰不变量」白名单**：`pointers.ts` 指针读写、`context.ts` 注入段构造、`git.ts` 的 `makeExecFn` 适配器、`worktree.ts` 路径解析。
+- **推断（`start`）**：prd 里的 `Tier: <档>` 声明 > `design.md` 存在（→ `large`）> `normal`（判不出来就落 normal：宁可多点仪式）。纯文档改动（只碰 `skills/` / `prompts/` / `docs/` / `.nonllis/spec/`）没有可执行面，按意图落 `normal`，但**跨层仍命中 reviewer 阈值**——文档接缝真会漏。**永不自动推断 `trivial`**——缺少证据（没写 design.md）不等于证据表明改动简单。
+- **注入**：state 段的 `Tier:` 行只在 `task.json` 真的带该字段时出现；旧任务不迁移，缺省按 normal。
+- **「碰不变量」白名单**：`pointers.ts` 指针读写、`context.ts` 注入段构造、`makeExecFn` 适配器、`worktree.ts` 路径解析。
 
 - **提交形态不在档位范围内**：档位只影响 `design.md` / reviewer / 切片，提交笔数一律按 `### Gates` 与 `commit_plan` 执行。`trivial` **仍是两笔**——`journal` 的 `commits` 要求 oid 可解析，而承载 journal 的提交无法引用自己的 oid，单笔与这条契约直接冲突（`12-14-batch-gates` 的结论）。trivial 省的是**往返**，不是提交。
 ### Task-creation rule
 
-Do not ask whether to create a task. If this turn will modify repository files, call `nonllis_task create` first. For questions, read-only exploration, or when the user says no task, skip it.
+For new work that modifies project files, call `nonllis_task create` first. For questions, read-only exploration, or when the user says no task, skip it.
 
 ### Sub-agent dispatch
 
-- Map: research → `researcher`, implement → `worker`, check → `reviewer` (via acp_delegate).
-- **Dispatch is conditional, not ritual.** `trivial` never dispatches `reviewer`; `normal` / `large` dispatch only on a threshold hit (table in `skills/nonllis-check/SKILL.md`). Otherwise the implementer self-checks and the main model reviews the diff line by line, recording that review in the journal.
-- **Validation is not outsourced, and the evidence you already paid for travels with the dispatch.** Whoever implements runs lint / typecheck / tests and reports the output; a dispatched `reviewer` gets those results, the change-boundary statement and the changed-file list, and confirms them first — rebuilding context from scratch is the expensive half.
-- The dispatch `task` must start with `Active task: .nonllis/tasks/<name>` and include absolute paths to `prd.md`, `design.md` (if present), and `.nonllis/spec/index.md`. Sub-agents read files themselves; do not paste file contents.
-- `worker` must not `git commit` / `push` / `merge` / `--amend`. No nested dispatch.
+- The main session alone manages tasks, worktrees, journal and git writes. No nested dispatch. Never adopt another window’s task from a mirror. With no project, delegation needs no initialization.
+- Choose roles as needed via acp_delegate. Read-only roles return findings without writing files. `researcher` traces facts with file:line, `planner` proposes steps and verification, `oracle` advises on trade-offs and `reviewer` checks evidence and reports defects. The main session saves useful findings under the task’s `research/`.
+- Only `worker` may implement as a sub-agent after approval. Parallelize independent work with one writer per file. No sub-agent may commit, push, merge or amend.
+- Start each project dispatch with the current `Active task:` path (including `lines/<line>/` when present). Pass absolute PRD, optional design, spec index and actual code roots, customer line, goal, allowed files (default read-only), acceptance checks and expected evidence. Refresh after task or worktree changes. Agents read the files themselves.
+- `trivial` self-checks. `normal` requires independent review for ≥2 top-level directories (including docs), an invariant change, a new public interface/tool signature, diff > 300 lines or no added test coverage (see `skills/nonllis-check/SKILL.md`). `large` always requires independent review.
+- Implementers run lint/typecheck/tests. Give the independent `reviewer` the boundary, changed files, commands and results. Implementers fix and retest, then resubmit for independent review. Missing, failed or cancelled reviews stay pending and block commits. For self-check, the main session reviews every diff line and records the conclusion at journal time.
 
 <!-- Per-turn breadcrumb blocks. The extension injects the block whose tag matches task.json.status (or no_task). -->
 
 [workflow-state:no_task]
-No active task. If this turn will modify repository files, call nonllis_task create first, then load the nonllis-brainstorm skill and write prd.md. For questions or read-only work, answer directly.
+No active task. For an explicit handoff, verify the named task and PRD before start. For new project edits, call nonllis_task create first, then load the nonllis-brainstorm skill and write prd.md. For questions or read-only work, answer directly.
 [/workflow-state:no_task]
 
 [workflow-state:planning]
-Task is in planning. Check the injected `Tier:` line, if present.
-- `trivial`: keep prd.md to Goal / Requirements / Acceptance Criteria, do NOT write design.md, get approval, then start. No slicing required.
-- `normal` / `large`: load nonllis-brainstorm if requirements are unclear; write design.md only when the task adds an interface, changes a data structure, or trades off across 3+ modules. `large` must also slice the work in `## Plan` into ≤45-minute units, each with its own verification command.
-When prd.md is complete, show it to the user and ask for approval before nonllis_task start. Do not edit product code while planning.
+Planning only. The main session writes task artifacts. No product edits.
+Use nonllis-brainstorm for open questions. When delegating via acp_delegate, use read-only `researcher` for facts, `planner` for steps or `oracle` for trade-offs. Save reports in research/ yourself as needed.
+`trivial`: PRD Goal, Requirements and Acceptance Criteria only. Otherwise add design.md for a new interface, data structure change or trade-off across ≥3 modules. For `large`, slice ## Plan into ≤45-minute units with verification commands.
+Show the PRD and ask for approval of the PRD and work commit count before nonllis_task start (pass commits, excluding close-out).
 [/workflow-state:planning]
 
 [workflow-state:in_progress]
-Implementation allowed. Branch on the injected `Tier:` line (missing = `normal`). You may land `wip:` checkpoints on any branch (including `main`) — they must carry the same `Task: <name>` line, they are excluded from the `commit_plan` count, and `archive` refuses while any remain: squash with `git reset --soft` + one commit, never `--amend`.
-- `trivial`: no design.md, no independent reviewer dispatch. Implement, run the project's full lint/typecheck/test yourself, then review the diff line by line and record that review in the journal.
-- `normal`: dispatch worker via acp_delegate with the Active task prefix and file paths; whoever implements runs the checks, and `reviewer` goes out only on a threshold hit (see Sub-agent dispatch) — otherwise self-check and record it in the journal. Load nonllis-before-dev before editing code yourself and nonllis-check after.
-- `large`: as `normal`, plus ship slice by slice per `## Plan`, verifying each slice before moving on.
-Tiers may only be raised, never lowered. When done: load nonllis-update-spec, then execute the plan pre-authorized at prd approval (commit 1: implementation + task artifacts + spec deposits, body carrying `Task: <name>`), and run /nonllis-finish, which archives, journals and makes the close-out commit. Do NOT ask for a second approval — the gate already happened. Finish means: commit the work on the task branch, then merge into the main checkout (`nonllis_worktree merge` when worktree.json exists, else `git merge --no-ff`), then archive + journal + close-out commit there — the tools refuse archive/journal in a worktree checkout. When the session runs in the main checkout while the task lives in a worktree, `merge` brings the task dir back and the pointer follows; edit files via the injected `Code root:` in the meantime.
+Implementation allowed. Only the main session handles lifecycle and git writes.
+Load nonllis-before-dev first. For independent implementation slices you may dispatch `worker` via acp_delegate with current task paths, exclusive files, goal and checks. No nested dispatch. Implementers run lint/typecheck/tests. Load nonllis-check.
+- `trivial`: no design or independent review. Run full checks, review every diff line and record the conclusion at journal time.
+- `normal` (default if Tier is missing): require independent read-only `reviewer` for ≥2 top-level directories, invariants, new public interfaces/tool signatures, diff > 300 lines or no added test coverage. Otherwise self-check as above.
+- `large`: verify each ≤45-minute Plan slice. Always require independent read-only `reviewer`. Only raise tiers.
+Send boundary, changed files and command results. Reviewers report only. Implementers fix, retest and resubmit. Missing, failed or cancelled reviews stay pending and block commits.
+Squash all `wip:` checkpoints (allowed on any branch with `Task: <name>`, excluded from commit_plan) via `git reset --soft` before final work commits. Never amend or push.
+After checks pass, run nonllis-update-spec and execute the pre-authorized work plan once (implementation, task artifacts and spec deposits, body `Task: <name>`). Use absolute code roots. Merge worktrees in main via nonllis_worktree merge or git merge --no-ff without worktree.json. Run /nonllis-finish in main for archive, journal and close-out commit.
 [/workflow-state:in_progress]
 ```
 
-**行数预算按注入面算，不按全文算**：三个 `[workflow-state:*]` 块正文合计 ≤15 行（当前 10 行）——它们每轮真进上下文，是唯一有边际成本的部分；块以外的段落按需读取，全文预算 ≤80 行（当前 73 行）。曾按「全文 ≤70 行」表述，导致给常驻注入面加规则时被误判为越界。项目覆盖时只需保留三个块；`workflow.local.md` 内容追加在面包屑之后，适合放"本项目提交前必须跑 `pnpm lint:py`"之类规则。
+**行数预算按注入面算，不按全文算**：三个 `[workflow-state:*]` 块正文合计 ≤15 行——它们每轮真进上下文，需要控制长度；块以外的段落按需读取，全文预算 ≤80 行。曾按「全文 ≤70 行」表述，导致给常驻注入面加规则时被误判为越界。项目覆盖时只需保留三个块；`workflow.local.md` 内容追加在面包屑之后，适合放"本项目提交前必须跑 `pnpm lint:py`"之类规则。
 
 ## 7. Skills
 
 所有 description 以 "Only in projects with a `.nonllis/` directory." 开头（PRD 验收 9）。
 
 ### nonllis-brainstorm
-一次只问一个最高价值问题；能从代码/配置/文档查到的不要问用户；每次回答后立即更新 `prd.md`；满足 design.md 触发条件时写 design.md；用户批准 prd 后调用 `nonllis_task start`。禁止在 planning 阶段改产品代码。
+批量询问独立决策；能从代码/配置/文档查到的不要问用户；每次回答后立即更新 `prd.md`；满足 design.md 触发条件时写 design.md；主会话取得 PRD 和工作提交笔数批准后调用 `nonllis_task start`。按需派只读 `researcher`、`planner`、`oracle`，主会话按需写入 `research/`。禁止在 planning 阶段改产品代码。
 
 ### nonllis-before-dev
-读 `prd.md` → `design.md`（若有）→ 按将要改动的文件路由 `.nonllis/spec/*`（各 spec front matter 的 `applies-to`；`index.md` 是路由表，**不全量读**）。非平凡任务（跨多文件/跨层/改公共接口）先写下变更边界：行为差距、改动文件及理由、明确不做什么。
+读 `prd.md` → `design.md`（若有）→ 按将要改动的文件路由 `.nonllis/spec/*`（各 spec front matter 的 `applies-to`；`index.md` 是路由表，**不全量读**）。非平凡任务（跨多文件/跨层/改公共接口）先写下变更边界：行为差距、改动文件及理由、明确不做什么。主会话给 `worker` 独占的写入清单，要求返回验证命令和结果。
 
 ### nonllis-check
-对 diff 做五类检查：正确性、测试、spec 同步（代码契约变了要写回 spec）、scope 纪律（只动任务范围内文件）、跨层影响。跑项目的 lint / typecheck / test。发现问题直接修；修完复跑。`trivial` 与「一条阈值都不命中」的 `normal` / `large` 由主模型按同一清单自检，其余派 `reviewer`。
+对 diff 做五类检查：正确性、测试、spec 同步（代码契约变了要写回 spec）、scope 纪律（只动任务范围内文件）、跨层影响。实现者跑 lint / typecheck / test。`trivial` 与未命中阈值的 `normal` 由主会话逐行自检。命中任一阈值的 `normal` 和全部 `large` 交独立只读 `reviewer` 核验文件、边界与证据并报告缺陷。实现者修复、复验后交回复审。独立评审缺失、失败或取消时保持待独立评审，阻止提交和收尾。
+
 
 ### nonllis-update-spec
 触发时机：发现新的模式/约定、修了本可由规范预防的 bug、同一 bug反复修（吸收 break-loop：根因类别 / 上次为何没修好 / 预防机制 / 是否系统性扩展 / 落盘到哪个 spec 文件）、做了技术决策。写入 `.nonllis/spec/` 对应文件并在 `index.md` 登记；即使结论是"无需更新"也要走一遍判断。
@@ -566,9 +574,9 @@ Tiers may only be raised, never lowered. When done: load nonllis-update-spec, th
 | 文件 | 作用 | 正文要点 |
 |---|---|---|
 | `nonllis-init.md` | 初始化 | 调用 `nonllis_init` 工具（模型可自主调用）；列出生成文件；提示下一步用 `/nonllis-status` 确认 |
-| `nonllis-start.md` | 手动恢复上下文 | 读 active-task → task.json → prd/design → spec/index.md；汇报 Status / Task / Artifacts / Next；按 workflow.md 当前状态块行动 |
+| `nonllis-start.md` | 手动恢复上下文 | 核实本会话指针和实际任务目录 → task.json → prd/design → spec/index.md；汇报 Status / Task / Artifacts / Next；按 workflow.md 当前状态块行动 |
 | `nonllis-status.md` | 查看状态 | 调 `nonllis_task current` + `list`；读 journal 最新一条；数 `.nonllis/spec/` 下除 `index.md` 外的文件数（只报数量）；汇报 |
-| `nonllis-finish.md` | 收尾 | ① 前置校验：工作提交已落地（本任务文件未提交 → 停下回报，回 commit 门禁，本步不 commit）+ spec 兜底（仅门禁后才补写的归入收尾提交）② `nonllis_task archive` ③ `nonllis_journal`（title / commits = 工作提交 oid / summary / decisions）④ 收尾提交（archive 移动 + journal + workspace index + 本轮兜底 spec，消息 `chore(task): <name> 归档与 journal`）⑤ 汇报归档路径与 journal 条目位置 |
+| `nonllis-finish.md` | 收尾 | ① 前置校验：自检或必需的独立评审已通过，工作提交已落地（本任务文件未提交 → 停下回报，回 commit 门禁，本步不 commit）+ spec 兜底（仅门禁后才补写的归入收尾提交）② `nonllis_task archive` ③ `nonllis_journal`（title / commits = 工作提交 oid / summary / decisions，含派发、自检或评审结论与复验结果）④ 收尾提交（archive 移动 + journal + workspace index + 本轮兜底 spec，消息 `chore(task): <name> 归档与 journal`）⑤ 汇报归档路径与 journal 条目位置 |
 
 `nonllis-finish.md` 只执行**已批准的收尾提交**；工作提交在 commit 门禁完成，finish 不在校验步提交。默认一个任务两次提交（工作 + 收尾）、门禁一次性批准：门禁前写完的 spec 随工作提交，仅门禁后兜底补写才随收尾提交。两者可以在同一轮连续发生。
 
@@ -576,7 +584,7 @@ Tiers may only be raised, never lowered. When done: load nonllis-update-spec, th
 
 | 场景 | 行为 |
 |---|---|
-| cwd 下无 `.nonllis/` | 不注册 tool、不注入；skills/prompts 仍可见（description 已限定） |
+| cwd 下无 `.nonllis/` | 不注入任务状态，派发和模型管理可单独使用，不自动初始化 |
 | `.nonllis/` 存在但 `tasks/`、`workspace/` 缺失 | 注入 warning 段，建议 `/nonllis-init` |
 | task.json 损坏 | 该任务在 `list` 中标 `broken`；active 指向它时注入 warning |
 | active-task 指向不存在目录 | 视为 `no_task`，并在 section 中加一行 `Stale pointer cleared: <name>`，同时删除指针 |

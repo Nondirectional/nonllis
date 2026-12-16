@@ -1,5 +1,6 @@
 /** 生成可独立复制的本地 marketplace，运行时只需 Node 和 Git。 */
-import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFiles, templates } from "../delegate/release.mjs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
@@ -23,7 +24,7 @@ await build({
   absWorkingDir: root, entryPoints: { hook: "codex/hook-entry.ts", mcp: "codex/mcp-entry.ts" },
   outdir: plugin, outExtension: { ".js": ".cjs" }, platform: "node", target: "node20", format: "cjs", bundle: true,
 });
-cpSync(join(root, "templates"), join(plugin, "templates"), { recursive: true });
+copyFiles(root, plugin, templates);
 buildSkills(root, plugin);
 json(join(market, ".agents/plugins/marketplace.json"), {
   name: "nonllis-local", plugins: [{ name: "nonllis", source: { source: "local", path: "./plugins/nonllis" },

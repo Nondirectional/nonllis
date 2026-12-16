@@ -113,7 +113,8 @@ async function check() {
     assert(name);
     const other = await turn([]);
     assert.match(other.state, /Status: no_task/);
-    assert.match(other.state, /For a requested handoff/);
+    assert.match(other.state, /explicit handoff, verify the named task and PRD before start/);
+    assert.doesNotMatch(other.state, /^Active task:/m);
     assert.notEqual(other.id, a.id);
     assert.equal((await turn([], { trusted: false })).state, undefined);
     writeFileSync(join(base, "tasks", name, "prd.md"), "## Goal\n\nVerify CLI\n\n## Requirements\n\n- Run the fixture\n\n## Acceptance Criteria\n\n- [ ] Successful plugin invocation\n");
@@ -136,6 +137,9 @@ async function check() {
       const last = await turn([task("archive"), ["nonllis_journal", { title: "CLI journal", task: name, summary: "CLI fixture complete", commits: oid }]], { resume: a.id });
       assert.match(last.state, /Status: in_progress/);
       assert(!last.state.includes("acp_delegate"));
+      assert(last.state.includes("Active task: .nonllis/tasks/" + name));
+      assert.match(last.state, /Dispatch paths:/);
+      assert.match(last.state, /acp_reviewer/);
       assert.match(text(join(base, "workspace/non/journal-1.md")), /CLI fixture complete/);
       assert(!existsSync(join(base, "tasks", name)));
       git("add", "--", ".nonllis");
@@ -155,6 +159,8 @@ async function check() {
       assert(readdirSync(join(base, "tasks/lines/qa")).some((name) => name.endsWith("-fixture-line")));
       const activeLine = await turn([], { resume: line.id });
       assert(activeLine.messages.some((m) => m.includes(`Line: qa (from ${lineKey})`)));
+      assert(activeLine.state.includes("Active task: .nonllis/tasks/lines/qa/"));
+      assert(activeLine.state.includes("Dispatch paths: backend=" + join(cwd, "lines/qa/backend")));
       const manifestFile = join(base, "repos.json");
       const valid = text(manifestFile);
       writeFileSync(manifestFile, "{");

@@ -90,6 +90,8 @@ polyrepo 的状态文件在所有客户线之间共享文件名，读取前须�
 | `merge` | 任务须 `in_progress` 且非归档（archive 半状态下 json 仍 `in_progress`，单独一条 `is archived` 守卫）；每成员 worktree 已注册且存在；任务树未提交改动拒（`allow_dirty` 放行）；**线检出脏**（`status --porcelain --untracked-files=no`，只算 tracked；`allow_dirty` 不绕过）拒；**线检出分支漂移**（当前分支 ≠ 记录的 `worktree_bases[id]`）拒，整次声明 `nothing merged` 并给 `align <lineCheckout> back to <base> first`；脏检查或 `git status` 失败（fail-closed）也在这一层拒；`steps.merge` 在合流前跑（cwd 纪律根）。逐成员：线检出须在其基底分支上 → `git -C <线检出> merge --no-ff --no-edit <branch>`；失败 → `merge --abort`，报告已合成员。重跑幂等：HEAD 未前进的成员报 `Already merged … (idempotent)`（用 HEAD 前后判，不解析随 locale 变的 git 文案） |
 | `down` | 任务状态守卫同单仓（归档后视为 completed；归档任务定位回落 `tasks/archive/*/`，解绑写回归档 task.json）；每成员脏检查；`steps.down`（cwd 任务树根）；逐成员 `worktree remove --force` + `prune` + 分支保险丝（每成员各判一次，`upstream` 优先取记录的 `worktree_bases[id]`）；删状态文件；清 `task.json.worktree_path` / `worktree_bases`（`branch` / `base_branch` 保留为历史） |
 
+**成员范围**以任务绑定时的 `worktree_bases` 为准。`Code root:`、`Dispatch paths:` 和规范路由共用 `taskTreeRepos`，按 manifest 顺序只列参与建树的成员。已绑定成员缺少检出标记时给出警告，禁止回退到常驻检出。仅旧任务缺基底表时，按树内的 `.git` 文件或目录识别成员。
+
 **基底取线检出当前分支**而不是复制 `lines.conf`：同一事实两处维护必漂移；`line.sh` 负责把线检出对齐到线分支。这是 `up` 的口径（写入 `worktree_bases`）；`merge` / `down` 以 `task.json.extra.worktree_bases[id]` 为准（只在任务仍绑定 worktree、即 `worktree_path` 非空时采信）：线检出一旦漂移，`merge` 拒而不是合进错分支，`down` 的保险丝仍指向 up 时的真基底。
 
 ## 分支保险丝（`down`，`create:"nonllis"`）

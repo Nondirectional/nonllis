@@ -1,18 +1,19 @@
 ---
 name: nonllis-check
-description: "Only in projects with a .nonllis/ directory. Runs a five-category quality check (correctness, tests, spec sync, scope discipline, cross-layer impact) over the task's changes, executes the project's lint/typecheck/test commands, and fixes problems directly before re-running. Use after implementation, before the commit plan; the reviewer sub-agent via acp_delegate runs it only when a dispatch threshold is hit, otherwise the main model does."
+description: "Only in projects with a .nonllis/ directory. After implementation check correctness, tests, spec sync, scope and cross-layer effects. Decide whether independent read-only review is required. Implementers fix and retest before reassessment."
 ---
 
 # nonllis-check：写完之后的质量检查
 
-对当前任务的改动做五类检查 + 跑项目自身校验 + 直接修复。执行者可能是 `acp_delegate` 的 `reviewer` 子代理，也可能是主模型自己——**先按下一节决定派不派**，两条路径走同一份清单。
+主会话按档位选择自检或独立评审，两条路径共用下方清单。实现者负责校验、修复与复验。`reviewer` 只读，只核验证据并报告问题，不修改文件、不操作生命周期、不再派发。
 
 ## 决定派不派 reviewer
 
 **先看档位**（注入的 `Tier:` 行，缺失即 `normal`）：
 
 - `trivial`：**不派**。主模型逐行复核 diff + 跑全量校验，复核结论（改了什么、风险点、验证结果）写进 journal。
-- `normal` / `large`：按下面阈值表判断，**命中任一条才派**。
+- `normal`：按下面阈值表判断，**命中任一条就派**。
+- `large`：**必须独立评审**，即使当前切片很小。
 
 | 触发条件 | 为什么自己容易看不见 |
 |---|---|
@@ -22,28 +23,24 @@ description: "Only in projects with a .nonllis/ directory. Runs a five-category 
 | `diff` > 300 行 | 人工复核会疲劳 |
 | 无新增测试覆盖 | 自检缺少证据 |
 
-一条都不命中 → 不派，走与 `trivial` 相同的自检路径（逐行复核 + 全量校验 + 结论进 journal）。
+`normal` 一条都不命中 → 不派，走与 `trivial` 相同的自检路径（逐行复核 + 全量校验 + 结论进 journal）。
 
-后三条（碰不变量 / 新增接口 / diff > 300 行）与 `large` 的判据（`workflow.md` 的 `### Task tiers`）逐条重合——`normal` 任务命中它们时，正确动作是先用 `nonllis_task start tier=large` 升档（只升不降），再按 `large` 的切片要求走，而不是停在 `normal` 只派一次 `reviewer`。**第一条「跨层」比 `large` 判据宽**：`large` 要求跨**可执行**层（含 `extensions/`），而纯文档改动（只碰 `skills/` / `prompts/` / `docs/` / `.nonllis/spec/`）命中它时**只派 reviewer、不升档**——文档接缝真会漏（T1 漏过 `design.md` §6），但没有可执行面就没有切片与 design.md 的负担。对 `normal` 真正新增的触发条件只有第五条（无新增测试覆盖）。
+若实际改动达到 `large` 判据（跨含 `extensions/` 的可执行层、碰不变量、新增接口或 diff > 300 行），主会话先用 `nonllis_task start tier=large` 升档，按每片 ≤45 分钟且自带验证命令的要求执行。纯文档跨层和无新增测试覆盖单独触发评审时不必升档。若实际范围超出 `trivial`，先升到对应档位再判断。
 
 > 阈值（300 行）是**初值**，靠 journal 的 `dispatch:` 记录校准；没有数据之前不要反复调（45 分钟是 `large` 的切片预算，不是派发门槛）。`12-14-decision-model-advice` 若将来用 classifier 替这套规则，是替换而不是并存。
 
-## 派发 reviewer 时
+## 主会话派发独立评审
 
-**上下文传递比减少派发更省时间**——把它本该付的成本先付掉，别让它从零重建：
-
-- `task` 首行：`Active task: .nonllis/tasks/<name>`
-- 附绝对路径：任务目录的 `prd.md`、`design.md`（若有）、`.nonllis/spec/index.md`
-- 附**已跑过的校验命令与结果**（实现者自检的输出）
-- 附**主模型的变更边界声明**（最小行为差距 / 行为所在处 / 预期改动 / 明确不做）
-- 附改动文件清单（`git status --porcelain` 与 `git diff --name-only HEAD`）
-- 要求 reviewer：**先核实上述证据、再找新问题**；发现问题直接修复，修完复跑校验命令，报告改了什么与验证结果
-- 拿到结果后主模型复核 diff，再进入提交
+- 用 `acp_delegate` 的 `reviewer`，独立上下文、只读，不复用实现线程。首行复制本轮 `Active task:` 实际路径，线任务保留 `lines/<line>/`。
+- 附 `prd.md`、`design.md`（若有）、`.nonllis/spec/index.md` 和实际代码根的绝对路径、客户线、目标、验收标准、原可写范围和变更边界。评审期间无可写文件。
+- 附改动文件清单（含未跟踪文件）、已跑过的校验命令与结果、失败或未验证项。先核验证据，再按清单找问题。
+- `reviewer` 按严重性返回 file:line、影响和复现依据，明确未验证项。主会话核实后交实现者修复并复验，将新 diff 与证据交回独立评审，直到通过。
+- 缺少独立上下文、失败、取消或未返回分别记录，保持「待独立评审」，不可用自检替代，不得提交或收尾。
 
 ## Step 1：确定改了什么
 
 ```bash
-git status
+git status --porcelain
 git diff --name-only HEAD
 ```
 
@@ -53,7 +50,7 @@ git diff --name-only HEAD
 
 ## Step 3：跑项目自身的校验
 
-运行项目自己的 lint / typecheck / test 命令（从 package.json scripts、Makefile、CI 配置里找）。有失败先修到过；项目没有某类命令就跳过并在报告里注明。实现者已跑过的那一遍不必重做——先核对它交接的命令与输出（失败过就复跑），只在修完问题后复跑。
+实现者运行项目自己的 lint / typecheck / test 命令（从 package.json scripts、Makefile、CI 配置里找）。有失败先修到过；项目没有某类命令就跳过并在报告里注明。评审只读核验命令与输出，需写盘的补验交实现者。
 
 ## Step 4：五类检查清单
 
@@ -91,8 +88,10 @@ git diff --name-only HEAD
 - [ ] 错误能正确传播到调用方？
 - [ ] 其他用到同一概念的地方保持一致？新建文件前先 grep 有没有现成实现？
 
-## Step 5：修复与上报
+## Step 5：实现者修复与上报
 
-- 机械、局部的问题（lint 提示、缺失类型、错误 import、死分支、失败断言）→ **直接修复，然后复跑 Step 3**，直到全绿。
+`reviewer` 在此之前返回报告。以下操作仅由实现者执行。
+
+- 机械、局部的问题（lint 提示、缺失类型、错误 import、死分支、失败断言）→ **修复并复跑 Step 3**，直到全绿。需独立评审时重新提交证据复审。
 - 设计或判断类问题（命名共享概念、移动模块边界、改公共接口）→ 记录证据与建议，停下来交给用户，不要悄悄重写。
 - 修复会碰到任务范围外的文件 → 说明原因并停下，不要自行扩大改动。

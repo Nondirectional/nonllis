@@ -1,11 +1,11 @@
 ---
 name: nonllis-update-spec
-description: "Only in projects with a .nonllis/ directory. Captures lessons, contracts and conventions into .nonllis/spec/ files and registers them in spec/index.md, including a five-dimension analysis when the same bug keeps coming back. Use before the work commit (before the commit gate), after fixing a bug, or whenever something non-obvious was learned; walking through the judgement is required even when the conclusion is 'no update needed'."
+description: "Only in projects with a .nonllis/ directory. Captures lessons, contracts and conventions into .nonllis/spec/ files and registers them in spec/index.md, including a five-dimension analysis when the same bug keeps coming back. Use before the work commit, after fixing a bug, or whenever something non-obvious was learned; walking through the judgement is required even when the conclusion is 'no update needed'."
 ---
 
 # nonllis-update-spec：把学到的东西沉淀进 spec
 
-任务收尾前（实现完成、校验通过之后——命中 reviewer 阈值的任务含 `reviewer` 干净，未命中的为自检结论已进 journal；**工作提交之前**）执行。目的：让未来会话不必重新踩坑——会话会被压缩，spec 文件不会。这次学到的，未来每个会话都受益。本 skill 只写文件、不 commit：工作提交之前写的沉淀随工作提交；只有提交后才保底补写的才随收尾提交（见 `.nonllis/spec/commit-workflow.md` 与 `/nonllis-finish`）。
+任务收尾前（实现完成、校验通过之后——`large` 和命中阈值的 `normal` 已通过独立只读评审，其余已逐行自检并备好 journal 结论；**工作提交之前**）执行。目的：让未来会话不必重新踩坑——会话会被压缩，spec 文件不会。这次学到的，未来每个会话都受益。主会话执行本 skill，只写文件、不 commit：工作提交之前写的沉淀随工作提交；只有提交后才保底补写的才随收尾提交（见 `.nonllis/spec/commit-workflow.md` 与 `/nonllis-finish`）。
 
 ## 触发时机（任一命中就进入判断流程）
 
@@ -20,8 +20,8 @@ description: "Only in projects with a .nonllis/ directory. Captures lessons, con
 1. **学到了什么**：具体说，它防止什么问题发生？
 2. **未来会话需要吗**：理解代码行为 / 维护扩展 / 避免重蹈覆辙 → 要写；纯一次性的实现细节 → 不写。
 3. **写到哪个文件**：读 `.nonllis/spec/index.md` 找对应主题文件；没有合适文件就新建一个，并在 index.md 登记（放进 Pre-Development Checklist 或 Quality Check 中对应的一段）。
-   - polyrepo 项目（注入有 `Line:` 行）：判据是**这段描述的内容是否依赖某条线的分支**——依赖（类 / 方法 / 表 / 端点等业务契约）写 `.nonllis/spec/lines/<line>/`；不依赖（编码规范、思维 guide、平台脚本手册）写 `.nonllis/spec/shared/`。线 spec 只写本线为真的东西，其他线的落地状态不是 spec 内容；同一契约多条线都有就各线各写一份，不跨线引用。平铺的 `spec/*.md` 是 legacy，新内容不要再往那里放。
-   - **单仓（无 `Line:` 行）且注入有 `Code root:` 行时**：spec 是分支作用域、权威副本在任务根 checkout——读 index 与写入都用 `<Code root>/.nonllis/spec/...` 绝对路径，不要写到相对 cwd 的 `.nonllis/spec/...`（那会落到主 checkout 的 main 分支）；polyrepo 的 spec 恒在纪律根，不受 `Code root:` 影响。
+   - polyrepo 项目（客户线按本轮 `Customer line:` 核实）：判据是**这段描述的内容是否依赖某条线的分支**——依赖（类 / 方法 / 表 / 端点等业务契约）写 `.nonllis/spec/lines/<line>/`；不依赖（编码规范、思维 guide、平台脚本手册）写 `.nonllis/spec/shared/`。线 spec 只写本线为真的东西，其他线的落地状态不是 spec 内容；同一契约多条线都有就各线各写一份，不跨线引用。平铺的 `spec/*.md` 是 legacy，新内容不要再往那里放。
+   - **单仓（无成员仓配置）且注入有 `Code root:` 行时**：spec 是分支作用域、权威副本在任务根 checkout——读 index 与写入都用 `<Code root>/.nonllis/spec/...` 绝对路径，不要写到相对 cwd 的 `.nonllis/spec/...`（那会落到主 checkout 的 main 分支）；polyrepo 的 spec 恒在纪律根，不受 `Code root:` 影响。
 4. **写入并登记**。即使最终结论是"无需更新"，也要走完这一遍判断——这是流程的一部分，不是可选项。
 
 ## 写什么：可执行契约优先
