@@ -1,11 +1,10 @@
 /**
- * git.ts 的提交归属查询单测（任务 12-14-batch-gates / 12-14-wip-checkpoints）。
+ * git.ts 的提交归属查询单测。
  *
  * 锁两件事：
- * 1. grep 的**确切命令行**——`archive` 的核对与守卫全靠它，参数错了会静默统计错；
+ * 1. grep 的**确切命令行**——归档的提交清单与检查点守卫全靠它，参数错了会静默查错；
  * 2. 归属判定是**精确整行匹配**，不是子串/前缀匹配。任务名允许 `12-11-fix-exec` 是
- *    `12-11-fix-exec-cwd-override` 的前缀，子串匹配会让归档任务 A 时命中任务 B 的提交，
- *    而守卫是硬拦截、错误文案还引导 `reset --soft`——那会重写别人的历史。
+ *    `12-11-fix-exec-cwd-override` 的前缀，子串匹配会让归档任务 A 时列出任务 B 的提交。
  */
 
 import { spawnSync } from "node:child_process";
@@ -117,8 +116,7 @@ describe("isWipSubject", () => {
 
   it("没有冒号前缀的 `wip xxx` 不算——宁可漏识别也不误伤正式提交", () => {
     // 约定是显式的：`wip:` / `wip：`。把"以 wip 开头"整类判成检查点，会误伤
-    // 形如 "wip the floor" 的正式提交；漏识别的代价（多算一笔工作提交）有
-    // archive 的笔数核对兜底，误伤的代价（正式提交被当垃圾丢弃）没有兜底。
+    // 形如 "wip the floor" 的正式提交；误伤会把正式提交当检查点拦下归档。
     expect(isWipSubject("wip 半成品")).toBe(false);
     expect(isWipSubject("wip-fix")).toBe(false);
   });
@@ -130,7 +128,7 @@ describe("isWipSubject", () => {
 });
 
 //-----------
-// taskCommitsForAll（任务 12-14-polyrepo-archive-scan-all-refs）
+// taskCommitsForAll
 // 与 taskCommitsFor 唯一差别是 `--all`：扫该仓全部 ref 而不只是当前 HEAD。
 // 用真 git 夹具，因为这条差别用假 exec 测不出来——假 exec 不会真的按 ref 范围过滤。
 //-----------

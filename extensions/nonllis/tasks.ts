@@ -37,13 +37,6 @@ import {
 } from "./pointers.ts";
 import { isValidTaskName } from "./task-name.ts";
 import {
-  buildCommitPlan,
-  commitPlanVerdict,
-  isValidCommitCount,
-  parseCommitPlan,
-  type CommitPlan,
-} from "./commit-plan.ts";
-import {
   isTier,
   parseTierDeclaration,
   resolveTier,
@@ -93,11 +86,6 @@ export interface TaskJson {
   /** start 时定下的档位基线；「只能升不能降」的兜底参照，archive 校验用。 */
   tier_base?: Tier;
   /**
-   * 提交预授权（`prd` 批准时商定）：`archive` 用它核对实际提交笔数。
-   * 缺省时不校验，归档行为与引入本模块前逐字节一致。见 commit-plan.ts。
-   */
-  commit_plan?: CommitPlan;
-  /**
    * task.json 里 nonllis 不认识的顶层键（原键名、原顺序、原值）。
    * 项目脚本（如任务树脚本写 worktree_path / meta）的字段：读时收集、写时原样写回，
    * 否则 nonllis 的一次写盘（start 收养 / finish / archive）会把它们抹掉。
@@ -119,7 +107,6 @@ const KNOWN_TASK_KEYS = new Set([
   "line",
   "tier",
   "tier_base",
-  "commit_plan",
 ]);
 
 /** 七个 action。 */
@@ -162,7 +149,6 @@ export function writeTaskJson(file: string, task: TaskJson): void {
     // 一旦写入就紧跟 line，写盘顺序稳定。
     ...(task.tier !== undefined ? { tier: task.tier } : {}),
     ...(task.tier_base !== undefined ? { tier_base: task.tier_base } : {}),
-    ...(task.commit_plan !== undefined ? { commit_plan: task.commit_plan } : {}),
   };
   // 未知顶层键（项目脚本的字段）按原键名原顺序写回；已知字段永远在它们之前。
   // 不与已知键冲突：readTaskJson 收集时已排除，这里再兜一层防手搓 TaskJson 覆盖固定字段。
@@ -232,8 +218,6 @@ export function readTaskJson(file: string): ReadResult {
       // 不把看不懂的字符串当档位用。
       tier: isTier(obj.tier) ? obj.tier : undefined,
       tier_base: isTier(obj.tier_base) ? obj.tier_base : undefined,
-      // 提交计划：非法值（笔数不是 1..10 的整数）视为缺失 → 归档不做核对，不报错。
-      commit_plan: parseCommitPlan(obj.commit_plan) ?? undefined,
       ...(hasExtra ? { extra } : {}),
     },
   };
@@ -696,10 +680,6 @@ export interface TaskActionParams {
   parent?: string;
   /** create / start 可选：档位（trivial / normal / large）。非法值直接报错，不猜。 */
   tier?: string;
-  /** start 可选：预授权本次任务的提交笔数（1..10）；缺省则不写计划、归档不核对。 */
-  commits?: number;
-  /** archive 可选：接受与预授权不一致的实际笔数（一次补充确认）。 */
-  confirmCommits?: boolean;
 }
 
 /**
@@ -916,7 +896,7 @@ function pointerLineOf(ws: Workspace, task: TaskJson, dir: string): string | nul
 /**
  * 任务根不在本会话 checkout 时的 Code root 提示（收养 / 幂等路径共用）。
  * 返回空数组（同一 checkout）或两行：绝对路径 + 绝对路径纪律说明。
- * 不拦（pi 会话的 cwd 不可变，内置工具落点无法由扩展拦截）——可见性 + archive 的提交核对是约束。
+ * 不拦（pi 会话的 cwd 不可变，内置工具落点无法由扩展拦截）——用绝对路径提示降低误操作风险。
  */
 function codeRootNotes(ws: Workspace, locatedCheckout: string): string[] {
   if (locatedCheckout === checkoutRelPath(ws)) {
@@ -964,39 +944,9 @@ async function actionStart(
   // - 首次 start（planning→in_progress）：推断并存 tier + tier_base（基线）。
   // - 已 in_progress 的收养 / 幂等路径：只在显式传 tier 时动档（升档），不因收养而给旧
   //   task.json 追加字段——R6 要求旧任务不迁移。
-  // 档位或提交计划任一项变化，都要在幂等 / 收养路径上落盘——否则显式参数被静默忽略。
-  let taskNeedsWrite = false;
   const tierRequest = requestedTier(params.tier);
   if (!tierRequest.ok) {
     return { ok: false, error: tierRequest.error };
-  }
-  // 提交计划（背景见 `spec/commit-workflow.md` §预授权）：`prd` 批准时商定的笔数落盘，
-  // 收尾时由 archive 核对。已写入的笔数不得改——预授权改了就不再是预授权。
-  if (params.commits !== undefined) {
-    if (!isValidCommitCount(params.commits)) {
-      return {
-        ok: false,
-        error: `Invalid commits value ${params.commits}: expected an integer between 1 and 10.`,
-      };
-    }
-    const recorded = read.task.commit_plan?.commits;
-    if (recorded !== undefined && recorded !== params.commits) {
-      return {
-        ok: false,
-        error: [
-          `Commit plan for ${name} is already recorded as ${recorded} commit(s); cannot change it to ${params.commits}.`,
-          `Pre-authorization is recorded once at start. If the plan really changed, archive with confirmCommits=true at the end.`,
-        ].join("\n"),
-      };
-    }
-    const built = buildCommitPlan(params.commits);
-    if (built !== undefined && built !== null) {
-      // 只在内容真的变化时标脏，避免幂等路径上无意义地重写 task.json
-      if (recorded !== built.commits) {
-        taskNeedsWrite = true;
-      }
-      read.task.commit_plan = built;
-    }
   }
   const prdFile = join(dir, "prd.md");
   // prd 可能不存在（收养路径不要求 prd）——读不到就当作无档位声明。
@@ -1016,7 +966,6 @@ async function actionStart(
       return { ok: false, error: `Cannot start ${name}: ${resolution.error}` };
     }
     if (read.task.tier !== resolution.tier || read.task.tier_base !== resolution.base) {
-      taskNeedsWrite = true;
       tierChanged = true;
     }
     read.task.tier = resolution.tier;
@@ -1031,8 +980,8 @@ async function actionStart(
     active.source === "session" &&
     active.name === name
   ) {
-    // 显式升档 / 预授权笔数要在幂等路径上落盘（否则参数被静默忽略）。
-    if (taskNeedsWrite) {
+    // 显式升档要在幂等路径上落盘（否则参数被静默忽略）。
+    if (tierChanged) {
       writeTaskJson(join(dir, "task.json"), read.task);
     }
     const line = ws.repos ? taskDirectoryLine(ws, dir) : null;
@@ -1063,8 +1012,8 @@ async function actionStart(
       writeOwnPointer(ws, name, branchName, located.checkout);
     }
     const notes: string[] = [];
-    // 显式升档 / 预授权笔数要在收养路径上落盘，否则参数被静默忽略。
-    if (taskNeedsWrite) {
+    // 显式升档要在收养路径上落盘，否则参数被静默忽略。
+    if (tierChanged) {
       writeTaskJson(join(dir, "task.json"), read.task);
       notes.push(`Tier: ${read.task.tier} (updated)`);
     }
@@ -1194,9 +1143,9 @@ function actionFinish(params: TaskActionParams, ws: Workspace): ActionResult {
  * - **成员仓按全部 ref**（`taskCommitsForAll`）：`ws.repos` 是按会话线算出的「代码落点」视图，
  *   未定线会话拿到的是主检出（常是 detached 在旧提交上），线分支上的实现提交从它 HEAD 不可达。
  *   各线检出共享同一对象库，在任一检出跑 `--all` 一次就覆盖全部线分支。
- *   不这样做，未定线会话归档线任务会误报 mismatch，线分支上未 squash 的 `wip:` 也看不见。
+ *   不这样做，未定线会话归档线任务会漏列工作提交，线分支上未 squash 的 `wip:` 也看不见。
  *
- * `queryOk=false` 表示所有查询都失败（非 git / 超时）——调用方据此跳过校验并**如实报告跳过**，
+ * 记录查询失败的仓库数，避免把多仓的部分结果当成完整清单。全部失败时跳过检查，
  * 与「查到了但一条没有」严格区分。代价：逐仓串行、单仓 10s 上限，polyrepo 三仓最坏 30s；
  * 归档是一次性动作，可以接受，但别再往上加仓。
  */
@@ -1204,7 +1153,7 @@ async function taskCommitStats(
   ws: Workspace,
   exec: ExecFn,
   name: string,
-): Promise<{ work: TaskCommit[]; wip: TaskCommit[]; queryOk: boolean }> {
+): Promise<{ work: TaskCommit[]; wip: TaskCommit[]; coverage: "none" | "partial" | "full" }> {
   // 首项是纪律根（按 HEAD），其余是成员仓（按全部 ref）；seen 去重时保留首次出现的查询口径——
   // 成员仓路径与纪律根重合（manifest root 配置使两者同目录）时按纪律根的 HEAD 口径，不扩大范围。
   const scoped: { root: string; all: boolean }[] = [
@@ -1214,7 +1163,7 @@ async function taskCommitStats(
   const seen = new Set<string>();
   const work: TaskCommit[] = [];
   const wip: TaskCommit[] = [];
-  let queryOk = false;
+  let failures = 0;
   for (const { root, all } of scoped) {
     if (seen.has(root)) {
       continue;
@@ -1222,14 +1171,30 @@ async function taskCommitStats(
     seen.add(root);
     const commits = all ? await taskCommitsForAll(exec, root, name) : await taskCommitsFor(exec, root, name);
     if (commits === null) {
+      failures++;
       continue;
     }
-    queryOk = true;
     const split = classifyTaskCommits(commits);
     work.push(...split.work);
     wip.push(...split.wip);
   }
-  return { work, wip, queryOk };
+  const coverage = failures === 0 ? "full" : failures === seen.size ? "none" : "partial";
+  return { work, wip, coverage };
+}
+
+/** 归档后指针已清理，直接列出可供 journal 核实的工作提交。查询失败不能解释为零提交。 */
+function workCommitReport(name: string, stats: Awaited<ReturnType<typeof taskCommitStats>>): string[] {
+  if (stats.coverage === "none") {
+    return ["Checkpoint check: skipped (git query failed).", "Work commits: unknown (git query failed)."];
+  }
+  const lines = [`Work commits: ${stats.work.length}`];
+  if (stats.coverage === "partial") {
+    lines[0] += " (partial; some git queries failed).";
+    lines.push("Checkpoint check: incomplete (some git queries failed).");
+  } else if (stats.work.length === 0) {
+    lines[0] += ` (no \`Task: ${name}\` trailer found).`;
+  }
+  return [...lines, ...stats.work.map(({ oid, subject }) => `  ${oid} ${subject}`)];
 }
 
 async function actionArchive(
@@ -1297,65 +1262,17 @@ async function actionArchive(
 
   // 中间检查点守卫（背景见 `spec/commit-workflow.md` §中间检查点）：未整理的 `wip:` 提交不得进归档历史。
   // 在任何写盘（归档目录 mkdir / rename / task.json / 清指针）之前返回。零写盘。
-  // `confirmCommits` **不能**绕过它——那是"接受笔数偏离"，这是"历史里有垃圾提交"，两件事。
   const stats = await taskCommitStats(ws, exec, name);
   if (stats.wip.length > 0) {
-    const plan = read.task.commit_plan?.commits;
-    const squash =
-      plan !== undefined && plan > 1
-        ? [
-            `  git reset <oid just before the first checkpoint>   # mixed reset, keeps the files`,
-            `  # then re-commit in ${plan} batches per commit_plan (a --soft reset would collapse them into one)`,
-          ]
-        : [
-            `  git reset --soft <oid just before the first checkpoint>`,
-            `  git commit -m "<work commit subject>"`,
-          ];
     return {
       ok: false,
       error: [
         `Cannot archive ${name}: ${stats.wip.length} un-squashed checkpoint commit(s) belong to this task:`,
         ...stats.wip.map((commit) => `  ${commit.oid.slice(0, 8)} ${commit.subject}`),
-        `Squash them into the work commit(s) first, on the task branch and before merging:`,
-        ...squash,
+        `Squash them into the work commit(s) first, before merging. Preserve unrelated changes and the Task: line.`,
         `Never use --amend. Nothing was archived.`,
       ].join("\n"),
     };
-  }
-
-  // 提交计划核对（背景见 `spec/commit-workflow.md` §预授权）：预授权笔数 vs 实际工作提交（排除 wip 检查点）。
-  // 失败时零写盘；零匹配（旧任务无 trailer）与查询失败一律跳过，只加一行说明。
-  const plannedCommits = read.task.commit_plan?.commits;
-  let commitPlanNote: string | null = null;
-  const skippedNotes: string[] = [];
-  if (!stats.queryOk) {
-    // 守卫与笔数核对都没查到东西：不是"干净"，是"查不了"。说清楚，别让人以为验证过。
-    skippedNotes.push(`Checkpoint check: skipped (git query failed).`);
-  }
-  if (plannedCommits !== undefined) {
-    const foundCommits = params.confirmCommits === true ? null : stats.queryOk ? stats.work.length : null;
-    const verdict = commitPlanVerdict(plannedCommits, foundCommits);
-    if (verdict === "mismatch") {
-      // 复核命令与判定同口径：polyrepo 的成员仓按 --all 扫，单仓 / 纪律根按 HEAD。
-      // 单仓不带 --all——否则备份分支上同任务的作废提交会被列出来，用户看到「明明 2 笔为什么说 found 1」。
-      const allFlag = ws.repos === undefined ? "" : "--all ";
-      return {
-        ok: false,
-        error: [
-          `Commit plan mismatch for ${name}: planned ${plannedCommits}, found ${foundCommits} commit(s) matching \`Task: ${name}\`.`,
-          `Review them: git log ${allFlag}--fixed-strings --grep="Task: ${name}" --oneline`,
-          `Then retry archive with confirmCommits=true to accept the actual count (or fix task.json).`,
-          `Nothing was changed.`,
-        ].join("\n"),
-      };
-    }
-    if (verdict === "ok") {
-      commitPlanNote = `Commit plan: ${foundCommits}/${plannedCommits} (confirmed).`;
-    } else if (params.confirmCommits === true) {
-      commitPlanNote = `Commit plan: accepted ${plannedCommits} without re-checking (confirmCommits).`;
-    } else {
-      commitPlanNote = `Commit plan: not verifiable (no \`Task: ${name}\` trailer found); skipped.`;
-    }
   }
 
   // 归档目标：tasks/archive/YYYY-MM/<name>（design.md §2）
@@ -1411,8 +1328,7 @@ async function actionArchive(
     ok: true,
     text: [
       `Archived ${name} → .nonllis/tasks/archive/${month}/${name}`,
-      ...skippedNotes,
-      ...(commitPlanNote === null ? [] : [commitPlanNote]),
+      ...workCommitReport(name, stats),
       cleared.length === 0
         ? "Pointers: none pointed at this task."
         : `Pointers cleared: ${cleared.length} session(s) — ${cleared.join(", ")}`,

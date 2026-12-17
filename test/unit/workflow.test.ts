@@ -157,6 +157,15 @@ describe("默认工作流的实际注入", () => {
     expect(lines.length).toBeLessThanOrEqual(15);
   });
 
+  it("PRD 按范围授权，工作提交可拆合，归档保留任务归属", () => {
+    expect(blocks.get("planning")).toContain("local commits within scope");
+    const progress = blocks.get("in_progress")!;
+    expect(progress).toContain("split by logical change");
+    expect(progress).toContain("Task: <name>");
+    expect(progress).toContain("approval for scope changes");
+    expect(text).not.toMatch(/commit_plan|confirmCommits|commits=|work commit count/);
+  });
+
   it("规划只读，执行按档位评审，修复与复验交回实现者", () => {
     expect(blocks.get("planning")).toMatch(/read-only .*researcher.*planner.*oracle/);
     const progress = blocks.get("in_progress")!;

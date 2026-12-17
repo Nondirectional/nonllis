@@ -24,7 +24,7 @@ max-lines: 80
 | checkout 根解析 / 会话指针 / `start` 收养 / `archive`·`journal` 收口守卫 / `nonllis_worktree` 的 up·merge·down·status 编排 / hook 契约 | [`worktree.md`](./worktree.md) |
 | `worktree.json` 的 `members` / `slots` / `env` / `steps` / slot 分配 / env 渲染 / 状态文件 / polyrepo 任务树 / `Worktree env:` 与 `Specs to read:` 注入行 | [`worktree-provision.md`](./worktree-provision.md)（从 worktree.md 拆出：谁执行——hook 归那份，nonllis 自己跑的归这份） |
 | 档位推断 / `start` 的 `tier` 写入 / `archive` 的降级校验 / 注入的 `Tier:` 行 / `workflow.md` 的 Task tiers | [`tier.md`](./tier.md) |
-| 提交笔数语义 / `Task:` 归属行 / `wip:` 检查点 / `commit_plan` 核对 / `workflow.md`·finish prompt 的提交段 | [`commit-workflow.md`](./commit-workflow.md) |
+| 本地提交授权 / `Task:` 归属行 / `wip:` 检查点 / 归档清单 / `workflow.md`·finish prompt 的提交段 | [`commit-workflow.md`](./commit-workflow.md) |
 | `buildDirName` / `slugify` / `stripDatePrefix` / `nonllis_task` 的 `slug` 参数 schema | [`task-dir.md`](./task-dir.md) |
 | 向用户提决策问题；或改 brainstorm / prompts 的问答措辞 | [`interaction.md`](./interaction.md)（`Q1` / `A` 全 ASCII、推荐项恒居首、**门禁不等于决策**、`Qn` 必须同消息可回溯） |
 | `extensions/` 下的文件头 doc / 导出函数 doc / 行内注释 / 常量注释；或 review 时判断一条注释是否交代了「为什么」 | [`code-comments.md`](./code-comments.md)（注释回答「为什么」不复述「做了什么」；**禁止引用任务工件** `（任务 12-xx-xxx）` / `prd R5`；`docs/design.md §N` 须带 `docs/` 前缀且只引章节不引行号） |
@@ -39,10 +39,10 @@ max-lines: 80
 
 提交前检查（按改动类型取用，同样不全量适用）：
 
-- **提交形态**：一个任务默认两次显式提交（工作提交 + 收尾提交，polyrepo 另算各成员仓），形态在 `prd` 批准时预授权——见 [`commit-workflow.md`](./commit-workflow.md)。收尾提交只用带 pathspec 的显式路径 add（禁裸 `git add -A` / `git add .`，并行窗口的未提交文件会被误带）；journal 的 `commits` 只填工作提交 oid。
+- **提交形态**：PRD 批准授权范围内的本地提交。工作提交默认一次，按逻辑拆合，收尾独立。仅按具体路径暂存本任务文件，journal 的 `commits` 只填实际工作提交 OID。见 [`commit-workflow.md`](./commit-workflow.md)。
 - **spec 自身的健康度**（`test/unit/docs.test.ts` 自动断言，改 spec 时它失败就是信号）：每份 spec 有 `applies-to` / `read-when` / `max-lines` 三字段；行数不超自己的 `max-lines`；`index.md` 登记了每个文件；新拆出的文件在母文件里有跳转指针。超限的处理是**拆**，不是调大 `max-lines`。
 - **改派发规则 / reviewer 阈值时**，这 9 处必须一起看，任一处残留旧口径都算回归：`workflow.md` 的 `### Sub-agent dispatch`、`Phase Index`、`[workflow-state:in_progress]` 块正文（**注入正文比手册段落更有执行力，最容易漏**）；`skills/nonllis-check/SKILL.md`；`skills/nonllis-before-dev/SKILL.md`；`skills/nonllis-update-spec/SKILL.md`；`docs/design.md` §6（逐字副本，有断言）/§7/§8；`prompts/nonllis-finish.md`；`.nonllis/spec/tier.md` 的「各档差异」表；`.nonllis/spec/commit-workflow.md` 的「执行规则」前置。
-- **改 `extensions/` 之后必须 `/reload` 才能自测**：扩展在 pi 启动（或包重装）时实例化一次，**后续逐个文件的编辑不会热更新**。判据：用一个只有新代码才认的参数（如 `commits=99` 应报错）探一下；被静默接受 = 跑的还是旧实例。别把「测试全绿」当成「live 行为已验证」。
+- **改 `extensions/` 之后**：Pi 启动时加载扩展。通过 `/reload` 或在隔离环境启动新实例，用新工具 schema 与实际返回值验证。单测不能代替宿主验证。
 - 改指针 / 注入时：注入稳定性（同一状态重复注入字节一致）与 `status` doctor 的 anomalies 矩阵不能退化；worktree 相关改动 `test/unit/workspace.test.ts`（含真 `git worktree` 端到端）+ `tasks.test.ts` 的「worktree：…」用例要跟着改。
 - 改 `extensions/` 的注释时：注释里不得引用任务工件。自查 `grep -nE '^\s*(//|\*|/\*\*)' extensions/nonllis/*.ts | grep -E 'prd [RQ][0-9]|（任务 |task 12-|12-[0-9]{2}-[a-z]'` 的输出只剩**字面量示例**（`git.ts` 的 `12-11-fix-exec` 前缀判定、`tasks.ts` 的 `12-12-foo`、`worktree-config.ts` 的 `sampleVars`），其余一律改成「背景见 `spec/xxx.md` §章节」或删掉；`docs/design.md` 只引章节、带 `docs/` 前缀。规则见 [`code-comments.md`](./code-comments.md)。
 - 改档位 / 注入段时：`test/unit/tier.test.ts` 与 `context.test.ts` 的三条档位注入用例要跟着改。

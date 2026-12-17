@@ -303,7 +303,8 @@ describe("Codex skills 构建：宿主适配", () => {
     expect(workflow).toContain("### Task tiers");
     expect(workflow).toContain("### Sub-agent dispatch");
     expect(workflow).toContain("start gate");
-    expect(workflow).toContain("commit gate");
+    expect(workflow).toContain("PRD approval authorizes necessary local commits within scope");
+    expect(workflow).not.toMatch(/commit_plan|confirmCommits|commits=|work commit count/);
     expect(workflow).toContain("Codex host constraints");
     expect(workflow).toContain("never claim an independent reviewer ran");
     expect(workflow).toContain("Sub-agents never own lifecycle writes");

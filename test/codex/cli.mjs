@@ -120,7 +120,7 @@ async function check() {
     assert.notEqual(other.id, a.id);
     assert.equal((await turn([], { trusted: false })).state, undefined);
     writeFileSync(join(base, "tasks", name, "prd.md"), "## Goal\n\nVerify CLI\n\n## Requirements\n\n- Run the fixture\n\n## Acceptance Criteria\n\n- [ ] Successful plugin invocation\n");
-    const resumed = await turn([task("start", { name, commits: 1 })], { resume: a.id, forceCompact: true });
+    const resumed = await turn([task("start", { name })], { resume: a.id, forceCompact: true });
     assert.equal(resumed.id, a.id);
     assert.match(resumed.state, /Status: planning/);
     assert(resumed.messages.some(m => m.includes("主会话调度")));
@@ -137,13 +137,20 @@ async function check() {
       git("add", "--", ".nonllis", "AGENTS.md");
       git("commit", "-qm", `work\n\nTask: ${name}`);
       const oid = git("rev-parse", "HEAD");
-      const last = await turn([task("archive"), ["nonllis_journal", { title: "CLI journal", task: name, summary: "CLI fixture complete", commits: oid }]], { resume: a.id });
+      git("commit", "--allow-empty", "-qm", `follow-up\n\nTask: ${name}`);
+      const fix = git("rev-parse", "HEAD");
+      const last = await turn([task("archive"), ["nonllis_journal", { title: "CLI journal", task: name, summary: "CLI fixture complete", commits: [oid, fix].join(",") }]], { resume: a.id });
       assert.match(last.state, /Status: in_progress/);
+      const report = requests.at(-1).input.find((item) =>
+        item.type === "function_call_output" && JSON.stringify(item.output).includes("Work commits: 2"));
+      assert(report && JSON.stringify(report.output).includes(oid) && JSON.stringify(report.output).includes(fix));
       assert(!last.state.includes("acp_delegate"));
       assert(last.state.includes("Active task: .nonllis/tasks/" + name));
       assert.match(last.state, /Dispatch paths:/);
       assert.match(last.state, /acp_reviewer/);
-      assert.match(text(join(base, "workspace/non/journal-1.md")), /CLI fixture complete/);
+      const journal = text(join(base, "workspace/non/journal-1.md"));
+      assert.match(journal, /CLI fixture complete/);
+      assert(journal.includes(oid) && journal.includes(fix));
       assert(!existsSync(join(base, "tasks", name)));
       git("add", "--", ".nonllis");
       git("commit", "-qm", "close-out");

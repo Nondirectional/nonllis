@@ -253,9 +253,9 @@ describe("spec 分层：按改动路径路由的实际效果", () => {
     });
   });
 
-  it("pi 入口保留执行器，共享工具模块承载 slug 参数契约", () => {
+  it("pi 入口保留执行器，共享工具模块承载 slug 与提交契约", () => {
     expect(routeSpecs(["extensions/nonllis/index.ts"])).toEqual(["polyrepo-execfn.md"]);
-    expect(routeSpecs(["extensions/nonllis/tools.ts"])).toEqual(["codex-cli.md", "task-dir.md"]);
+    expect(routeSpecs(["extensions/nonllis/tools.ts"])).toEqual(["codex-cli.md", "commit-workflow.md", "task-dir.md"]);
   });
 
   it("只改 init.ts 的 repos 参数 → 只命中 polyrepo-manifest", () => {

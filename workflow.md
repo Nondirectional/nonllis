@@ -14,16 +14,16 @@
 
 Plan     → create task → write prd.md (+ design.md if needed) → user approves → start
 Execute  → implement and validate → self-check (trivial or below threshold) or independent read-only review (normal threshold hit or large) → implementer fixes and retests → repeat required review until clean → spec deposits (nonllis-update-spec)
-Finish   → commit plan pre-authorized at prd approval (work, then close-out) → commit the work → merge in the main checkout (`nonllis_worktree merge` when worktree.json exists, else `git merge --no-ff`) → archive + journal there → commit the close-out → `nonllis_worktree down` once the worktree is retired
+Finish   → commit the work → merge in the main checkout (`nonllis_worktree merge` when worktree.json exists, else `git merge --no-ff`) → archive + journal there → commit the close-out → `nonllis_worktree down` once the worktree is retired
 
 ### Gates
 
 - **start gate**: `nonllis_task start` only after the user has read and approved `prd.md`.
-- **commit gate**: the gate opens **at prd approval, not after implementation** — when the user approves `prd.md`, agree the number of **work** commits too and pass it to `nonllis_task start` as `commits=<n>`; it lands in `task.json` as `commit_plan` (the close-out commit is not counted — `archive` runs before it). After implementation, show the batch plan once and execute it; do not ask a second time.
-  - Shape: commit 1 "work" (implementation + `prd.md` / `design.md` / `research/` + spec deposits written before the gate), commit 2 "close-out" (archive move + journal + workspace index, message `chore(task): <name> 归档与 journal`). A third `docs(spec)` commit only when the deposits are unrelated to the implementation.
-  - **Every work commit body carries a line `Task: <task-dir-name>`.** `archive` counts those lines against `commit_plan`: mismatch → one explicit `confirmCommits=true`; zero matches (legacy tasks without the line) → check skipped with a note, never a hard failure.
-  - `archive` runs after work commits. If blocked, resolve the mismatch before the close-out commit.
-  - **Checkpoints are allowed but must be squashed.** A commit whose subject starts with `wip:` is a throwaway checkpoint on a task branch: it must carry the same `Task: <name>` line so `archive` can see it, it is excluded from the `commit_plan` count, and `archive` refuses while any remain. Squash with `git reset --soft` + one commit — never `--amend`. Never `push`.
+- **Local commits**: PRD approval authorizes necessary local commits within scope. Get approval for scope changes. Stage only task paths and show the intended changes before committing.
+  - Default to one work commit for implementation, task artifacts and related spec updates. Combine coupled changes, split independently reversible changes or add follow-up fixes as needed. Recheck changes and repeat required reviews. No count approval is needed.
+  - **Every work commit body carries a line `Task: <task-dir-name>`.** `archive` reports matching work commits and flags incomplete queries. Verify the actual work OIDs for `journal`.
+  - Keep the close-out commit separate (archive move, journal and workspace index, message `chore(task): <name> 归档与 journal`).
+  - **Checkpoints**: mark them `wip:` and include the same `Task: <name>` line. Squash before merging or archiving. Remaining checkpoints block archive. Never amend or push.
 
 ### Task tiers
 
@@ -39,7 +39,7 @@ Finish   → commit plan pre-authorized at prd approval (work, then close-out) �
 - **注入**：state 段的 `Tier:` 行只在 `task.json` 真的带该字段时出现；旧任务不迁移，缺省按 normal。
 - **「碰不变量」白名单**：`pointers.ts` 指针读写、`context.ts` 注入段构造、`makeExecFn` 适配器、`worktree.ts` 路径解析。
 
-- **提交形态不在档位范围内**：档位只影响 `design.md` / reviewer / 切片，提交笔数一律按 `### Gates` 与 `commit_plan` 执行。`trivial` **仍是两笔**——`journal` 的 `commits` 要求 oid 可解析，而承载 journal 的提交无法引用自己的 oid，单笔与这条契约直接冲突（`12-14-batch-gates` 的结论）。trivial 省的是**往返**，不是提交。
+- **所有档位采用同一提交规则**。工作提交按逻辑拆合，收尾独立，便于 `journal` 引用已落地的工作提交 OID。
 ### Task-creation rule
 
 For new work that modifies project files, call `nonllis_task create` first. For questions, read-only exploration, or when the user says no task, skip it.
@@ -63,7 +63,7 @@ No active task. For an explicit handoff, verify the named task and PRD before st
 Planning only. The main session writes task artifacts. No product edits.
 Use nonllis-brainstorm for open questions. When delegating via acp_delegate, use read-only `researcher` for facts, `planner` for steps or `oracle` for trade-offs. Save reports in research/ yourself as needed.
 `trivial`: PRD Goal, Requirements and Acceptance Criteria only. Otherwise add design.md for a new interface, data structure change or trade-off across ≥3 modules. For `large`, slice ## Plan into ≤45-minute units with verification commands.
-Show the PRD and ask for approval of the PRD and work commit count before nonllis_task start (pass commits, excluding close-out).
+Show the PRD and get approval before nonllis_task start. Approval covers necessary local commits within scope.
 [/workflow-state:planning]
 
 [workflow-state:in_progress]
@@ -73,6 +73,6 @@ Load nonllis-before-dev first. For independent implementation slices you may dis
 - `normal` (default if Tier is missing): require independent read-only `reviewer` for ≥2 top-level directories, invariants, new public interfaces/tool signatures, diff > 300 lines or no added test coverage. Otherwise self-check as above.
 - `large`: verify each ≤45-minute Plan slice. Always require independent read-only `reviewer`. Only raise tiers.
 Send boundary, changed files and command results. Reviewers report only. Implementers fix, retest and resubmit. Missing, failed or cancelled reviews stay pending and block commits.
-Squash all `wip:` checkpoints (allowed on any branch with `Task: <name>`, excluded from commit_plan) via `git reset --soft` before final work commits. Never amend or push.
-After checks pass, run nonllis-update-spec and execute the pre-authorized work plan once (implementation, task artifacts and spec deposits, body `Task: <name>`). Use absolute code roots. Merge worktrees in main via nonllis_worktree merge or git merge --no-ff without worktree.json. Run /nonllis-finish in main for archive, journal and close-out commit.
+Squash all `wip:` checkpoints (allowed on any branch with `Task: <name>`) before merge or archive. Never amend or push.
+After checks pass, run nonllis-update-spec. Default to one work commit, split by logical change or add fixes as needed. Include `Task: <name>` in each body. Get approval for scope changes. Use absolute code roots. Merge worktrees in main via nonllis_worktree merge or git merge --no-ff without worktree.json. Run /nonllis-finish in main for archive, journal and close-out commit.
 [/workflow-state:in_progress]

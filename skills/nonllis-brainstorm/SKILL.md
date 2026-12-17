@@ -9,7 +9,7 @@ description: "Only in projects with a .nonllis/ directory. Runs requirements dis
 
 ## 不可协商的规划契约
 
-- "帮我做 X"、"可以开始"都**不是**对 prd 内容的批准。只有用户明确批准 `prd.md` 之后，才能调用 `nonllis_task` 的 `start`。
+- "帮我做 X"、"可以开始"都**不是**对 prd 内容的批准。只有用户明确批准 `prd.md` 之后，才能调用 `nonllis_task` 的 `start`。批准覆盖需求范围内必要的本地提交。
 - 只要还有属于用户的产品决策（范围、交互、兼容性、风险容忍、验收行为）未定，就一次列出所有独立问题并结束回合，不要开工。
 - planning 阶段**禁止修改产品代码**。可以写的只有任务目录内的文件：`prd.md`、`design.md`、`research/*.md`。
 
@@ -32,8 +32,8 @@ description: "Only in projects with a .nonllis/ directory. Runs requirements dis
 5. 用户回答后：**立即更新 prd.md**，重新盘点未决问题，回到第 3 步。
 6. 未决问题清零后：检查是否满足 design.md 触发条件（见下），满足才在同目录写 `design.md`。
 7. 通读一遍 prd.md 收敛：去掉重复事实、清掉已解决的临时讨论、确认每条验收标准可观测可测试、保留 file:line 锚点。
-8. 把 prd.md（及 design.md 摘要）和工作提交笔数（不含收尾提交）展示给用户，请求批准，结束回合。
-9. 用户在后续消息里明确批准：主会话调用 `nonllis_task` 的 `start` 并传入已批准的 `commits`。批准之后 prd 又发生实质变化时，重新展示并请求批准。
+8. 把 prd.md（及 design.md 摘要）展示给用户，说明批准后按范围默认一次工作提交，可按逻辑拆分或为补修追加，不再审批笔数，请求批准，结束回合。
+9. 用户在后续消息里明确批准：主会话调用 `nonllis_task` 的 `start`（不传 `commits`）。批准之后 prd 又发生实质变化或工作超出批准范围时，重新展示并请求批准。
 
 ## 批量问答
 
@@ -42,7 +42,7 @@ description: "Only in projects with a .nonllis/ directory. Runs requirements dis
 - 一次给出全部未决问题，`Q1` `Q2` `Q3` 连续编号；每题含决策点、为什么重要、候选项、每项代价。
 - **推荐项恒定排在第一位**并标 `(推荐)`——用户回 `all A` 即全部采纳。
 - 用户回 `Q1A Q2B` / `all A` 后，**先复述对应关系再执行**。
-- 门禁确认（是否 start / 是否提交）**不编号**，直接问“确认后我就执行”。
+- 门禁确认（是否批准 PRD 或范围变更）**不编号**，直接问“确认后我就执行”。
 - **建议不是默认值**：推荐项置首只是排序约定，不是预授权。用户没点头前当未定，不得按推荐项继续推进。
 - 不问流程问题（“要不要我继续调研”这类自己直接做）。
 - 需求与证据已经能回答一切时，不要硬造问题，直接进入第 7 步。

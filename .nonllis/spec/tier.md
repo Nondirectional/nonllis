@@ -46,7 +46,7 @@ max-lines: 140
 | 独立 `reviewer` 派发 | **不派**：主模型逐行复核 diff + 跑全量校验，结论进 journal | **命中阈值才派**（阈值表在 `skills/nonllis-check/SKILL.md`，含跨层 / 碰不变量 / 新增接口 / diff > 300 行 / 无测试覆盖） | 始终派独立只读评审。实现者修复、复测并交回复核 |
 | 切片 | — | 建议 | **强制**，每片 ≤45 分钟且自带验证命令 |
 
-提交形态**不在档位范围内**：档位只影响 design / reviewer / 切片，提交次数一律走 `workflow.md` 的 `### Gates` 与 `task.json` 的 `commit_plan`。`trivial` **仍是两笔**——`journal` 的 oid 可解析性要求工作提交与收尾提交分离（见 `commit-workflow.md`），trivial 省的是**往返**不是提交。
+所有档位都按 `workflow.md` 的 `### Gates` 执行。档位只影响 design、reviewer 和切片。工作提交按逻辑拆合，收尾单独提交以便 journal 引用实际工作提交 OID。
 
 **阈值是初值**（diff > 300 行）：靠 journal 里的 `dispatch: worker=N(~Xm) reviewer=N(~Ym)` 记录校准，没有数据前不要反复调。
 

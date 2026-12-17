@@ -151,7 +151,7 @@ nonllis/                               ← ~/Projects/nonllis，pi install ~/Pro
 }
 ```
 
-polyrepo 且有线时，`notes` 之后多一个可选键 `"line": "<line>"`（任务所在的线；平铺任务与单仓项目没有这个键，字节不变）。`line` 之后还有两个可选键 `"tier"` / `"tier_base"`（任务档位与基线，见 `.nonllis/spec/tier.md`）；旧 task.json 与从未 start 的任务没有这两个键，读取方一律等价 `normal`，**不迁移**。再往后是可选键 `"commit_plan"`（提交预授权，见 `.nonllis/spec/commit-workflow.md`）；缺省时归档不做笔数核对。
+polyrepo 且有线时，`notes` 之后多一个可选键 `"line": "<line>"`（任务所在的线；平铺任务与单仓项目没有这个键，字节不变）。`line` 之后还有两个可选键 `"tier"` / `"tier_base"`（任务档位与基线，见 `.nonllis/spec/tier.md`）；旧 task.json 与从未 start 的任务没有这两个键，读取方一律等价 `normal`，**不迁移**。历史 `commit_plan` 按未知字段原样保留，启动和归档均忽略其内容。
 
 | 字段 | 类型 | 写入时机 | 说明 |
 |---|---|---|---|
@@ -165,7 +165,6 @@ polyrepo 且有线时，`notes` 之后多一个可选键 `"line": "<line>"`（�
 | `notes` | string | 任意 | 自由备注 |
 | `tier` | `trivial` \| `normal` \| `large` | create（显式参数）/ start（推断） | 档位；只能升不能降（见 `spec/tier.md`） |
 | `tier_base` | 同上 | start | start 时定下的基线；`archive` 用它兜底拦降级 |
-| `commit_plan` | `{commits: 1..10, shape: string[]}` | start（显式 `commits` 参数） | 提交预授权，**`commits` 只数工作提交**（收尾提交在核对之后才产生）；`archive` 用它核对带 `Task: <name>` 的提交笔数，缺省不核对（见 `spec/commit-workflow.md`） |
 
 读盘时缺字段按默认值补齐（`notes`→`""`，其余 null），`status` 不在枚举内视为损坏。
 
@@ -309,9 +308,9 @@ parameters: Type.Object({
 | action | 行为 | 返回 `content[0].text` |
 |---|---|---|
 | `create` | 生成 `MM-DD-slug`；目录已存在 → 错误；写 task.json(status=planning) + prd.md 模板；写本会话指针 + 镜像。polyrepo 有线时落 `tasks/lines/<line>/` | `Created .nonllis/tasks/<name>`（有线时 `tasks/lines/<line>/<name>`）+ 下一步提示（brainstorm） |
-| `start` | 校验 prd 非空壳 → status=in_progress、branch（任务根在别的 checkout 时取 worktree 自己的分支，不拿本会话 checkout 的分支覆盖 `task.json.branch`）；**档位**（首次 start 推断或采纳显式 `tier`，写 `tier` + `tier_base`；已 in_progress 时只在显式传 `tier` 时升档，且不因收养而给旧 task.json 追加字段）；**提交预授权**（`commits=<n>` → `commit_plan`，已记录的笔数不可改）；写本会话指针。**收养**：status 已 `in_progress` 但本会话无指针 → 只写指针，返回 `Adopted <name>`（不覆写 task.json.branch；branch 不一致给 `Branch note:`；别人也持有 → `Note: also active in session <key8>`）。任务根在别的 checkout 时，普通 / 收养 / 幂等三条路径的返回文本都带 `Code root:` 行与绝对路径纪律说明 | `Started <name>` / `Adopted <name>`（档位已知时加 `Tier:` 行） |
+| `start` | 校验 prd 非空壳 → status=in_progress、branch（任务根在别的 checkout 时取 worktree 自己的分支，不拿本会话 checkout 的分支覆盖 `task.json.branch`）；**档位**（首次 start 推断或采纳显式 `tier`，写 `tier` + `tier_base`；已 in_progress 时只在显式传 `tier` 时升档，且不因收养而给旧 task.json 追加字段）；写本会话指针。**收养**：status 已 `in_progress` 但本会话无指针 → 只写指针，返回 `Adopted <name>`（不覆写 task.json.branch；branch 不一致给 `Branch note:`；别人也持有 → `Note: also active in session <key8>`）。任务根在别的 checkout 时，普通 / 收养 / 幂等三条路径的返回文本都带 `Code root:` 行与绝对路径纪律说明 | `Started <name>` / `Adopted <name>`（档位已知时加 `Tier:` 行） |
 | `finish` | 清本会话指针（写墓碑，防回退到镜像）；仅当指向 name 或省略 name | `Finished <name>` |
-| `archive` | **只在主 checkout**（`isWorktree` → 拒绝：给当前分支、主 checkout 路径，并用 `git ls-files` 区分「任务目录已提交/未提交」两种条件行）；**档位降级 → 拒绝且零写盘**；**未 squash 的 `wip:` 检查点 → 拒绝且零写盘**（要求 `git reset --soft` + 重新提交，禁用 `--amend`）；**`commit_plan` 与带 `Task: <name>` 的工作提交笔数核对**（`wip:` subject 不计入；不符 → 拒绝且零写盘，要求 `confirmCommits=true`；零匹配/查询失败 → 跳过并报告）；status=completed、completed_at；移入 `archive/YYYY-MM/`；清所有指向它的会话指针。目录只在某个 worktree → 提示先合流，不搬副本 | `Archived <name> → archive/YYYY-MM/<name>` |
+| `archive` | **只在主 checkout**（`isWorktree` → 拒绝：给当前分支、主 checkout 路径，并用 `git ls-files` 区分「任务目录已提交/未提交」两种条件行）；**档位降级 → 拒绝且零写盘**；**未 squash 的 `wip:` 检查点 → 拒绝且零写盘**；列出匹配 `Task: <name>` 的工作提交数量、OID 和标题，无匹配、查询部分或全部失败分别说明，均不按数量拦截；status=completed、completed_at；移入 `archive/YYYY-MM/`；清所有指向它的会话指针。目录只在某个 worktree → 提示先合流，不搬副本 | `Archived <name> → archive/YYYY-MM/<name>` |
 | `list` | 扫本 checkout `tasks/`，按 created_at 倒序；标 `*`（本会话）/`(session <key8>)`；有 linked worktree 时追加 `Worktrees:` 段 | 每行 `<name>  <status>  <title>` |
 | `current` | 读本会话指针 → 读 task.json | `<name> (<status>) <title>` 或 `No active task` |
 | `status` | doctor：`checkouts:` / `tasks:` / `pointers:` / `anomalies:` 四段（双副本分叉、未跟踪、in_progress 无指针、指针目标缺失、目录不在任何分支历史）；采集失败降级为 `warning:` 行 | 见任务 design.md §4.4 |
@@ -451,7 +450,7 @@ parameters: Type.Object({
   - `@@@auto:active-documents`：`| File | Lines | Status |` 表，按文件号倒序
   - `@@@auto:session-history`：`| # | Date | Title | Commits | Branch |` 表，**新条目插在表头之后**（最新在上）
 - Session 号 = max(index.md 历史表最大号, 所有 journal 文件里 `## Session N` 的最大值) + 1。取两者最大是为了 index 被人为回滚时不写出重复的 Session 号（review-v0.1 D6）。
-- 不做 auto-commit（D5）：簿记文件由 `/nonllis-finish` 执行收尾提交时一并纳入（范围已在 commit 门禁批准）。
+- 不做 auto-commit（D5）：簿记文件由 `/nonllis-finish` 执行收尾提交时一并纳入（范围已随 PRD 批准）。
 
 ## 5. Git 查询（`git.ts`）
 
@@ -486,16 +485,16 @@ parameters: Type.Object({
 
 Plan     → create task → write prd.md (+ design.md if needed) → user approves → start
 Execute  → implement and validate → self-check (trivial or below threshold) or independent read-only review (normal threshold hit or large) → implementer fixes and retests → repeat required review until clean → spec deposits (nonllis-update-spec)
-Finish   → commit plan pre-authorized at prd approval (work, then close-out) → commit the work → merge in the main checkout (`nonllis_worktree merge` when worktree.json exists, else `git merge --no-ff`) → archive + journal there → commit the close-out → `nonllis_worktree down` once the worktree is retired
+Finish   → commit the work → merge in the main checkout (`nonllis_worktree merge` when worktree.json exists, else `git merge --no-ff`) → archive + journal there → commit the close-out → `nonllis_worktree down` once the worktree is retired
 
 ### Gates
 
 - **start gate**: `nonllis_task start` only after the user has read and approved `prd.md`.
-- **commit gate**: the gate opens **at prd approval, not after implementation** — when the user approves `prd.md`, agree the number of **work** commits too and pass it to `nonllis_task start` as `commits=<n>`; it lands in `task.json` as `commit_plan` (the close-out commit is not counted — `archive` runs before it). After implementation, show the batch plan once and execute it; do not ask a second time.
-  - Shape: commit 1 "work" (implementation + `prd.md` / `design.md` / `research/` + spec deposits written before the gate), commit 2 "close-out" (archive move + journal + workspace index, message `chore(task): <name> 归档与 journal`). A third `docs(spec)` commit only when the deposits are unrelated to the implementation.
-  - **Every work commit body carries a line `Task: <task-dir-name>`.** `archive` counts those lines against `commit_plan`: mismatch → one explicit `confirmCommits=true`; zero matches (legacy tasks without the line) → check skipped with a note, never a hard failure.
-  - `archive` runs after work commits. If blocked, resolve the mismatch before the close-out commit.
-  - **Checkpoints are allowed but must be squashed.** A commit whose subject starts with `wip:` is a throwaway checkpoint on a task branch: it must carry the same `Task: <name>` line so `archive` can see it, it is excluded from the `commit_plan` count, and `archive` refuses while any remain. Squash with `git reset --soft` + one commit — never `--amend`. Never `push`.
+- **Local commits**: PRD approval authorizes necessary local commits within scope. Get approval for scope changes. Stage only task paths and show the intended changes before committing.
+  - Default to one work commit for implementation, task artifacts and related spec updates. Combine coupled changes, split independently reversible changes or add follow-up fixes as needed. Recheck changes and repeat required reviews. No count approval is needed.
+  - **Every work commit body carries a line `Task: <task-dir-name>`.** `archive` reports matching work commits and flags incomplete queries. Verify the actual work OIDs for `journal`.
+  - Keep the close-out commit separate (archive move, journal and workspace index, message `chore(task): <name> 归档与 journal`).
+  - **Checkpoints**: mark them `wip:` and include the same `Task: <name>` line. Squash before merging or archiving. Remaining checkpoints block archive. Never amend or push.
 
 ### Task tiers
 
@@ -511,7 +510,7 @@ Finish   → commit plan pre-authorized at prd approval (work, then close-out) �
 - **注入**：state 段的 `Tier:` 行只在 `task.json` 真的带该字段时出现；旧任务不迁移，缺省按 normal。
 - **「碰不变量」白名单**：`pointers.ts` 指针读写、`context.ts` 注入段构造、`makeExecFn` 适配器、`worktree.ts` 路径解析。
 
-- **提交形态不在档位范围内**：档位只影响 `design.md` / reviewer / 切片，提交笔数一律按 `### Gates` 与 `commit_plan` 执行。`trivial` **仍是两笔**——`journal` 的 `commits` 要求 oid 可解析，而承载 journal 的提交无法引用自己的 oid，单笔与这条契约直接冲突（`12-14-batch-gates` 的结论）。trivial 省的是**往返**，不是提交。
+- **所有档位采用同一提交规则**。工作提交按逻辑拆合，收尾独立，便于 `journal` 引用已落地的工作提交 OID。
 ### Task-creation rule
 
 For new work that modifies project files, call `nonllis_task create` first. For questions, read-only exploration, or when the user says no task, skip it.
@@ -535,7 +534,7 @@ No active task. For an explicit handoff, verify the named task and PRD before st
 Planning only. The main session writes task artifacts. No product edits.
 Use nonllis-brainstorm for open questions. When delegating via acp_delegate, use read-only `researcher` for facts, `planner` for steps or `oracle` for trade-offs. Save reports in research/ yourself as needed.
 `trivial`: PRD Goal, Requirements and Acceptance Criteria only. Otherwise add design.md for a new interface, data structure change or trade-off across ≥3 modules. For `large`, slice ## Plan into ≤45-minute units with verification commands.
-Show the PRD and ask for approval of the PRD and work commit count before nonllis_task start (pass commits, excluding close-out).
+Show the PRD and get approval before nonllis_task start. Approval covers necessary local commits within scope.
 [/workflow-state:planning]
 
 [workflow-state:in_progress]
@@ -545,8 +544,8 @@ Load nonllis-before-dev first. For independent implementation slices you may dis
 - `normal` (default if Tier is missing): require independent read-only `reviewer` for ≥2 top-level directories, invariants, new public interfaces/tool signatures, diff > 300 lines or no added test coverage. Otherwise self-check as above.
 - `large`: verify each ≤45-minute Plan slice. Always require independent read-only `reviewer`. Only raise tiers.
 Send boundary, changed files and command results. Reviewers report only. Implementers fix, retest and resubmit. Missing, failed or cancelled reviews stay pending and block commits.
-Squash all `wip:` checkpoints (allowed on any branch with `Task: <name>`, excluded from commit_plan) via `git reset --soft` before final work commits. Never amend or push.
-After checks pass, run nonllis-update-spec and execute the pre-authorized work plan once (implementation, task artifacts and spec deposits, body `Task: <name>`). Use absolute code roots. Merge worktrees in main via nonllis_worktree merge or git merge --no-ff without worktree.json. Run /nonllis-finish in main for archive, journal and close-out commit.
+Squash all `wip:` checkpoints (allowed on any branch with `Task: <name>`) before merge or archive. Never amend or push.
+After checks pass, run nonllis-update-spec. Default to one work commit, split by logical change or add fixes as needed. Include `Task: <name>` in each body. Get approval for scope changes. Use absolute code roots. Merge worktrees in main via nonllis_worktree merge or git merge --no-ff without worktree.json. Run /nonllis-finish in main for archive, journal and close-out commit.
 [/workflow-state:in_progress]
 ```
 
@@ -557,7 +556,7 @@ After checks pass, run nonllis-update-spec and execute the pre-authorized work p
 所有 description 以 "Only in projects with a `.nonllis/` directory." 开头（PRD 验收 9）。
 
 ### nonllis-brainstorm
-批量询问独立决策；能从代码/配置/文档查到的不要问用户；每次回答后立即更新 `prd.md`；满足 design.md 触发条件时写 design.md；主会话取得 PRD 和工作提交笔数批准后调用 `nonllis_task start`。按需派只读 `researcher`、`planner`、`oracle`，主会话按需写入 `research/`。禁止在 planning 阶段改产品代码。
+批量询问独立决策；能从代码/配置/文档查到的不要问用户；每次回答后立即更新 `prd.md`；满足 design.md 触发条件时写 design.md；主会话取得 PRD 批准后调用 `nonllis_task start`。按需派只读 `researcher`、`planner`、`oracle`，主会话按需写入 `research/`。禁止在 planning 阶段改产品代码。
 
 ### nonllis-before-dev
 读 `prd.md` → `design.md`（若有）→ 按将要改动的文件路由 `.nonllis/spec/*`（各 spec front matter 的 `applies-to`；`index.md` 是路由表，**不全量读**）。非平凡任务（跨多文件/跨层/改公共接口）先写下变更边界：行为差距、改动文件及理由、明确不做什么。主会话给 `worker` 独占的写入清单，要求返回验证命令和结果。
@@ -576,9 +575,9 @@ After checks pass, run nonllis-update-spec and execute the pre-authorized work p
 | `nonllis-init.md` | 初始化 | 调用 `nonllis_init` 工具（模型可自主调用）；列出生成文件；提示下一步用 `/nonllis-status` 确认 |
 | `nonllis-start.md` | 手动恢复上下文 | 核实本会话指针和实际任务目录 → task.json → prd/design → spec/index.md；汇报 Status / Task / Artifacts / Next；按 workflow.md 当前状态块行动 |
 | `nonllis-status.md` | 查看状态 | 调 `nonllis_task current` + `list`；读 journal 最新一条；数 `.nonllis/spec/` 下除 `index.md` 外的文件数（只报数量）；汇报 |
-| `nonllis-finish.md` | 收尾 | ① 前置校验：自检或必需的独立评审已通过，工作提交已落地（本任务文件未提交 → 停下回报，回 commit 门禁，本步不 commit）+ spec 兜底（仅门禁后才补写的归入收尾提交）② `nonllis_task archive` ③ `nonllis_journal`（title / commits = 工作提交 oid / summary / decisions，含派发、自检或评审结论与复验结果）④ 收尾提交（archive 移动 + journal + workspace index + 本轮兜底 spec，消息 `chore(task): <name> 归档与 journal`）⑤ 汇报归档路径与 journal 条目位置 |
+| `nonllis-finish.md` | 收尾 | ① 前置校验：自检或必需的独立评审已通过，工作提交已落地（本任务文件未提交时返回实现阶段）+ spec 兜底（仅工作提交后才补写的归入收尾提交）② `nonllis_task archive` ③ `nonllis_journal`（title / commits = 工作提交 oid / summary / decisions，含派发、自检或评审结论与复验结果）④ 收尾提交（archive 移动 + journal + workspace index + 本轮兜底 spec，消息 `chore(task): <name> 归档与 journal`）⑤ 汇报归档路径与 journal 条目位置 |
 
-`nonllis-finish.md` 只执行**已批准的收尾提交**；工作提交在 commit 门禁完成，finish 不在校验步提交。默认一个任务两次提交（工作 + 收尾）、门禁一次性批准：门禁前写完的 spec 随工作提交，仅门禁后兜底补写才随收尾提交。两者可以在同一轮连续发生。
+`nonllis-finish.md` 只执行收尾提交。PRD 批准后，范围内的工作默认一次提交，允许按逻辑拆合和追加修复。相关 spec 随工作提交，仅事后补写的内容随收尾提交。
 
 ## 9. 错误处理矩阵
 

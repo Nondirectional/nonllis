@@ -106,8 +106,7 @@ const RECORD_SEP = "\u001e";
  *
  * 归属判定是**精确行匹配，不是子串匹配**：任务名只禁 `/ \ \0`（`task-name.ts`），
  * 所以 `12-11-fix-exec` 是 `12-11-fix-exec-cwd-override` 的合法前缀。用 `--grep` 直接当归属依据，
- * 会让归档任务 A 时命中任务 B 的提交——而 `archive` 的守卫是硬拦截，错误文案又引导人
- * `reset --soft`，那会重写 B 的工作提交。所以 `--grep` 只当**预筛**，最终由正文逐行精确比对。
+ * 会让任务 B 的检查点阻止任务 A 归档。所以 `--grep` 只当预筛，最终由正文逐行精确比对。
  */
 function parseTaskCommitLog(stdout: string, task: string): TaskCommit[] {
   const trailer = `Task: ${task}`;
@@ -134,7 +133,7 @@ function parseTaskCommitLog(stdout: string, task: string): TaskCommit[] {
 /**
  * 跑一次归属查询：`refArgs` 是扫描范围（`[]` = 当前 HEAD；`["--all"]` = 全部 ref）。
  * 返回 `null` = 查询失败（非 git / 超时）；`[]` = 查到了但一条也不属于本任务。两者严格区分——
- * `archive` 据此决定是「跳过核对并如实报告」还是「按 0 笔判定」。
+ * `archive` 据此区分清单不完整与零匹配。
  */
 async function queryTaskCommits(
   exec: ExecFn,
@@ -180,8 +179,7 @@ export async function taskCommitsFor(
  * 为什么成员仓需要它（背景见 `spec/commit-workflow.md` §任务归属）：polyrepo 的 `ws.repos` 是按
  * **会话线**算出的「代码落点」视图——未定线会话（纪律根开会话）拿到的是主检出，而主检出常常是
  * detached 在某个旧提交上，线分支 `DMS/<LINE>/main` 上的实现提交从它的 HEAD 不可达。
- * 于是归档线任务时笔数核对只数到根仓那一笔（误报 mismatch），线分支上没 squash 的 `wip:`
- * 检查点也看不见（守卫被静默绕过，比误报更糟）。
+ * 只看主检出会漏报线分支上的工作提交和未整理的检查点。
  *
  * 所有线检出是成员仓的 linked worktree，共享同一个对象库，只是 HEAD 不同——所以在主检出
  * 跑 `--all` 一次就覆盖全部线分支与 `wt/*` 任务树分支，不必也不该按检出逐个枚举。
@@ -204,8 +202,7 @@ export const WIP_PREFIX = "wip:";
 /**
  * 是否是未整理的检查点提交。
  *
- * 容忍全角冒号与空格（`wip：` / `wip 半成品`）：中文输入法下 `wip：` 是高频笔误，
- * 漏识别会让它静默变成"工作提交"，顺手把 `commit_plan` 的笔数核对撑爆。
+ * 兼容中文输入法的全角冒号和冒号前的空格，仍要求冒号以免误伤普通标题。
  */
 export function isWipSubject(subject: string): boolean {
   return /^wip\s*[:：]/i.test(subject);
@@ -214,8 +211,7 @@ export function isWipSubject(subject: string): boolean {
 /**
  * 把归属本任务的提交分成「工作提交」与「检查点」。
  *
- * 为什么要分：`wip:` 是可丢弃的中间落盘，不是契约里的"那一笔工作提交"；
- * 不排除的话，每做一次检查点就把 `commit_plan` 的核对撑爆一次。
+ * 检查点会阻止归档，只有工作提交进入供 journal 核对的清单。
  */
 export function classifyTaskCommits(commits: readonly TaskCommit[]): {
   work: TaskCommit[];
