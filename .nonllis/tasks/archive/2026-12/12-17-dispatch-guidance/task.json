@@ -1,9 +1,9 @@
 {
   "name": "12-17-dispatch-guidance",
   "title": "统一 Pi 与 Codex 主会话的子代理调度指引",
-  "status": "in_progress",
+  "status": "completed",
   "created_at": "2026-12-17",
-  "completed_at": null,
+  "completed_at": "2026-12-17",
   "branch": "main",
   "parent": null,
   "notes": "",

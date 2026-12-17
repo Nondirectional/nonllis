@@ -8,7 +8,7 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-1.md`
-- **Total Sessions**: 28
+- **Total Sessions**: 29
 - **Last Active**: 2026-12-17
 <!-- @@@/auto:current-status -->
 
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-1.md` | ~1181 | Active |
+| `journal-1.md` | ~1215 | Active |
 <!-- @@@/auto:active-documents -->
 
 ---
@@ -29,6 +29,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 29 | 2026-12-17 | 统一主会话调度策略并发布 nonllis 0.2.2 | `a3aa253` | `main` |
 | 28 | 2026-12-17 | 统一五角色提示词并发布 nonllis 0.2.1 | `1756649` | `main` |
 | 27 | 2026-12-17 | Codex 和 Pi 的子代理模型选择器 | `95299a9` | `main` |
 | 26 | 2026-12-17 | 并行窗口：借来的 active 指针不能当成自己的当前任务 | - | `main` |

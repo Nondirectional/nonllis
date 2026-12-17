@@ -1179,3 +1179,37 @@ nonllis 0.2.0 提供共享五角色、双宿主派发、分层模型偏好和可
 ### Status
 
 [OK] **Completed**
+
+
+## Session 29: 统一主会话调度策略并发布 nonllis 0.2.2
+<!-- nonllis:session 29 -->
+
+**Date**: 2026-12-17
+**Task**: 12-17-dispatch-guidance
+**Branch**: `main`
+
+### Summary
+
+Pi 和 Codex 共用主会话调度指引，隔离原生子线程 Hook，已发布 npm 并核对 latest 与安装结果。
+
+### Decisions
+
+- Pi 通过系统提示和工具指引注入，Codex 通过 SessionStart 和首次初始化提供。子线程 Hook 在记录轮次前返回。
+- 独立只读评审、修正后复审及发布前复审通过。统一 wait 与完成通知的读取说明，明确外部初始化后完整指引的加载时机。
+- dispatch: worker=0 reviewer=3(~3m)
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `a3aa253` | feat(delegate): 统一 Pi 和 Codex 主会话调度指引并隔离子线程 Hook，发布 0.2.2 |
+
+### Testing
+
+- [OK] npm run typecheck、npm run build、npm test 全部通过，702 项单测。
+- [OK] test:pi、test:codex 及 install 模式、test:delegate、test:install 通过。
+- [OK] npm 发布预演的 84 个文件与清单一致。暂存区单独重建包与发布包一致。公共 latest 为 0.2.2，SHA-512 匹配，空缓存安装成功，nonllis --version 输出 0.2.2。
+
+### Status
+
+[OK] **Completed**
