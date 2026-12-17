@@ -21,7 +21,7 @@ const tools: Tool[] = toolDefinitions.map(({ name, description, inputSchema }) =
 }));
 
 export function createServer(host: Host) {
-  const server = new Server({ name: "nonllis", version: "0.2.2" }, { capabilities: { tools: {} } });
+  const server = new Server({ name: "nonllis", version: "0.2.3" }, { capabilities: { tools: {} } });
   server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools }));
   server.setRequestHandler(CallToolRequestSchema, async ({ params }, { signal }) => {
     try {
