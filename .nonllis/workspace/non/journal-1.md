@@ -1145,3 +1145,37 @@ nonllis 0.2.0 提供共享五角色、双宿主派发、分层模型偏好和可
 ### Status
 
 [OK] **Completed**
+
+
+## Session 28: 统一五角色提示词并发布 nonllis 0.2.1
+<!-- nonllis:session 28 -->
+
+**Date**: 2026-12-17
+**Task**: 12-17-delegate-role-prompts
+**Branch**: `main`
+
+### Summary
+
+重构五个角色及共享守则，Pi 新建模型偏好跟随包内提示词，保留定制内容，已发布并验证 npm latest。
+
+### Decisions
+
+- 四种分工完成状态与验收结论分开。Pi 仅以完整引用标记选择包内正文。
+- 独立评审和版本复审均通过。补充五角色职责断言并在隔离副本验证角色错位会触发失败。
+- dispatch: worker=0 reviewer=2(~2m)
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `1756649` | feat(delegate): 重构五角色提示词并让 Pi 模型偏好跟随内置模板，发布 0.2.1 |
+
+### Testing
+
+- [OK] npm run typecheck、npm run build、npm test（699 项）通过。
+- [OK] test:install、test:pi、test:delegate、test:codex 均通过。
+- [OK] 发布包 83 个文件与清单一致，暂存区重建、线上下载包逐字节相同。npm latest 指向 0.2.1，空缓存安装后 nonllis --version 返回 0.2.1。
+
+### Status
+
+[OK] **Completed**
