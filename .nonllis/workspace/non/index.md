@@ -8,7 +8,7 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-1.md`
-- **Total Sessions**: 26
+- **Total Sessions**: 27
 - **Last Active**: 2026-12-17
 <!-- @@@/auto:current-status -->
 
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-1.md` | ~1116 | Active |
+| `journal-1.md` | ~1147 | Active |
 <!-- @@@/auto:active-documents -->
 
 ---
@@ -29,6 +29,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 27 | 2026-12-17 | Codex 和 Pi 的子代理模型选择器 | `95299a9` | `main` |
 | 26 | 2026-12-17 | 并行窗口：借来的 active 指针不能当成自己的当前任务 | - | `main` |
 | 25 | 2026-12-17 | 将 nonllis 安装、项目初始化与 submodel 配置统一为 CLI 命令 | `1ac5c7598f6a32cd2f67542ee56157ffab32a336` | `main` |
 | 24 | 2026-12-17 | 将 Pi 和 Codex 子代理派发与模型管理整合进 nonllis | `96f0747` | `main` |

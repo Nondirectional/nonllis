@@ -1114,3 +1114,34 @@ nonllis 0.2.0 提供共享五角色、双宿主派发、分层模型偏好和可
 ### Status
 
 [OK] **Completed**
+
+
+## Session 27: Codex 和 Pi 的子代理模型选择器
+<!-- nonllis:session 27 -->
+
+**Date**: 2026-12-17
+**Task**: 12-17-submodel-picker
+**Branch**: `main`
+
+### Summary
+
+独立 CLI 从本地目录和角色快照列出模型，支持搜索、当前标记与手动回退。
+
+### Decisions
+
+- dispatch: 独立评审后过滤与思考等级冲突的 ID，复审通过。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `95299a9` | feat(cli): 为 Codex 和 Pi 提供可搜索的子代理模型列表 |
+
+### Testing
+
+- [OK] typecheck、build、693 项测试和 test:install 通过
+- [OK] 隔离 HOME 伪终端双端搜索、保存与读回通过
+
+### Status
+
+[OK] **Completed**
