@@ -1213,3 +1213,38 @@ Pi 和 Codex 共用主会话调度指引，隔离原生子线程 Hook，已发�
 ### Status
 
 [OK] **Completed**
+
+
+## Session 30: 按任务范围授权本地提交，取消工作提交笔数门禁
+<!-- nonllis:session 30 -->
+
+**Date**: 2026-12-17
+**Task**: 12-17-flexible-commits
+**Branch**: `feat/flexible-commits`
+
+### Summary
+
+PRD 批准覆盖范围内必要的本地提交，归档列出实际工作提交并保留检查点守卫，工作树已合入 main。
+
+### Decisions
+
+- 工作提交默认一次，按逻辑拆合或追加修复，收尾独立。旧 commit_plan 按未知字段保留。查询部分失败与零匹配分开报告。
+- dispatch: worker=2(~3m/~5m) reviewer=1(~2m)。Jason 负责提示与技能，Beauvoir 负责任务和归属测试，Pascal 独立只读评审通过。集成时更新了规范路由与 Codex 流程断言，复验通过。
+- 本次仍由会话已加载的旧工具按 1/1 归档。新工具行为已通过隔离构建和真实 CLI 检验，未发布或更改全局安装。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `39a9b9e` | feat(task): 按 PRD 范围授权本地提交，归档列出实际工作提交 |
+
+### Testing
+
+- [OK] git diff --check、npm run typecheck、npm test 通过，34 文件 684 项。
+- [OK] npm run build、npm run test:codex -- install、npm run test:codex 通过，验证双工作提交的归档及 journal OID。
+- [OK] npm run test:pi 通过（348 项自检及真实进程），npm run test:install、npm run test:delegate 通过。
+- [OK] 89d88fb 合入 main 后的文件树与工作提交一致。
+
+### Status
+
+[OK] **Completed**

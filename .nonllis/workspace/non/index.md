@@ -8,7 +8,7 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-1.md`
-- **Total Sessions**: 29
+- **Total Sessions**: 30
 - **Last Active**: 2026-12-17
 <!-- @@@/auto:current-status -->
 
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-1.md` | ~1215 | Active |
+| `journal-1.md` | ~1250 | Active |
 <!-- @@@/auto:active-documents -->
 
 ---
@@ -29,6 +29,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 30 | 2026-12-17 | 按任务范围授权本地提交，取消工作提交笔数门禁 | `39a9b9e` | `feat/flexible-commits` |
 | 29 | 2026-12-17 | 统一主会话调度策略并发布 nonllis 0.2.2 | `a3aa253` | `main` |
 | 28 | 2026-12-17 | 统一五角色提示词并发布 nonllis 0.2.1 | `1756649` | `main` |
 | 27 | 2026-12-17 | Codex 和 Pi 的子代理模型选择器 | `95299a9` | `main` |
