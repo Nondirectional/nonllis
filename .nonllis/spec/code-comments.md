@@ -1,7 +1,6 @@
 ---
 applies-to:
   - extensions/nonllis/atomic.ts
-  - extensions/nonllis/commit-plan.ts
   - extensions/nonllis/context.ts
   - extensions/nonllis/git.ts
   - extensions/nonllis/journal.ts

@@ -7,6 +7,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { realpath } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { createHash } from "node:crypto";
 import { join, resolve } from "node:path";
@@ -1660,9 +1661,9 @@ describe.skipIf(spawnSync("git", ["--version"]).status !== 0)("polyrepo：未定
     if (status.ok) expect(status.text).toContain(expectedAnomaly);
   });
 
-  // 任务 12-14-polyrepo-archive-scan-all-refs：成员仓的归属扫描改按全部 ref。
+  // 成员仓的归属扫描按全部 ref。
   // 现场：用户在纪律根开会话收尾 yt 线任务，主检出 detached 在旧提交，实现提交在线分支上，
-  // 从主检出 HEAD 不可达 → 只数到根仓那一笔（误报 mismatch），线分支上的 wip: 也看不见。
+  // 从主检出 HEAD 不可达 → 漏列成员仓的工作提交，线分支上的 wip: 也看不见。
   /** 在线检出（成员仓的 linked worktree）里提交一个新文件，正文带给定归属行。 */
   async function commitOnLineRepo(fx: Fx, line: "yt" | "hy", file: string, subject: string, body: string): Promise<void> {
     const cwd = fx.lineRepo(line, "backend");
@@ -1672,25 +1673,24 @@ describe.skipIf(spawnSync("git", ["--version"]).status !== 0)("polyrepo：未定
     await fx.git(["commit", "-q", "-m", `${subject}\n\n${body}\n`], cwd);
   }
 
-  /** 造一个带 commit_plan 的 yt 线 in_progress 任务 + 一个持有它的未定线会话。 */
-  async function plannedLineTask(
+  /** 造一个 yt 线 in_progress 任务 + 一个持有它的未定线会话。 */
+  async function startedLineTask(
     fx: Fx,
     pkg: string,
-    commits: number,
     slug: string,
   ): Promise<{ name: string; ws: Workspace }> {
     const name = `12-14-scan-${slug}`;
     const dir = makeLineTask(fx, "yt", name, "planning");
     fillPrd(dir);
     const ws = unboundWs(fx);
-    const started = await runTaskActionRaw({ action: "start", name, commits }, ws, pkg, fx.exec);
+    const started = await runTaskActionRaw({ action: "start", name }, ws, pkg, fx.exec);
     expect(started.ok).toBe(true);
     return { name, ws };
   }
 
-  it("B1 归档笔数核对：实现提交只在线分支上（主检出 HEAD 不可达）→ 未定线会话数得到，confirmed", async () => {
+  it("B1 归档报告实际工作提交：实现提交只在线分支上（主检出 HEAD 不可达）→ 未定线会话也能列出", async () => {
     const { fx, pkg } = fixture();
-    const { name, ws } = await plannedLineTask(fx, pkg, 1, "b1");
+    const { name, ws } = await startedLineTask(fx, pkg, "b1");
     // 主检出 backend 停在 init 提交（夹具默认），线分支 DMS/YT/main 从 main 分出后各走各的：
     // 这笔提交从主检出 HEAD 不可达，正是现场形态
     await commitOnLineRepo(fx, "yt", "impl.txt", "fix(dms): 线上实现", `Task: ${name}`);
@@ -1703,12 +1703,16 @@ describe.skipIf(spawnSync("git", ["--version"]).status !== 0)("polyrepo：未定
 
     const archived = await runTaskActionRaw({ action: "archive", name }, ws, pkg, fx.exec);
     expect(archived.ok).toBe(true);
-    if (archived.ok) expect(archived.text).toContain("Commit plan: 1/1 (confirmed)");
+    if (archived.ok) {
+      expect(archived.text).toContain("Work commits: 1");
+      expect(archived.text).toMatch(/  [0-9a-f]+ fix\(dms\): 线上实现/);
+      expect(archived.text).not.toContain("(partial; some git queries failed)");
+    }
   });
 
   it("B2 wip 守卫：线分支上未 squash 的 wip: → 未定线会话照样拦下且零写盘", async () => {
     const { fx, pkg } = fixture();
-    const { name, ws } = await plannedLineTask(fx, pkg, 1, "b2");
+    const { name, ws } = await startedLineTask(fx, pkg, "b2");
     await commitOnLineRepo(fx, "yt", "impl.txt", "fix(dms): 线上实现", `Task: ${name}`);
     await commitOnLineRepo(fx, "yt", "half.txt", "wip: 检查点", `Task: ${name}`);
     const dir = join(fx.platform, ".nonllis", "tasks", "lines", "yt", name);
@@ -1726,16 +1730,42 @@ describe.skipIf(spawnSync("git", ["--version"]).status !== 0)("polyrepo：未定
     expect(existsSync(join(fx.platform, ".nonllis", "tasks", "archive"))).toBe(false);
   });
 
-  it("B3 mismatch 文案的复核命令带 --all（照抄就能看到线分支上那一笔）", async () => {
+  it("B3 部分查询失败：列出已查到的提交，标注 partial 与检查点不完整", async () => {
     const { fx, pkg } = fixture();
-    const { name, ws } = await plannedLineTask(fx, pkg, 2, "b3");
+    const { name, ws } = await startedLineTask(fx, pkg, "b3");
     await commitOnLineRepo(fx, "yt", "impl.txt", "fix(dms): 线上实现", `Task: ${name}`);
-    const archived = await runTaskActionRaw({ action: "archive", name }, ws, pkg, fx.exec);
-    expect(archived.ok).toBe(false);
-    if (!archived.ok) {
-      expect(archived.error).toContain("planned 2, found 1");
-      expect(archived.error).toContain("git log --all --fixed-strings --grep=");
+    const dir = join(fx.platform, ".nonllis", "tasks", "lines", "yt", name);
+    // frontend 与本任务无关：让它查询失败，backend 按 --all 仍能查到线分支上的实现提交。
+    const failedRepo = fx.frontend;
+    const queriedRepos: string[] = [];
+    const partialExec: ExecFn = async (command, args, options) => {
+      if (command === "git" && args[0] === "log") {
+        queriedRepos.push(options?.cwd ?? "");
+      }
+      if (
+        command === "git" &&
+        args[0] === "log" &&
+        options?.cwd !== undefined &&
+        (await realpath(options.cwd)) === (await realpath(failedRepo))
+      ) {
+        return { stdout: "", stderr: "not a repo", code: 128, killed: false };
+      }
+      return fx.exec(command, args, options);
+    };
+
+    const archived = await runTaskActionRaw({ action: "archive", name }, ws, pkg, partialExec);
+    expect(queriedRepos).toEqual([canonicalPath(fx.platform), canonicalPath(fx.backend), canonicalPath(fx.frontend)]);
+    // 未定线会话的主检出看不到线分支，但成员仓按 --all 扫全部 ref 仍能查到这笔提交。
+    const oid = (await fx.exec("git", ["rev-parse", "DMS/YT/main"], { cwd: fx.backend })).stdout.trim();
+    expect(archived.ok).toBe(true);
+    if (archived.ok) {
+      expect(archived.text).toContain(`Work commits: 1 (partial; some git queries failed).`);
+      expect(archived.text).toContain(`  ${oid} fix(dms): 线上实现`);
+      expect(archived.text).toContain("Checkpoint check: incomplete (some git queries failed).");
+      expect(archived.text).not.toContain("Checkpoint check: skipped");
+      expect(archived.text).not.toContain("Work commits: unknown");
     }
+    expect(existsSync(dir)).toBe(false);
   });
 
   it("create 查重范围扩大：显式 slug 撞上线目录里的同名 → conflict 报错，平铺不落同名目录", async () => {
@@ -2212,7 +2242,17 @@ describe("任务档位（tier，任务 12-14-tier-task-flow）", () => {
   });
 });
 
-describe("提交计划（commit_plan，任务 12-14-batch-gates）", () => {
+async function startedTask(s: { root: string; packageRoot: string }): Promise<string> {
+  const created = await runTaskAction({ action: "create", title: "demo" }, s.root, s.packageRoot, notGitExec);
+  expect(created.ok).toBe(true);
+  const name = readActiveTask(s.root)!.name;
+  fillPrd(s.root, name);
+  const started = await runTaskAction({ action: "start", name }, s.root, s.packageRoot, notGitExec);
+  expect(started.ok).toBe(true);
+  return name;
+}
+
+describe("归档工作提交报告", () => {
   /** 拼 `git log --format=%H\x1f%s\x1f%B\x1e` 的真实输出。 */
   function logRecords(records: Array<{ oid: string; subject: string; task: string }>): string {
     return records
@@ -2220,171 +2260,144 @@ describe("提交计划（commit_plan，任务 12-14-batch-gates）", () => {
       .join("");
   }
 
-  /** git exec：rev-parse 给分支，log 按 map 回「带归属行的工作提交」。未登记的 key = 0 条。 */
-  function planExec(counts: Record<string, number>): ExecFn {
+  /** git exec：rev-parse 给分支，log 回指定记录。 */
+  function reportExec(
+    records: Array<{ oid: string; subject: string; task: string }>,
+  ): ExecFn {
     return async (_cmd, args) => {
       if (args[0] === "rev-parse") {
         return { stdout: "main\n", stderr: "", code: 0, killed: false };
       }
       if (args[0] === "log") {
-        const grep = args.find((arg) => arg.startsWith("--grep=Task: "));
-        const task = grep === undefined ? "" : grep.slice("--grep=Task: ".length);
-        const n = counts[task] ?? 0;
-        const out = logRecords(
-          Array.from({ length: n }, (_v, i) => ({ oid: `oid${i}`, subject: `feat(task): 工作提交 ${i}`, task })),
-        );
-        return { stdout: out, stderr: "", code: 0, killed: false };
+        return { stdout: logRecords(records), stderr: "", code: 0, killed: false };
       }
       return { stdout: "", stderr: "", code: 128, killed: false };
     };
   }
 
-  async function startedTask(
-    s: { root: string; packageRoot: string },
-    commits?: number,
-  ): Promise<string> {
-    const created = await runTaskAction({ action: "create", title: "demo" }, s.root, s.packageRoot, notGitExec);
-    expect(created.ok).toBe(true);
-    const name = readActiveTask(s.root)!.name;
-    fillPrd(s.root, name);
-    const started = await runTaskAction(
-      { action: "start", name, ...(commits === undefined ? {} : { commits }) },
-      s.root,
-      s.packageRoot,
-      notGitExec,
-    );
-    expect(started.ok).toBe(true);
-    return name;
-  }
-
-  it("start 传 commits → 落盘 commits + shape", async () => {
-    const s = makeRoot();
-    cleanedDirs.push(s.root, s.packageRoot);
-    const name = await startedTask(s, 2);
-    const plan = readTask(s.root, name).commit_plan;
-    // commits 只数工作提交；shape 里不会出现 close-out（archive 在它之前执行）
-    expect(plan).toEqual({ commits: 2, shape: ["work", "extra"] });
-  });
-
-  it("start 不传 commits → 不写计划（旧行为）", async () => {
+  it("新任务：start 不写提交计划，归档列出实际工作提交及完整 oid", async () => {
     const s = makeRoot();
     cleanedDirs.push(s.root, s.packageRoot);
     const name = await startedTask(s);
-    expect(readTask(s.root, name).commit_plan).toBeUndefined();
-  });
+    expect(Object.keys(readTask(s.root, name))).not.toContain("commit_plan");
+    expect(JSON.parse(readFileSync(taskJsonFile(s.root, name), "utf8"))).not.toHaveProperty("commit_plan");
 
-  it("start 传非法笔数 → 报错且不写盘", async () => {
-    const s = makeRoot();
-    cleanedDirs.push(s.root, s.packageRoot);
-    const created = await runTaskAction({ action: "create", title: "demo" }, s.root, s.packageRoot, notGitExec);
-    expect(created.ok).toBe(true);
-    const name = readActiveTask(s.root)!.name;
-    fillPrd(s.root, name);
-
-    const bad = await runTaskAction({ action: "start", name, commits: 0 }, s.root, s.packageRoot, notGitExec);
-    expect(bad.ok).toBe(false);
-    if (!bad.ok) expect(bad.error).toContain("Invalid commits value");
-    expect(readTask(s.root, name).status).toBe("planning");
-  });
-
-  it("已记录的计划不得改动（预授权不是可反复商量的）", async () => {
-    const s = makeRoot();
-    cleanedDirs.push(s.root, s.packageRoot);
-    const name = await startedTask(s, 2);
-    const again = await runTaskAction({ action: "start", name, commits: 3 }, s.root, s.packageRoot, notGitExec);
-    expect(again.ok).toBe(false);
-    if (!again.ok) {
-      expect(again.error).toContain("already recorded as 2");
-      expect(again.error).toContain("confirmCommits=true");
+    const archived = await runTaskAction(
+      { action: "archive", name },
+      s.root,
+      s.packageRoot,
+      reportExec([
+        { oid: "abcdef1234567890", subject: "feat(task): 实现", task: name },
+        { oid: "1234567890abcdef", subject: "fix(task): 补修", task: name },
+      ]),
+    );
+    expect(archived.ok).toBe(true);
+    if (archived.ok) {
+      expect(archived.text).toContain("Work commits: 2");
+      expect(archived.text).toContain("  abcdef1234567890 feat(task): 实现");
+      expect(archived.text).toContain("  1234567890abcdef fix(task): 补修");
+      expect(archived.text).not.toContain("Commit plan");
+      expect(archived.text).not.toContain("Checkpoint check:");
     }
-    expect(readTask(s.root, name).commit_plan?.commits).toBe(2);
   });
 
-  it("归档：笔数一致 → 放行并报告 confirmed", async () => {
+  it("工作提交可以超过旧上限，完整列出每笔记录", async () => {
     const s = makeRoot();
     cleanedDirs.push(s.root, s.packageRoot);
-    const name = await startedTask(s, 2);
-    const archived = await runTaskAction(
-      { action: "archive", name },
-      s.root,
-      s.packageRoot,
-      planExec({ [name]: 2 }),
-    );
+    const name = await startedTask(s);
+    const records = Array.from({ length: 11 }, (_, i) => ({
+      oid: i.toString(16).padStart(40, "0"),
+      subject: `fix: change ${i}`,
+      task: name,
+    }));
+    const archived = await runTaskAction({ action: "archive", name }, s.root, s.packageRoot, reportExec(records));
     expect(archived.ok).toBe(true);
-    if (archived.ok) expect(archived.text).toContain("Commit plan: 2/2 (confirmed)");
-  });
-
-  it("归档：笔数不符 → 报错且零写盘", async () => {
-    const s = makeRoot();
-    cleanedDirs.push(s.root, s.packageRoot);
-    const name = await startedTask(s, 2);
-    const archived = await runTaskAction(
-      { action: "archive", name },
-      s.root,
-      s.packageRoot,
-      planExec({ [name]: 1 }),
-    );
-    expect(archived.ok).toBe(false);
-    if (!archived.ok) {
-      expect(archived.error).toContain("Commit plan mismatch");
-      expect(archived.error).toContain("planned 2, found 1");
-      expect(archived.error).toContain("confirmCommits=true");
-      // 单仓复核命令不带 --all：与判定同口径（按 HEAD），不把备份分支上的作废提交列出来
-      expect(archived.error).toContain("Review them: git log --fixed-strings --grep=");
-      expect(archived.error).not.toContain("git log --all");
-      expect(archived.error).toContain("Nothing was changed");
+    if (archived.ok) {
+      expect(archived.text).toContain("Work commits: 11");
+      for (const { oid, subject } of records) expect(archived.text).toContain(`  ${oid} ${subject}`);
     }
-    expect(existsSync(join(s.root, ".nonllis", "tasks", name))).toBe(true);
   });
 
-  it("归档：confirmCommits=true 接受实际笔数", async () => {
+  it("旧任务计划比实际多 → 正常归档，旧字段原样保留", async () => {
     const s = makeRoot();
     cleanedDirs.push(s.root, s.packageRoot);
-    const name = await startedTask(s, 2);
-    const archived = await runTaskAction(
-      { action: "archive", name, confirmCommits: true },
-      s.root,
-      s.packageRoot,
-      planExec({ [name]: 1 }),
-    );
-    expect(archived.ok).toBe(true);
-    if (archived.ok) expect(archived.text).toContain("accepted 2 without re-checking");
-  });
+    const name = await startedTask(s);
+    const file = taskJsonFile(s.root, name);
+    const legacy = JSON.parse(readFileSync(file, "utf8"));
+    legacy.commit_plan = { commits: 3, shape: ["work", "extra", "extra"] };
+    legacy.worktree_path = "wt/legacy";
+    writeFileSync(file, `${JSON.stringify(legacy, null, 2)}\n`, "utf8");
 
-  it("归档：零匹配（旧任务无 Task: 行）→ 跳过校验，不阻断", async () => {
-    const s = makeRoot();
-    cleanedDirs.push(s.root, s.packageRoot);
-    const name = await startedTask(s, 2);
     const archived = await runTaskAction(
       { action: "archive", name },
       s.root,
       s.packageRoot,
-      planExec({}), // 一条也不匹配
+      reportExec([{ oid: "aaaa1111", subject: "feat(task): 实际一笔", task: name }]),
     );
     expect(archived.ok).toBe(true);
-    if (archived.ok) expect(archived.text).toContain("not verifiable");
+    if (archived.ok) expect(archived.text).toContain("Work commits: 1");
+    const month = `${new Date().getFullYear()}-${name.slice(0, 2)}`;
+    const saved = JSON.parse(readFileSync(join(s.root, ".nonllis", "tasks", "archive", month, name, "task.json"), "utf8"));
+    expect(saved.commit_plan).toEqual({ commits: 3, shape: ["work", "extra", "extra"] });
+    expect(saved.worktree_path).toBe("wt/legacy");
   });
 
-  it("归档：统计失败（非 git）→ 同样跳过，不阻断", async () => {
+  it("旧任务计划比实际少 → 正常归档，旧字段原样保留", async () => {
     const s = makeRoot();
     cleanedDirs.push(s.root, s.packageRoot);
-    const name = await startedTask(s, 2);
-    const archived = await runTaskAction({ action: "archive", name }, s.root, s.packageRoot, notGitExec);
+    const name = await startedTask(s);
+    const file = taskJsonFile(s.root, name);
+    const legacy = JSON.parse(readFileSync(file, "utf8"));
+    legacy.commit_plan = { commits: 1, shape: ["work"] };
+    writeFileSync(file, `${JSON.stringify(legacy, null, 2)}\n`, "utf8");
+
+    const archived = await runTaskAction(
+      { action: "archive", name },
+      s.root,
+      s.packageRoot,
+      reportExec([
+        { oid: "bbbb2222", subject: "feat(task): 第一笔", task: name },
+        { oid: "cccc3333", subject: "fix(task): 第二笔", task: name },
+      ]),
+    );
     expect(archived.ok).toBe(true);
-    if (archived.ok) expect(archived.text).toContain("not verifiable");
+    if (archived.ok) {
+      expect(archived.text).toContain("Work commits: 2");
+      expect(archived.text).not.toContain("Commit plan");
+    }
+    const month = `${new Date().getFullYear()}-${name.slice(0, 2)}`;
+    const saved = JSON.parse(readFileSync(join(s.root, ".nonllis", "tasks", "archive", month, name, "task.json"), "utf8"));
+    expect(saved.commit_plan).toEqual({ commits: 1, shape: ["work"] });
   });
 
-  it("归档：无计划 → 输出不出现 Commit plan 行（旧行为逐字节不变）", async () => {
+  it("归档：零匹配（旧任务无 Task: 行）→ 明确报告 0，不阻断", async () => {
+    const s = makeRoot();
+    cleanedDirs.push(s.root, s.packageRoot);
+    const name = await startedTask(s);
+    const archived = await runTaskAction(
+      { action: "archive", name },
+      s.root,
+      s.packageRoot,
+      reportExec([]), // 一条也不匹配
+    );
+    expect(archived.ok).toBe(true);
+    if (archived.ok) expect(archived.text).toContain(`Work commits: 0 (no \`Task: ${name}\` trailer found).`);
+  });
+
+  it("归档：全部查询失败（非 git）→ unknown，保留检查点跳过说明", async () => {
     const s = makeRoot();
     cleanedDirs.push(s.root, s.packageRoot);
     const name = await startedTask(s);
     const archived = await runTaskAction({ action: "archive", name }, s.root, s.packageRoot, notGitExec);
     expect(archived.ok).toBe(true);
-    if (archived.ok) expect(archived.text).not.toContain("Commit plan");
+    if (archived.ok) {
+      expect(archived.text).toContain("Checkpoint check: skipped (git query failed).");
+      expect(archived.text).toContain("Work commits: unknown (git query failed).");
+    }
   });
 });
 
-describe("WIP 检查点守卫（任务 12-14-wip-checkpoints）", () => {
+describe("WIP 检查点守卫", () => {
   /** log 返回 work 条工作提交 + wip 条 `wip:` 检查点（都带同一任务的归属行）。 */
   function subjectExec(work: number, wip: number): ExecFn {
     return async (_cmd, args) => {
@@ -2415,25 +2428,10 @@ describe("WIP 检查点守卫（任务 12-14-wip-checkpoints）", () => {
     };
   }
 
-  async function taskWithPlan(s: { root: string; packageRoot: string }, commits: number): Promise<string> {
-    const created = await runTaskAction({ action: "create", title: "demo" }, s.root, s.packageRoot, notGitExec);
-    expect(created.ok).toBe(true);
-    const name = readActiveTask(s.root)!.name;
-    fillPrd(s.root, name);
-    const started = await runTaskAction(
-      { action: "start", name, commits },
-      s.root,
-      s.packageRoot,
-      notGitExec,
-    );
-    expect(started.ok).toBe(true);
-    return name;
-  }
-
   it("未 squash 的 wip 提交 → 拒绝归档且零写盘", async () => {
     const s = makeRoot();
     cleanedDirs.push(s.root, s.packageRoot);
-    const name = await taskWithPlan(s, 1);
+    const name = await startedTask(s);
 
     const archived = await runTaskAction(
       { action: "archive", name },
@@ -2444,9 +2442,11 @@ describe("WIP 检查点守卫（任务 12-14-wip-checkpoints）", () => {
     expect(archived.ok).toBe(false);
     if (!archived.ok) {
       expect(archived.error).toContain("2 un-squashed checkpoint commit(s)");
-      expect(archived.error).toContain("git reset --soft");
+      expect(archived.error).toContain("Squash them into the work commit(s) first");
+      expect(archived.error).toContain("Preserve unrelated changes and the Task: line");
       expect(archived.error).toContain("Never use --amend");
       expect(archived.error).toContain("Nothing was archived");
+      expect(archived.error).not.toContain("git reset");
       // AC#3：错误文案必须能定位到具体提交，不只是给个数量
       expect(archived.error).toMatch(/p01111 wip: 检查点 0/);
       expect(archived.error).toMatch(/p11111 wip: 检查点 1/);
@@ -2454,10 +2454,10 @@ describe("WIP 检查点守卫（任务 12-14-wip-checkpoints）", () => {
     expect(existsSync(join(s.root, ".nonllis", "tasks", name))).toBe(true);
   });
 
-  it("wip 不污染笔数核对：1 工作 + 0 wip，plan=1 → confirmed", async () => {
+  it("wip 不进入归档报告：1 工作 + 0 wip → Work commits: 1", async () => {
     const s = makeRoot();
     cleanedDirs.push(s.root, s.packageRoot);
-    const name = await taskWithPlan(s, 1);
+    const name = await startedTask(s);
 
     const archived = await runTaskAction(
       { action: "archive", name },
@@ -2466,13 +2466,16 @@ describe("WIP 检查点守卫（任务 12-14-wip-checkpoints）", () => {
       subjectExec(1, 0),
     );
     expect(archived.ok).toBe(true);
-    if (archived.ok) expect(archived.text).toContain("Commit plan: 1/1 (confirmed)");
+    if (archived.ok) {
+      expect(archived.text).toContain("Work commits: 1");
+      expect(archived.text).toContain("  w00000 feat(task): 工作提交 0");
+    }
   });
 
   it("squash 后（只剩工作提交）放行", async () => {
     const s = makeRoot();
     cleanedDirs.push(s.root, s.packageRoot);
-    const name = await taskWithPlan(s, 1);
+    const name = await startedTask(s);
 
     const blocked = await runTaskAction({ action: "archive", name }, s.root, s.packageRoot, subjectExec(1, 3));
     expect(blocked.ok).toBe(false);
@@ -2481,40 +2484,24 @@ describe("WIP 检查点守卫（任务 12-14-wip-checkpoints）", () => {
     expect(archived.ok).toBe(true);
   });
 
-  it("无 commit_plan 的任务：wip 守卫照样生效（守卫不依赖预授权）", async () => {
+  it("历史计划不影响检查点守卫", async () => {
     const s = makeRoot();
     cleanedDirs.push(s.root, s.packageRoot);
-    const created = await runTaskAction({ action: "create", title: "demo" }, s.root, s.packageRoot, notGitExec);
-    expect(created.ok).toBe(true);
-    const name = readActiveTask(s.root)!.name;
-    fillPrd(s.root, name);
-    await runTaskAction({ action: "start", name }, s.root, s.packageRoot, notGitExec);
+    const name = await startedTask(s);
+    const file = taskJsonFile(s.root, name);
+    const legacy = JSON.parse(readFileSync(file, "utf8"));
+    legacy.commit_plan = { commits: 1, shape: ["work"] };
+    writeFileSync(file, JSON.stringify(legacy), "utf8");
 
     const archived = await runTaskAction({ action: "archive", name }, s.root, s.packageRoot, subjectExec(1, 1));
     expect(archived.ok).toBe(false);
     if (!archived.ok) expect(archived.error).toContain("un-squashed checkpoint");
   });
 
-  it("confirmCommits=true 不能绕过 wip 守卫（两件事，不是一件）", async () => {
-    const s = makeRoot();
-    cleanedDirs.push(s.root, s.packageRoot);
-    const name = await taskWithPlan(s, 1);
-
-    const archived = await runTaskAction(
-      { action: "archive", name, confirmCommits: true },
-      s.root,
-      s.packageRoot,
-      subjectExec(1, 2),
-    );
-    expect(archived.ok).toBe(false);
-    if (!archived.ok) expect(archived.error).toContain("un-squashed checkpoint");
-    expect(existsSync(join(s.root, ".nonllis", "tasks", name))).toBe(true);
-  });
-
   it("守卫失败时真的零写盘：状态未改、指针仍在、archive 目录未创建", async () => {
     const s = makeRoot();
     cleanedDirs.push(s.root, s.packageRoot);
-    const name = await taskWithPlan(s, 1);
+    const name = await startedTask(s);
 
     const archived = await runTaskAction(
       { action: "archive", name },

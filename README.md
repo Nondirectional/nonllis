@@ -162,10 +162,16 @@ codex plugin add nonllis@nonllis-local
 
 另有 `$nonllis:nonllis-brainstorm`、`$nonllis:nonllis-before-dev`、`$nonllis:nonllis-check`、`$nonllis:nonllis-update-spec` 四个流程技能。项目定制的工作流仍可使用原来的 `/nonllis-*` 入口名称，Codex 按表中对应技能执行。
 
+### 本地提交
+
+批准 PRD 后，代理可以在批准范围内完成必要的本地提交。默认一次工作提交，独立改动可以拆开，相关改动可以合并，遗漏可以追加修复。范围变化需重新批准。每个工作提交正文都要写 `Task: <任务目录名>`。归档时列出实际工作提交，journal 记录对应的 OID，最后单独提交归档和日志。
+
+升级后，调用 `nonllis_task` 时去掉 `start` 的 `commits` 和 `archive` 的 `confirmCommits` 参数。旧任务无需迁移。`nonllis_journal` 的 `commits` 仍接收工作提交 OID。若项目自定义了 `.nonllis/workflow.md`，请同步调整其中的提交规则。
+
 ### 切换窗口
 
 1. 在新窗口让代理调用 `nonllis_task` 的 `list`，核对任务名称、分支和工作目录。
-2. 明确告诉代理要继续哪个任务，例如“继续 12-16-demo，先读 PRD 和设计”。规划中的任务先确认 PRD 和工作提交笔数，再按名称 `start`。已开始的任务用 `start` 加 `name` 接管，保留原分支。
+2. 明确告诉代理要继续哪个任务，例如“继续 12-16-demo，先读 PRD 和设计”。规划中的任务先确认 PRD，再按名称 `start`。已开始的任务用 `start` 加 `name` 接管，保留原分支。
 3. 原窗口仍可能持有同一任务。接管前停止原窗口的编辑，避免同时修改文件。恢复线程会保留其指针，分叉生成独立指针。双方均需使用本版或更新版本，旧 pi 仍可能继承镜像中的任务。
 
 ### 客户线和故障排查
@@ -216,7 +222,7 @@ pi install ~/Projects/nonllis        # 或 pi install git:github.com/Nondirectio
 - 默认工作流：`workflow.md`（项目可用 `.nonllis/workflow.md` 覆盖，`workflow.local.md` 追加）
 - worktree 契约与错误矩阵：`.nonllis/spec/worktree.md`（本仓库自身的 spec 示例）
 - polyrepo 契约：`.nonllis/spec/polyrepo.md`
-- 提交形态契约（一个任务两次提交）：`.nonllis/spec/commit-workflow.md`
+- 本地提交授权与归档规则：`.nonllis/spec/commit-workflow.md`
 - polyrepo 落地清单：`docs/polyrepo-rollout.md`
 
 ## 来源与开发

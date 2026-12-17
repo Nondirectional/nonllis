@@ -110,6 +110,8 @@ describe("工具定义与 pi 注册（参数枚举与必填项一致性）", () 
     const task = byName.get("nonllis_task")!;
     expect(task.type).toBe("object");
     expect(task.required).toEqual(["action"]);
+    expect(task.properties).not.toHaveProperty("commits");
+    expect(task.properties).not.toHaveProperty("confirmCommits");
     expect(task.properties.action).toEqual({
       type: "string",
       enum: ["create", "start", "finish", "archive", "list", "current", "status"],
@@ -121,6 +123,7 @@ describe("工具定义与 pi 注册（参数枚举与必填项一致性）", () 
     ]);
 
     const journal = byName.get("nonllis_journal")!;
+    expect(journal.properties.commits.type).toBe("string");
     expect(journal.required).toEqual(["title", "summary"]);
 
     const worktree = byName.get("nonllis_worktree")!;

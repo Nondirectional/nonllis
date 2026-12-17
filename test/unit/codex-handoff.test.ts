@@ -473,10 +473,10 @@ describe("显式接管与双向往返", () => {
     expect(treeHash(root)).toBe(beforeReject);
     expect(existsSync(sessionFile(root, CODEX_A))).toBe(false);
 
-    // 填好 PRD（用户批准后）：Codex 按名称显式 start，进入进行中并记提交计划
+    // 填好 PRD（用户批准后）：Codex 按名称显式 start，进入进行中
     writeFileSync(join(root, ".nonllis", "tasks", name, "prd.md"), VALID_PRD, "utf8");
     const startedText = okText(
-      await runTaskAction({ action: "start", name, commits: 2 }, codexWs, pkg, gitExec),
+      await runTaskAction({ action: "start", name }, codexWs, pkg, gitExec),
     );
     expect(startedText).toContain(`Started ${name}`);
     expect(startedText).toContain("Status: in_progress");
@@ -486,7 +486,7 @@ describe("显式接管与双向往返", () => {
     if (!afterStart.ok) return;
     expect(afterStart.task.status).toBe("in_progress");
     expect(afterStart.task.branch).toBe("feat-x");
-    expect(afterStart.task.commit_plan?.commits).toBe(2);
+    expect(JSON.parse(readFileSync(taskFile, "utf8"))).not.toHaveProperty("commit_plan");
     expect(afterStart.task.extra).toEqual({ custom_flag: "keep-me", nested_meta: { owner: "project-script", count: 3 } });
     expect(readOwnPointer(codexWs)?.source).toBe("session");
     expect(readOwnPointer(codexWs)?.task).toBe(name);
@@ -502,7 +502,7 @@ describe("显式接管与双向往返", () => {
     expect(adoptedText).toContain(`Adopted ${name}`);
     expect(adoptedText).toContain("Status: in_progress");
     expect(adoptedText).toContain("Note: also active in session ");
-    // 收养不改 task.json（档位 / 提交计划 / 未知字段 / 分支全部字节不变）
+    // 收养不改 task.json（档位 / 未知字段 / 分支全部字节不变）
     expect(readFileSync(taskFile, "utf8")).toBe(beforeAdopt);
     expect(readOwnPointer(piP2)?.source).toBe("session");
     expect(readOwnPointer(piP2)?.task).toBe(name);
