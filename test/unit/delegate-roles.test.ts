@@ -8,6 +8,10 @@ it("两端共用五个角色与通用守则，模板不嵌入宿主专属命令"
   expect(readdirSync("agents").filter(name => name.endsWith(".md")).sort()).toEqual(roleNames.map(n => n + ".md"));
   const shared = readFileSync("agents/_shared/subagent-conduct.md", "utf8");
   expect(shared).toContain("禁止再派发");
+  expect(shared).toContain("只读角色不得修改文件");
+  for (const status of ["DONE", "PARTIAL", "BLOCKED", "NEEDS_DECISION"]) {
+    expect(shared).toContain(status);
+  }
   for (const name of roleNames) {
     const { frontmatter, body } = parseFrontmatter(readFileSync(join("agents", name + ".md"), "utf8"));
     expect(frontmatter).toMatchObject({ name, include: ["subagent-conduct"] });
@@ -15,6 +19,18 @@ it("两端共用五个角色与通用守则，模板不嵌入宿主专属命令"
     expect(body.trim()).toMatch(/^你是一名/);
     if (name !== "worker") expect(body).toContain("不修改任何文件");
   }
+});
+
+// 两端可能同时取到错误的角色正文，单测同源性无法发现角色互换。
+it.each([
+  ["oracle", "什么新证据会改变你的判断"],
+  ["planner", "独占可写路径"],
+  ["researcher", "交叉核实"],
+  ["reviewer", "评审完成度和验收结论"],
+  ["worker", "复跑原失败命令"],
+])("%s 正文包含对应职责", (name, responsibility) => {
+  const { body } = parseFrontmatter(readFileSync(join("agents", name + ".md"), "utf8"));
+  expect(body).toContain(responsibility);
 });
 
 it("Pi 与 Codex 从同一文件生成相同角色正文，各自保留交付规则", async ({ onTestFinished }) => {

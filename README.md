@@ -4,10 +4,10 @@
 
 ## 快速上手
 
-需要 Node.js 20+、npm、Git 和所选宿主。只使用 Codex 时无需安装 Pi，反之亦然。将构建好的本地 npm 包复制到目标设备，下面以 0.2.0 为例，文件名按实际版本替换。
+需要 Node.js 20+、npm、Git 和所选宿主。只使用 Codex 时无需安装 Pi，反之亦然。运行 `npm install -g nonllis` 安装最新版本。离线安装时将构建好的 npm 包复制到目标设备，下面以 0.2.1 为例。
 
 ```sh
-npm install -g --offline ./nonllis-0.2.0.tgz
+npm install -g --offline ./nonllis-0.2.1.tgz
 nonllis --version
 nonllis install codex --dry-run
 nonllis install codex
@@ -127,6 +127,7 @@ Pi 1.9 在等待子代理收尾时没有提供可用的 RPC 中止信号。扩�
 
 - 项目偏好中宿主专属字段优先，其次共享字段。两端通用等级为 `minimal / low / medium / high / xhigh / max`。专属值应放进 `pi` 或 `codex`，并核实所选模型支持。
 - Pi 在派发时重读配置。沿用 `.pi/agents/`、用户角色目录和内置模板，`/submodel` 显示生效文件。显式派发参数按 Pi 规则优先。内置角色默认思考等级为 max。
+- Pi 首次通过 `/submodel` 或 `nonllis submodel pi` 设置内置角色时，用户文件的正文只保存 `<!-- nonllis:use-builtin -->`。保留这一行即可随包更新角色描述、正文和守则，模型与思考等级仍取自配置。要定制提示词，把标记换成自己的正文。旧文件不会自动改写。要让旧副本跟随更新，先备份并核对定制内容，再仅将头部结束线下方的正文替换为这行标记。
 - Codex 项目级解析在上述项目偏好之后，按字段回退到 `.codex/acp-delegate.json`、本机 `$CODEX_HOME/acp-delegate.json`（默认 `~/.codex/acp-delegate.json`）及宿主默认。用户级只读本机偏好和宿主默认。更改共享设置、本机偏好或用户级 Skill 安装状态后，对已有项目重新运行 `node install.mjs codex --project /path/to/project`，再新开会话。项目生成物可能含本机模型选择，跨设备只同步共享配置即可。
 - Codex 两级共存时复用已托管的用户级 Skill。项目偏好脚本可用 `node /path/to/project/.agents/skills/submodel/scripts/submodel.mjs list` 显式调用。用户级用 `node ~/.agents/skills/submodel/scripts/submodel.mjs list`。项目覆盖的字段要在项目配置中调整。
 

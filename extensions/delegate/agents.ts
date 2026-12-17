@@ -14,6 +14,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 
 import { readProjectModels, type RolePreferences } from "../../delegate/models.mjs";
+import { BUILTIN_PROMPT } from "./model-edit.ts";
 import { findRoot } from "../nonllis/runtime.ts";
 import { normalizeThinking, splitModelSpec } from "./config.ts";
 
@@ -106,7 +107,9 @@ function loadAgentsFromDir(dir: string, source: AgentConfig["source"], templates
       continue;
     }
     const roleName = frontmatter.name.trim();
-    const ceiling = findAgent(templates, roleName)?.tools;
+    const template = findAgent(templates, roleName);
+    const inherited = body.trim() === BUILTIN_PROMPT ? template : undefined;
+    const ceiling = template?.tools;
     const requestedTools = parseNameList(frontmatter.tools);
     let tools = requestedTools;
     let include = parseNameList(frontmatter.include);
@@ -115,11 +118,14 @@ function loadAgentsFromDir(dir: string, source: AgentConfig["source"], templates
     if (ceiling) {
       // 同名旧角色可以收紧工具集，不能扩大。交集为空时保留 []，明确要求 Pi 禁用工具。
       tools = frontmatter.tools === undefined ? ceiling : ceiling.filter(t => requestedTools?.includes(t));
+    }
+    if (inherited || ceiling) {
       const extra = (include ?? []).filter(n => n !== "subagent-conduct");
       include = ["subagent-conduct", ...extra];
-      // 用户目录可能还留有旧版同名片段，四个只读角色必须使用当前包的守则。
+      // 内置提示词已包含当前守则。引用模板的 worker 也不能被用户目录的旧守则遮蔽。
+      // 自定义只读正文则只强制加入包内守则，仍保留额外片段。
       fragments = [
-        readFileSync(join(packaged, "_shared", "subagent-conduct.md"), "utf8"),
+        inherited?.systemPrompt ?? readFileSync(join(packaged, "_shared", "subagent-conduct.md"), "utf8"),
         resolveIncludes(extra, dir, packaged, console.error),
       ].filter(Boolean).join("\n\n");
     } else {
@@ -127,9 +133,8 @@ function loadAgentsFromDir(dir: string, source: AgentConfig["source"], templates
     }
     const agent: AgentConfig = {
       name: roleName,
-      description: frontmatter.description.trim(),
-      // include 片段拼在角色书正文之前（守则是通用底座，角色书更具体、离 task 更近）
-      systemPrompt: [fragments, body.trim()]
+      description: inherited?.description ?? frontmatter.description.trim(),
+      systemPrompt: [fragments, inherited ? "" : body.trim()]
         .filter(Boolean)
         .join("\n\n"),
       source,

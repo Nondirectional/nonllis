@@ -90,7 +90,41 @@ it("空目录按包内角色派发，仅显式修改时写用户偏好，保留�
   expect(readFileSync(preferencePath(worker), "utf8")).toContain("model: demo/model");
   expect(readFileSync(worker.filePath, "utf8")).toBe(original);
   expect(existsSync(join(cwd, ".nonllis"))).toBe(false);
-  expect(findAgent(discoverAgents(cwd), "worker")?.model).toBe("demo/model");
+  // 旧独立包的守则可能仍在用户目录，单独选模型不能让它替换掉包内权限约束。
+  mkdirSync(join(piDir, "agents/_shared"));
+  writeFileSync(join(piDir, "agents/_shared/subagent-conduct.md"), "旧守则");
+  const saved = readFileSync(preferencePath(worker), "utf8");
+  expect(saved.trim().endsWith("<!-- nonllis:use-builtin -->")).toBe(true);
+  expect(findAgent(discoverAgents(cwd), "worker")).toMatchObject({
+    model: "demo/model", source: "user", systemPrompt: worker.systemPrompt,
+  });
+});
+
+it("引用正文跟随内置版本，工具只能收紧，附加片段保留，标记旁有自定义文字时不接管", () => {
+  const dir = join(piDir, "agents");
+  const base = findAgent(discoverAgents(cwd), "reviewer")!;
+  mkdirSync(join(dir, "_shared"), { recursive: true });
+  writeFileSync(join(dir, "_shared/local.md"), "附加要求");
+  const file = join(dir, "reviewer.md");
+  const src = `---
+name: reviewer
+description: 旧描述
+tools: [read, edit]
+include: [local]
+thinking: high
+---
+<!-- nonllis:use-builtin -->
+`;
+  writeFileSync(file, src);
+  expect(findAgent(discoverAgents(cwd), "reviewer")).toMatchObject({
+    description: base.description, tools: ["read"], thinking: "high",
+    systemPrompt: base.systemPrompt + "\n\n附加要求",
+  });
+  writeFileSync(file, src + "手写正文");
+  const custom = findAgent(discoverAgents(cwd), "reviewer")!;
+  expect(custom.description).toBe("旧描述");
+  expect(custom.systemPrompt).toContain("手写正文");
+  expect(custom.systemPrompt).not.toContain(base.systemPrompt);
 });
 
 it("从会话根读取项目配置，逐字段叠加 Pi、共享、旧项目与用户偏好，显式参数最高", () => {

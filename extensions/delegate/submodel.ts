@@ -23,7 +23,7 @@ import { writeFileAtomic } from "../nonllis/atomic.ts";
 import { defineTool, parseFrontmatter, type ExtensionAPI, type ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 
 import { discoverAgents, preferencePath, roleFiles, type AgentConfig } from "./agents.ts";
-import { verifyModelFields, editModelFields, isThinkingLevel, parseModelSpec, parseThinkingSpec, THINKING_TEXT, type Change } from "./model-edit.ts";
+import { builtinPreference, verifyModelFields, editModelFields, isThinkingLevel, parseModelSpec, parseThinkingSpec, THINKING_TEXT, type Change } from "./model-edit.ts";
 export { parseModelSpec, parseThinkingSpec, setFrontmatterField, type Change } from "./model-edit.ts";
 import { isSubagent, THINKING_LEVELS } from "./config.ts";
 
@@ -217,7 +217,7 @@ function prepareEdit(role: AgentConfig, change: Change): Edit {
   if (frontmatter.name !== role.name || typeof frontmatter.description !== "string") {
     throw new Error(`角色文件已变更：${role.filePath}`);
   }
-  const after = editModelFields(src, frontmatter, change);
+  const after = editModelFields(role.source === "builtin" ? builtinPreference(src) : src, frontmatter, change);
   const updated = parseFrontmatter<Record<string, unknown>>(after).frontmatter;
   verifyModelFields(frontmatter, updated, change, file);
   return { file, before: stat ? src : undefined, after };

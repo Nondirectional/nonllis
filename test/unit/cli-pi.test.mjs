@@ -29,7 +29,9 @@ it("首次定制不改模板，批量调级预检后写入", () => {
   expect(existsSync(agents)).toBe(false);
   run(args);
   for (const name of ["oracle", "planner", "researcher", "reviewer", "worker"]) {
-    expect(readFileSync(join(agents, name + ".md"), "utf8")).toContain("thinking: low");
+    const saved = readFileSync(join(agents, name + ".md"), "utf8");
+    expect(saved).toContain("thinking: low");
+    expect(saved.split("\n---\n")[1].trim()).toBe("<!-- nonllis:use-builtin -->");
   }
   expect(readFileSync(template, "utf8")).toBe(original);
 });

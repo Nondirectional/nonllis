@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { parse } from "yaml";
 import { roleNames } from "../delegate/models.mjs";
 import { normalizeThinking, splitModelSpec, THINKING_LEVELS } from "../extensions/delegate/config.ts";
-import { verifyModelFields, editModelFields, parseModelSpec, parseThinkingSpec, splitFrontmatter, type Change } from "../extensions/delegate/model-edit.ts";
+import { builtinPreference, verifyModelFields, editModelFields, parseModelSpec, parseThinkingSpec, splitFrontmatter, type Change } from "../extensions/delegate/model-edit.ts";
 
 type Edit = { path: string; before: string | null; after: string };
 const stat = (path: string) => lstatSync(path, { throwIfNoEntry: false });
@@ -93,7 +93,7 @@ export function piModels(root: string, home: string, commit: (files: Edit[]) => 
         const next = fields(after, path);
         verifyModelFields(data, next, change, path);
         console.log(name, describe(data), "→", describe(next), path);
-        if (src !== after) edits.push({ path, before, after });
+        if (src !== after) edits.push({ path, before, after: before === null ? builtinPreference(after) : after });
       }
       if (dryRun) return console.log("仅预览，未写入文件。");
       commit(edits);

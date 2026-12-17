@@ -38,6 +38,16 @@ function joinFrontmatter(fm: Frontmatter): string {
   return `${fm.bom}---${fm.eol}${fm.lines.join(fm.eol)}${fm.eol}---${fm.eol}${fm.body}`;
 }
 
+/** 只有正文完整等于该标记时才跟随内置提示词，避免误判旧角色或用户写的说明。 */
+export const BUILTIN_PROMPT = "<!-- nonllis:use-builtin -->";
+
+/** 首次从包模板创建模型偏好时仅复制头部。已有用户和项目正文必须原样保留。 */
+export function builtinPreference(src: string): string {
+  const fm = splitFrontmatter(src);
+  if (!fm.has) throw new Error("内置角色缺少 frontmatter");
+  return joinFrontmatter({ ...fm, body: BUILTIN_PROMPT + fm.eol });
+}
+
 function fieldRe(key: string): RegExp {
   return new RegExp(`^${key}\\s*:(.*)$`);
 }

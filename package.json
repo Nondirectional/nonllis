@@ -1,6 +1,6 @@
 {
   "name": "nonllis",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "pi 与 Codex CLI 共享的工程工作流，管理任务、子代理、模型偏好、规范、工作树和日志",
   "type": "module",
   "license": "MIT",

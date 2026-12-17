@@ -244,7 +244,11 @@ async function smoke(jiti) {
       await check(await launch("ok", { model: undefined }), "completed", /本地成功 cli-global/);
       assert.equal(requests.at(-1).model, "cli-global");
       assert.equal(requests.at(-1).reasoning_effort, "low");
-      console.log("Pi 全局 CLI 模型设置在下次派发生效");
+      const messages = JSON.stringify(requests.at(-1).messages);
+      assert.match(messages, /NEEDS_DECISION/);
+      assert.match(messages, /弱化断言/);
+      assert.doesNotMatch(messages, /nonllis:use-builtin/);
+      console.log("Pi 全局 CLI 模型设置生效，子进程收到共享守则和内置正文");
     }
     mkdirSync(join(cwd, ".nonllis"));
     writeFileSync(join(cwd, ".nonllis/agents.json"), JSON.stringify({

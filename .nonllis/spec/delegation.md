@@ -29,6 +29,7 @@ max-lines: 100
 ## 职责与证据
 
 - `agents/` 是五份正文与通用守则的唯一维护源。Pi 注入运行协议，Codex 生成 `acp_` 原生角色。不要将一个宿主的通知或角色名写入共享正文。
+- DONE、PARTIAL、BLOCKED、NEEDS_DECISION 只表示分工完成度。评审结论独立判断，不能凭 DONE 放行。宿主仍按终止原因和最后一条完整回复确认交付。
 - 只有主会话派发、管理任务、落盘调研报告和提交。worker 按指定文件写入。其他四个角色只读。工具清单和角色指令无法隔离任意 shell 操作。
 - `delegate/context.ts` 只读当轮工作区与会话指针。未初始化可独立派发。没有本会话任务时不从其他窗口的镜像接管。客户线、任务或检出位置变化后重取上下文。
 - `Code root:` 只标记工作树重定向，普通派发路径使用 `Dispatch paths:`。提供实际 PRD、可选设计、规范入口、客户线、代码根和验收证据。主会话按任务补齐目标与允许写入的文件。
@@ -38,6 +39,7 @@ max-lines: 100
 
 - 可选的 `.nonllis/agents.json` 按角色、按字段解析。宿主专属值覆盖共享字段。未知角色、字段、非法等级或空 ID 拒绝，不能静默降级或记录凭据。
 - Pi 显式调用优先，其后为项目宿主设置、共享设置和原有角色文件。子进程带 `PI_ACP_DELEGATE_DEPTH`，不注册派发与生命周期工具。
+- Pi 首次设置内置模型时，两种入口均保留头部并用 `builtinPreference` 生成引用。仅同名内置角色且正文去空白后完整等于 `<!-- nonllis:use-builtin -->` 时跟随包内描述、正文与守则。保留额外片段和工具收紧。旧文件按自定义正文处理，禁止按角色名批量替换。
 - Codex 项目先读宿主设置和共享设置，再回退到项目和用户的 `acp-delegate.json`、宿主默认。用户级不读某个项目。生成的 TOML 只在相应作用域生效，变更后重新生成并新开会话。
 - 单字段重置必须保留另一字段。模型可用性由本机宿主确认，不能将语法检查当作在线验证。
 
@@ -46,6 +48,13 @@ max-lines: 100
 execFileSync(bin, args, { cwd: root });
 // 正确。在调用方解析并固定两个宿主的数据目录。
 execFileSync(bin, args, { cwd: root, env: { ...process.env, CODEX_HOME: codexHome, PI_CODING_AGENT_DIR: piHome } });
+```
+
+```ts
+// 错误。把包内全文复制给用户会让模型选择固定旧版提示词。
+edits.push({ path, before, after });
+// 正确。仅新建偏好时引用模板，保留手写正文。
+edits.push({ path, before, after: before === null ? builtinPreference(after) : after });
 ```
 
 ## 独立 CLI

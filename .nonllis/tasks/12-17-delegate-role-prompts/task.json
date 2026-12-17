@@ -1,0 +1,12 @@
+{
+  "name": "12-17-delegate-role-prompts",
+  "title": "重构五个派发角色提示词并对齐 Pi 与 Codex",
+  "status": "in_progress",
+  "created_at": "2026-12-17",
+  "completed_at": null,
+  "branch": "main",
+  "parent": null,
+  "notes": "",
+  "tier": "large",
+  "tier_base": "normal"
+}
