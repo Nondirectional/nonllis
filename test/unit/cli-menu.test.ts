@@ -1,18 +1,68 @@
 /** 用真实 readline 键序列覆盖菜单分支，避免测试依赖交互终端。 */
 import { PassThrough } from "node:stream";
-import { it, expect, vi } from "vitest";
+import { afterEach, it, expect, vi } from "vitest";
 import { menu } from "../../cli/menu.ts";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { catalog } from "../../cli/catalog.ts";
 
-function session(keys: string, change = vi.fn()) {
+const homes: string[] = [];
+function fixture() {
+  const home = mkdtempSync(join(tmpdir(), "picker-"));
+  homes.push(home);
+  return home;
+}
+afterEach(() => {
+  for (const home of homes.splice(0)) rmSync(home, { recursive: true });
+});
+
+function session(keys: string, change = vi.fn(), host: "pi" | "codex" = "pi", home = fixture(), current = {}) {
   const input = Object.assign(new PassThrough(), { isRaw: false, setRawMode: vi.fn() });
   const output = new PassThrough();
-  const models = { list: vi.fn(), levels: ["low", "high"], change };
-  const result = menu(models, "pi", input as unknown as NodeJS.ReadStream, output);
+  const models = { list: vi.fn(), levels: ["low", "high"], change, current };
+  const result = menu(models, host, home, input as unknown as NodeJS.ReadStream, output);
   input.end(keys);
-  return { input, result, models };
+  return { input, result, models, output };
 }
 
 const down = "\x1b[B";
+it("Codex 标记当前值，过滤隐藏项，搜索后确认", async () => {
+  const home = fixture();
+  const models = [{ slug: "high" }, { slug: "first" }, { slug: "mini", visibility: "list" }, { slug: "private", visibility: "hide" }];
+  writeFileSync(join(home, "models_cache.json"), JSON.stringify({ models }));
+  const current = { oracle: "other", worker: "first" };
+  expect(catalog("codex", home, current, ["high"]).ids).toEqual(["first", "mini", "other"]);
+  const s = session("\r\rMIN\r\r" + down + "\r", vi.fn(), "codex", home, current);
+  await s.result;
+  expect(s.output.read().toString()).toContain("❯ ● 当前  other");
+  expect(s.models.change).toHaveBeenLastCalledWith(["set", "oracle", "mini"], false);
+});
+
+it("Pi 方向键区分同名模型，保留多段 ID，取消不会写入", async () => {
+  const home = fixture();
+  const entry = { models: [{ id: "group/m" }, { id: "bad\x1b" }, { id: "m:HiGh" }], apiKey: "secret" };
+  writeFileSync(join(home, "models.json"), JSON.stringify({ providers: { a: entry, b: entry } }));
+  const s = session("\r\r" + down + "\r\r\r", vi.fn(), "pi", home);
+  await s.result;
+  expect(s.models.change.mock.calls).toEqual([[["set", "oracle", "b/group/m"], true]]);
+  expect(s.output.read().toString()).not.toContain("secret");
+  const noMatch = session("\r\rzzz\x03", vi.fn(), "pi", home);
+  await noMatch.result;
+  expect(noMatch.output.read().toString()).toContain("无匹配");
+  expect(noMatch.models.change).not.toHaveBeenCalled();
+});
+
+it("损坏的缓存只报告文件名，可取消", async () => {
+  const home = fixture();
+  writeFileSync(join(home, "models_cache.json"), "secret");
+  const s = session("\r\r\x03", vi.fn(), "codex", home);
+  await s.result;
+  const text = s.output.read().toString();
+  expect(text).toContain("无法读取或解析 models_cache.json");
+  expect(text).not.toContain("secret");
+  expect(s.models.change).not.toHaveBeenCalled();
+});
 const model = down.repeat(3) + "\r\rlocal/model\r\r";
 it("方向键选择 reviewer，预览后显式确认才提交", async () => {
   const { result, models, input } = session(model + down + "\r");

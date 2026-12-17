@@ -73,6 +73,7 @@ export function piModels(root: string, home: string, commit: (files: Edit[]) => 
   const initial = snapshot(root, home);
   return {
     levels: THINKING_LEVELS,
+    current: Object.fromEntries(initial.map(({ name, data }) => [name, splitModelSpec(data.model).model])),
     list() {
       for (const role of initial) {
         console.log(role.name, describe(role.data), role.before === null ? "内置模板，写入" : "用户角色", role.path);

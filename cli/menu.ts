@@ -2,17 +2,19 @@
 import { emitKeypressEvents, type Key } from "node:readline";
 import { splitModelSpec } from "../extensions/delegate/config.ts";
 import { roleNames } from "../delegate/models.mjs";
+import { catalog } from "./catalog.ts";
 
 interface Models {
   levels: readonly string[];
+  current: Record<string, string | undefined>;
   list(): void;
   change(args: string[], dryRun: boolean): void;
 }
 
 const cancel = Symbol("cancel");
 
-export async function menu(models: Models, host: "pi" | "codex",
-  input: NodeJS.ReadStream = process.stdin, output: NodeJS.WritableStream = process.stdout) {
+export async function menu(models: Models, host: "pi" | "codex", home: string,
+  input: NodeJS.ReadStream = process.stdin, output: NodeJS.WritableStream & { rows?: number } = process.stdout) {
   const raw = input.isRaw;
   const paused = input.isPaused();
   const write = (text: string) => output.write(text);
@@ -63,6 +65,50 @@ export async function menu(models: Models, host: "pi" | "codex",
       else if (key.sequence && !key.ctrl && !key.meta && !/[\s\x00-\x1f\x7f]/.test(key.sequence)) value += key.sequence;
     }
   }
+  async function pickModel(role: string) {
+    const { ids, warning } = catalog(host, home, models.current, models.levels);
+    const current = models.current[role];
+    if (warning) write(warning + "，可手动输入或按 Esc 取消。\n");
+    if (!ids.length) return modelId();
+    let query = "";
+    let index = Math.max(0, ids.indexOf(current ?? ""));
+    let lines = 0;
+    function clear() {
+      if (lines) write("\r\x1b[" + lines + "A\x1b[J");
+    }
+    for (;;) {
+      const matches = ids.filter(id => id.toLowerCase().includes(query.toLowerCase()));
+      const options = [...matches, undefined];
+      const size = Math.max(1, Math.min(8, (output.rows || 24) - 5));
+      const start = Math.max(0, index - size + 1);
+      const rows = options.slice(start, start + size).map((id, offset) =>
+        (start + offset === index ? "  ❯ " : "    ") +
+        (id === undefined ? "手动输入其他模型" : id === current ? "● 当前  " + id : id));
+      const count = matches.length ? (index + 1) + "/" + options.length : "无匹配";
+      const frame = ["◆ " + role + " · 选择模型  " + count,
+        "  搜索  " + (query || "直接键入筛选"), ...rows];
+      // 禁止长 ID 折行，否则下一次刷新会留下旧选项。
+      write("\x1b[?7l" + frame.join("\n") + "\n↑↓ 选择 · 回车继续 · Esc 取消\x1b[?7h");
+      lines = frame.length;
+      const key = await next();
+      clear();
+      if (key.name === "return" || key.name === "enter") {
+        const id = options[index];
+        if (!id) return modelId();
+        write("模型  " + id + "\n");
+        return id;
+      }
+      if (key.name === "up") index = (index + options.length - 1) % options.length;
+      else if (key.name === "down") index = (index + 1) % options.length;
+      else if (key.name === "backspace") {
+        query = Array.from(query).slice(0, -1).join("");
+        index = 0;
+      } else if (key.sequence && !key.ctrl && !key.meta && !/[\s\x00-\x1f\x7f-\x9f]/u.test(key.sequence)) {
+        query += key.sequence;
+        index = 0;
+      }
+    }
+  }
   models.list();
   write("\n↑↓ 选择 · 回车继续 · Esc 取消\n");
   try {
@@ -76,7 +122,7 @@ export async function menu(models: Models, host: "pi" | "codex",
     else {
       const op = await choose("操作", ["修改模型", "修改思考等级", "重置模型", "重置思考等级", "重置两项"]);
       if (op === "修改模型") {
-        args = ["set", role, await modelId()];
+        args = ["set", role, await pickModel(role)];
         const level = await choose("思考等级", ["保留原值", ...models.levels]);
         if (level !== "保留原值") args.push(level);
       } else if (op === "修改思考等级") args = ["thinking", role, await choose("思考等级", models.levels)];

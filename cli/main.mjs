@@ -29,7 +29,7 @@ async function main(cmd) {
       }
       const models = cmd.host === "pi" ? piModels(root, home, applyChanges) : codexModels(loadBundle(), home);
       console.log("仅管理用户全局偏好，项目覆盖仍可能影响派发。仅校验格式，请在宿主确认模型可用性。");
-      if (!cmd.args.length && process.stdin.isTTY && process.stdout.isTTY) return menu(models, cmd.host);
+      if (!cmd.args.length && process.stdin.isTTY && process.stdout.isTTY) return menu(models, cmd.host, home);
       if (!cmd.args.length || cmd.args[0] === "list") return models.list();
       return models.change(cmd.args, cmd.dryRun);
     }

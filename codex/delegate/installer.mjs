@@ -320,6 +320,7 @@ export function codexModels(bundle, home) {
   const initial = snapshot();
   return {
     levels: efforts,
+    current: Object.fromEntries(Object.entries(initial.state.effective()).map(([name, config]) => [name, config.model])),
     list() { submodel(bundle, initial.roles, initial.state, [], false); },
     change(args, dryRun) {
       const { roles, state } = snapshot();
