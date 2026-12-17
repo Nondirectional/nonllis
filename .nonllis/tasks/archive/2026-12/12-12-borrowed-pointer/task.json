@@ -1,0 +1,10 @@
+{
+  "name": "12-12-borrowed-pointer",
+  "title": "并行窗口：借来的 active 指针不能当成自己的当前任务",
+  "status": "completed",
+  "created_at": "2026-12-12",
+  "completed_at": "2026-12-17",
+  "branch": null,
+  "parent": null,
+  "notes": ""
+}

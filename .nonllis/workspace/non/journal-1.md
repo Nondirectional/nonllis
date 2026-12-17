@@ -1088,3 +1088,29 @@ nonllis 0.2.0 提供共享五角色、双宿主派发、分层模型偏好和可
 ### Status
 
 [OK] **Completed**
+
+
+## Session 26: 并行窗口：借来的 active 指针不能当成自己的当前任务
+<!-- nonllis:session 26 -->
+
+**Date**: 2026-12-17
+**Task**: 12-12-borrowed-pointer
+**Branch**: `main`
+
+### Summary
+
+归档纯规划任务：PRD 已写全（借来的指针须显式标注、写操作默认目标只认本会话），未进入实现阶段，按用户要求归档。
+
+### Decisions
+
+- 用户要求直接归档，未走 start/finish 流程，任务从未进入 in_progress
+- 无工作提交，journal 条目不带 commits
+- dispatch: worker=0 reviewer=0
+
+### Git Commits
+
+(No commits - planning session)
+
+### Status
+
+[OK] **Completed**
