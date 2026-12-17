@@ -1248,3 +1248,37 @@ PRD 批准覆盖范围内必要的本地提交，归档列出实际工作提交�
 ### Status
 
 [OK] **Completed**
+
+
+## Session 31: 发布 nonllis 0.2.3 到 npm
+<!-- nonllis:session 31 -->
+
+**Date**: 2026-12-17
+**Task**: 12-17-npm-release-023
+**Branch**: `main`
+
+### Summary
+
+已发布包含灵活提交规则的 nonllis@0.2.3，公共 latest、下载包完整性及空缓存安装均已验证。
+
+### Decisions
+
+- 以 466d527 为基线，仅同步版本信息。通过暂存区隔离构建，未将工作区包文件的其他变更或 .openidea 纳入发行物。
+- dispatch: worker=0 reviewer=1(~1m)。Descartes 独立只读评审通过，核对了暂存区、隔离快照、发行包清单、SHA-512 和测试记录。
+- npm 接受上传后异步更新 latest。默认 tarball 地址曾缓存 404，待缓存刷新后重新下载和安装验证成功。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `e54de32` | chore(release): 发布 nonllis 0.2.3 |
+
+### Testing
+
+- [OK] npm ci、npm run typecheck、npm test（34 文件 684 项）、npm run build 通过。
+- [OK] test:codex（含 install）、test:delegate、test:pi（348 项及真实进程）、test:install 全通过。
+- [OK] npm publish --dry-run 预演与发行清单 83 个文件一致。公共 npm latest 指向 0.2.3，SHA-512 与本地一致，cmp 比对完全相同，空缓存安装后 nonllis --version 输出 0.2.3。
+
+### Status
+
+[OK] **Completed**

@@ -8,7 +8,7 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-1.md`
-- **Total Sessions**: 30
+- **Total Sessions**: 31
 - **Last Active**: 2026-12-17
 <!-- @@@/auto:current-status -->
 
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-1.md` | ~1250 | Active |
+| `journal-1.md` | ~1284 | Active |
 <!-- @@@/auto:active-documents -->
 
 ---
@@ -29,6 +29,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 31 | 2026-12-17 | 发布 nonllis 0.2.3 到 npm | `e54de32` | `main` |
 | 30 | 2026-12-17 | 按任务范围授权本地提交，取消工作提交笔数门禁 | `39a9b9e` | `feat/flexible-commits` |
 | 29 | 2026-12-17 | 统一主会话调度策略并发布 nonllis 0.2.2 | `a3aa253` | `main` |
 | 28 | 2026-12-17 | 统一五角色提示词并发布 nonllis 0.2.1 | `1756649` | `main` |
