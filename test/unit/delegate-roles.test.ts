@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
+import { dispatchPolicy, roleGuidelines } from "../../delegate/guidance.ts";
 import { roleNames } from "../../delegate/models.mjs";
 import { parseFrontmatter } from "@earendil-works/pi-coding-agent";
 
@@ -11,6 +12,7 @@ it("两端共用五个角色与通用守则，模板不嵌入宿主专属命令"
   expect(shared).toContain("只读角色不得修改文件");
   for (const status of ["DONE", "PARTIAL", "BLOCKED", "NEEDS_DECISION"]) {
     expect(shared).toContain(status);
+    expect(dispatchPolicy).toContain(status);
   }
   for (const name of roleNames) {
     const { frontmatter, body } = parseFrontmatter(readFileSync(join("agents", name + ".md"), "utf8"));
@@ -19,6 +21,18 @@ it("两端共用五个角色与通用守则，模板不嵌入宿主专属命令"
     expect(body.trim()).toMatch(/^你是一名/);
     if (name !== "worker") expect(body).toContain("不修改任何文件");
   }
+});
+
+it("主会话指引覆盖两个宿主的全部角色，角色前缀之外使用同一套分工", () => {
+  const pi = roleGuidelines("").join("\n");
+  const codex = roleGuidelines("acp_").join("\n");
+  for (const role of roleNames) {
+    expect(pi).toContain(role);
+    expect(codex).toContain("acp_" + role);
+  }
+  expect(codex.replaceAll("acp_", "")).toBe(pi);
+  expect(dispatchPolicy).toContain("结论冲突");
+  expect(dispatchPolicy).toContain("必需评审未通过");
 });
 
 // 两端可能同时取到错误的角色正文，单测同源性无法发现角色互换。

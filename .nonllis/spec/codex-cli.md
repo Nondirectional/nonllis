@@ -37,6 +37,7 @@ verifyTurn(host.dataDir, turn, bound);
 - 记录缺失、过期、目录或客户线冲突时在 `readActiveTask` 之前拒绝。读活动任务也可能写失效指针的墓碑。Hook 调用 `renderState` 时传 `{ readOnly: true }`，包括附加信息采集在内都不可清理指针。
 - 首次 init 前也核对线变量摘要，使用 `buildManifestInput`、`validateReposConfig` 及 `resolveLine` 检验拟创建的配置。未声明的自定义变量、无效线目录或与拟建工作区冲突的旧指针需要在落盘前拒绝。成功 init 后重新绑定，允许同轮建任务。
 - 有线指针在未定线会话恢复时，如果同名目录命中多条线或命中的线与指针冲突，输出警告并拒写。显式指定名称的任务、日志和工作树操作也须用 `resolveTaskTarget` 核对目标。
+- Codex CLI 0.178.0 的原生子线程也会触发 UserPromptSubmit，共用主线程的 session_id，却有独立 turn_id。只要带非空值（非 null / undefined）的 `agent_id` 或 `agent_type`，在绑定与 recordTurn 前返回空结果，否则会覆盖主线程的最新轮次。不可只在拼接提示时过滤。
 - `additionalContext` 会累积。恢复、分叉会带入旧消息。每次输入发送完整的当前状态，包括 `no_task`，标明新状态优先。压缩后 `SessionStart` 额外提供状态。
 - 兼容清单的 MCP 保留会话 cwd，`args` 不展开 `${PLUGIN_ROOT}`。插件版本、marketplace 名和缓存入口保持一致。`env_vars` 只传 CODEX_HOME、NONLLIS_LINE 和构建时列出的自定义线变量名。不要打包变量值。升级 CLI 时用真实安装回归，特别检查 cwd、环境及 `_meta`。
 - 插件的真实技能调用名带命名空间，例如 `$nonllis:nonllis-status`。只检查说明文字会漏掉短名无法加载正文的问题，集成测试须断言请求中有 `<name>nonllis:nonllis-status</name>`。

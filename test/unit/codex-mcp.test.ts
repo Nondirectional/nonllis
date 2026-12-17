@@ -59,7 +59,8 @@ it("拒绝旧轮次、伪造参数与不完整元数据，不在项目写文件"
   }
   await call("task", { action: "current" }, meta(), true);
   expect(readdirSync(host.cwd)).toEqual([]);
-  await call("init");
+  expect(await call("init")).toContain("主会话调度");
+  expect(await call("init")).not.toContain("主会话调度");
   expect(await call("task", { action: "unknown" }, meta(), true)).toContain("invalid arguments");
   const created = await call("task", { action: "create", title: "one", slug: "one" });
   expect(created).toContain("-one");

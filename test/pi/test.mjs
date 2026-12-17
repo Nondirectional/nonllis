@@ -122,10 +122,22 @@ async function smoke(jiti) {
     for (const name of ["acp_delegate", "acp_delegate_wait", "acp_delegate_cancel", "subagent_models"]) {
       assert.equal(names(requests[0]).filter(t => t === name).length, 1, result.stderr || name);
     }
+    // 直接核对宿主发送的正文，防止只在工具描述中列出角色而遗漏选择指引。
+    const waitTool = requests[0].tools.find(t => t.function.name === "acp_delegate_wait");
+    assert.match(waitTool.function.description, /read 读取结果文件/);
+    const parentPrompt = JSON.stringify(requests[0].messages);
+    assert.equal(parentPrompt.split("主会话调度").length, 2);
+    assert.match(parentPrompt, /追踪调用链交给 researcher/);
+    assert.match(parentPrompt, /复杂依赖由 planner/);
+    assert.match(parentPrompt, /方案取舍咨询 oracle/);
+    assert.match(parentPrompt, /独立的 reviewer/);
+    assert.match(parentPrompt, /实现与验证交给 worker/);
+    assert.match(parentPrompt, /NEEDS_DECISION/);
     const child = requests.find(r => r.model === "ok");
     assert(child, result.stdout.slice(-1500));
     assert(!names(child).some(n => /^(acp_delegate|nonllis_|subagent_models)/.test(n)));
     assert.match(JSON.stringify(child.messages), /直接作为结果/);
+    assert.doesNotMatch(JSON.stringify(child.messages), /主会话调度|追踪调用链交给 researcher/);
     assert.match(JSON.stringify(requests.at(-1).messages.at(-1)), /本地成功 ok/);
     assert(!existsSync(join(cwd, ".nonllis")));
     console.log("Pi CLI 双入口、一次性同步、子代理隔离通过");

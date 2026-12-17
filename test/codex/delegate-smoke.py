@@ -21,8 +21,16 @@ class Provider(BaseHTTPRequestHandler):
 
     def do_POST(self):
         request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-        first = not self.server.requests
-        self.server.requests.append(request)
+        # 启用 Hook 后，子线程发送首个请求前会启动 Node。主线程过早结束会取消它们。
+        with self.server.ready:
+            first = not self.server.requests
+            self.server.requests.append(request)
+            text = json.dumps(request["input"])
+            if SENTINEL not in text:
+                self.server.children.update(role for role in ROLES if role + "_ONLY" in text)
+                self.server.ready.notify_all()
+            elif not first:
+                self.server.ready.wait_for(lambda: len(self.server.children) == len(ROLES), timeout=10)
         items = [{"type": "message", "id": "msg_ok", "role": "assistant",
                   "content": [{"type": "output_text", "text": "OK"}]}]
         if first:
@@ -47,6 +55,8 @@ class Provider(BaseHTTPRequestHandler):
 def smoke(project, coexist=False):
     with tempfile.TemporaryDirectory() as temp, ThreadingHTTPServer(("127.0.0.1", 0), Provider) as server:
         server.requests = []
+        server.ready = threading.Condition()
+        server.children = set()
         threading.Thread(target=server.serve_forever, daemon=True).start()
         home = Path(temp).resolve() / "home"
         cwd = home.parent / "work"
@@ -96,7 +106,8 @@ stream_max_retries = 0
         run("codex", "plugin", "marketplace", "add", market)
         run("codex", "plugin", "add", "nonllis@nonllis-local")
         result = subprocess.run([
-            "codex", "exec", "--ephemeral", "--strict-config", "--skip-git-repo-check",
+            # 只信任临时 HOME 中的测试副本，验证真实子线程 Hook 与主线程隔离。
+            "codex", "exec", "--dangerously-bypass-hook-trust", "--ephemeral", "--strict-config", "--skip-git-repo-check",
             "-s", "read-only", "--json",
             SENTINEL + " Read $nonllis:nonllis-status and $submodel usage. Use $acp-delegate to spawn an acp_reviewer and an acp_researcher in parallel.",
         ], cwd=cwd, env=env, timeout=45, stdin=subprocess.DEVNULL, capture_output=True, text=True)
@@ -107,12 +118,16 @@ stream_max_retries = 0
         inputs = [json.dumps(r["input"], ensure_ascii=False) for r in server.requests]
         assert "协调原生子代理" in inputs[0] and SENTINEL in inputs[0]
         assert "管理子代理模型" in inputs[0]
+        assert inputs[0].count("主会话调度") == int(project)
+        if project:
+            assert "追踪调用链交给 acp_researcher" in inputs[0]
         for skill in ("submodel", "acp-delegate", "nonllis:nonllis-status"):
             assert inputs[0].count(f"<name>{skill}</name>") == 1, skill
         assert (cwd / ".nonllis").exists() == project
         for role in ROLES:
             prompt = json.dumps(roles[role]["developer_instructions"].strip(), ensure_ascii=False)[1:-1]
             child, text = next((r, text) for r, text in zip(server.requests, inputs) if prompt in text)
+            assert "主会话调度" not in text and "Current nonllis snapshot" not in text
             assert SENTINEL not in text and role + "_ONLY" in text
             assert all(other + "_ONLY" not in text for other in ROLES if other != role)
             if role == "acp_reviewer":

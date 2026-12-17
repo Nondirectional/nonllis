@@ -11,6 +11,7 @@ import { Type } from "typebox";
 import type { Component } from "@earendil-works/pi-tui";
 import type { ExtensionAPI, ExtensionContext, ExtensionUIContext } from "@earendil-works/pi-coding-agent";
 
+import { roleGuidelines } from "../../delegate/guidance.ts";
 import { discoverAgents, findAgent, formatAgentList, roleFiles } from "./agents.ts";
 import {
   currentDepth,
@@ -338,7 +339,7 @@ export default function (pi: ExtensionAPI) {
     return waitResult(done, timeoutMs ?? 0);
   }
 
-  /** wait / 同步 delegate 共用的结果组装。justFinished=true 表示正文还没通过别的途径给过模型。 */
+  /** 等待和同步派发共用交付记录，已发通知时只提示读取路径。 */
   function waitResult(run: DelegateRun, waitedMs: number): ToolRes {
     if (run.status === "running" || run.status === "queued") {
       return text(
@@ -347,7 +348,7 @@ export default function (pi: ExtensionAPI) {
         { runId: run.runId, status: run.status },
       );
     }
-    // 三个互斥标记任一为真都算"正文已到达模型"：通知注入过 / wait 取走过 / 模型自己 read 过。
+    // 通知只提供路径，等待和读取才提供正文。任一方式完成交付后，后续等待都不再返回全文。
     // 漏掉 consumed 会让同一 runId 的第二次 wait 再吐一遍全文（reviewer 发现；之前的 RPC 测试
     // 恰好因为另一次 flush 把它当 lost 带上才没暴露）。
     if (run.injected || run.consumed || run.readSuppressed) {
@@ -366,19 +367,12 @@ export default function (pi: ExtensionAPI) {
     name: "acp_delegate",
     label: "ACP Delegate",
     description:
-      "把一个自包含的任务交给一个运行在干净上下文里的子代理。默认异步：立即返回 runId，" +
-      "完成后注入一条完成通知（只带结果文件路径）。用 acp_delegate_wait 取结果。\n\n角色清单：\n" +
+      "把自包含的任务交给子代理。同步调用直接返回结果，异步调用返回 runId。" +
+      "可用 acp_delegate_wait 等待，或收到完成通知后用 read 读取结果文件。\n\n角色清单：\n" +
       formatAgentList(roleFiles(process.cwd())),
     promptSnippet:
       "Use acp_delegate for delegation. Dispatch prompts must be fully self-contained (paths, goals, constraints) — the sub-agent cannot see this conversation.",
-    // 五个角色都要点名。工具描述里的角色清单只给 name/description，模型选型主要看这段 guidelines；
-    // 早期只点名 researcher/reviewer/worker，planner/oracle 就成了「存在但想不起来用」——
-    // description 里写得再准也压不过 guidelines 的先验。所以这里按用途逐个点名，不靠模型自己猜。
-    promptGuidelines: [
-      "Prefer acp_delegate with role researcher for read-only codebase exploration, reviewer for quality checks, worker for scoped implementation.",
-      "Use planner to turn a large or risky change into an ordered plan (steps, verification commands, rollback points) before any code is written; use oracle for design/troubleshooting questions and trade-off advice where nothing should be edited.",
-      "Independent tasks may be dispatched in parallel in the same message.",
-    ],
+    promptGuidelines: roleGuidelines(""),
     parameters: Type.Object({
       agent: Type.String({ description: "角色名（见角色清单）" }),
       task: Type.Optional(Type.String({ description: "完整、自包含的任务描述" })),
@@ -399,7 +393,7 @@ export default function (pi: ExtensionAPI) {
     name: "acp_delegate_wait",
     label: "ACP Delegate Wait",
     description:
-      "阻塞直到指定 run 结束并返回其结果。没有状态查询工具——这是唯一的取结果途径。超时只返回超时信息，完成后仍有通知。",
+      "阻塞等待指定 run 结束。已送达完成通知时，用 read 读取结果文件。等待超时不取消后台任务，不要轮询。",
     promptSnippet: "Use acp_delegate_wait({ runId }) to block for a dispatched run's result. Do not poll.",
     parameters: Type.Object({
       runId: Type.String(),

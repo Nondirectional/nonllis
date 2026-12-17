@@ -12,7 +12,7 @@ export const templates = files("templates", "prd spec-index workspace-index work
 export const releaseFiles = [
   "dist/cli.mjs", "install.mjs", "package.json", "LICENSE", "README.md", "workflow.md",
   "agents/_shared/subagent-conduct.md", ...roleNames.map(name => "agents/" + name + ".md"),
-  "delegate/models.mjs", "delegate/context.ts",
+  "delegate/models.mjs", "delegate/context.ts", "delegate/guidance.ts",
   "extensions/delegate/LICENSE",
   ...files("extensions/delegate", "agents config events fleet index model-edit notify runner submodel", ".ts"),
   ...files("extensions/nonllis", "atomic commit-plan context git index init journal pointers provision repos-config " +

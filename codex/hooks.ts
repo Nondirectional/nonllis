@@ -1,5 +1,6 @@
 /** Hook 的返回值作为 developer 消息累积。每轮明确覆盖旧状态，压缩后即使没有新输入也能恢复。 */
 import { renderStartup, renderState } from "../extensions/nonllis/runtime.ts";
+import { codexDispatch } from "./guidance.ts";
 import { bind, recordTurn, sessionKey, turnId, type Host } from "./session.ts";
 
 const latest = "Current nonllis snapshot. Supersedes all earlier task state, including inherited or resumed history.";
@@ -16,6 +17,9 @@ export async function runHook(event: Record<string, unknown>, host: Host) {
   try {
     const name = event.hook_event_name;
     if (name !== "SessionStart" && name !== "UserPromptSubmit") return {};
+    // 原生子线程的输入 Hook 与主线程共用 session_id，却有独立的 turn_id。
+    // 必须在记录轮次前返回，否则子线程会覆盖主线程的 MCP 校验依据。
+    if (event.agent_id != null || event.agent_type != null) return {};
     const key = sessionKey(event.session_id);
     const bound = await bind(event.cwd, key, host.env);
     const { ws, exec } = bound;
@@ -25,7 +29,7 @@ export async function runHook(event: Record<string, unknown>, host: Host) {
     }
     if (!ws) return {};
     const parts: string[] = [];
-    if (name === "SessionStart") parts.push(await renderStartup(ws, exec, host.packageRoot));
+    if (name === "SessionStart") parts.push(codexDispatch, await renderStartup(ws, exec, host.packageRoot));
     if (name === "UserPromptSubmit" || event.source === "compact") {
       parts.push(latest, await renderState(ws, exec, host.packageRoot, { readOnly: true }), mapping);
     }

@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, rmSync, readFileSync, writeFileSync } from "node
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { resolvePolicy, resolveRunModel, formatModelArg, resolveWaitTimeoutMs, resolvePerCallTimeoutMs, splitModelSpec, currentDepth, isSubagent, shouldInjectSystemNote, resolveErrorStreakLimit, PI_DEFAULT_MAX_RETRIES, DEPTH_ENV } from "../../extensions/delegate/config.ts";
-import { discoverAgents, findAgent, builtinAgentTemplates, resolveIncludes, packageDir, extensionDir } from "../../extensions/delegate/agents.ts";
+import { discoverAgents, findAgent, builtinAgentTemplates, resolveIncludes, packageDir } from "../../extensions/delegate/agents.ts";
 import { applyEventLine, newEventState, assistantText } from "../../extensions/delegate/events.ts";
 import { Gate, taskTitle, taskWithProtocol, buildChildEnv, buildPiArgs, extensionArgsForChild, extensionLoadedViaArgv, packageExtensionEntries } from "../../extensions/delegate/runner.ts";
 import { applyChange, buildTable, buildTargets, describeThinkingSummary, findTarget, formatResult, parseModelSpec, parseThinkingSpec, resetTarget, setFrontmatterField, THINKING_TARGET_ID } from "../../extensions/delegate/submodel.ts";
@@ -110,14 +110,6 @@ eq("系统提示说明：非法深度值不误判为子代理", shouldInjectSyst
     ["并行派发", /并行派发/],
   ];
   for (const [label, re] of noteRules) eq(`系统提示说明含「${label}」`, re.test(DELEGATE_SYSTEM_NOTE), true);
-
-  // 每个内置角色都要在 promptGuidelines 里点名。光出现在工具描述的角色清单里不够：
-  // 清单只给 name/description，早期只点名 3 个时 planner/oracle 就成了“存在但想不起来用”。
-  const idxSrc = readFileSync(join(extensionDir(), "index.ts"), "utf-8");
-  const gStart = idxSrc.indexOf("promptGuidelines:");
-  const guidelines = idxSrc.slice(gStart, idxSrc.indexOf("],", gStart));
-  eq("promptGuidelines 段提取成功", guidelines.length > 100, true);
-  for (const a of builtinAgentTemplates()) eq(`promptGuidelines 点名 ${a.name}`, guidelines.includes(a.name), true);
 }
 
 // agents

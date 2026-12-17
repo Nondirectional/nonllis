@@ -3,6 +3,7 @@ import { afterEach, expect, it } from "vitest";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { dispatchPolicy, roleGuidelines } from "../../delegate/guidance.ts";
 import { runHook } from "../../codex/hooks.ts";
 
 const dirs: string[] = [];
@@ -70,4 +71,33 @@ it("Hook 读取失效指针时不写墓碑、不删镜像，清理留给核验�
   expect(readFileSync(file, "utf8")).toBe(pointer);
   expect(readFileSync(mirror, "utf8")).toBe("12-16-gone");
   expect(result.hookSpecificOutput?.additionalContext).toContain("Stale pointer ignored");
+});
+
+it("主会话启动和压缩恢复提供完整调度策略，普通轮次不重复，超长项目覆盖仍保留状态", async () => {
+  const { dot, hook } = fixture();
+  mkdirSync(dot);
+  writeFileSync(join(dot, "workflow.local.md"), "q".repeat(12000));
+  for (const source of ["startup", "resume", "compact"]) {
+    const context = (await hook("SessionStart", { source })).hookSpecificOutput!.additionalContext;
+    expect(context).toContain(dispatchPolicy);
+    for (const line of roleGuidelines("acp_")) expect(context).toContain(line);
+    expect(context).not.toContain("acp_delegate");
+    expect(context.length).toBeLessThanOrEqual(10000);
+    if (source === "compact") expect(context).toContain("Status: no_task");
+  }
+  expect((await hook()).hookSpecificOutput!.additionalContext).not.toContain(dispatchPolicy);
+});
+
+it("同一会话中子线程不接收主会话指引，也不替换原有轮次", async () => {
+  const { dot, hook, host } = fixture();
+  mkdirSync(dot);
+  await hook();
+  for (const identity of [{ agent_id: "child" }, { agent_type: "acp_reviewer" }]) {
+    expect(await hook("UserPromptSubmit", { ...identity, turn_id: "child-turn" })).toEqual({});
+    expect(await hook("SessionStart", { ...identity, source: "compact" })).toEqual({});
+  }
+  const { readFileSync } = await import("node:fs");
+  const files = readdirSync(host.dataDir);
+  expect(files).toHaveLength(1);
+  expect(JSON.parse(readFileSync(join(host.dataDir, files[0]), "utf8")).turn).toBe("t");
 });

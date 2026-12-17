@@ -101,6 +101,7 @@ async function check() {
   const empty = await turn([], { message: "$nonllis:nonllis-status" });
   assert(JSON.stringify(empty.first.input).includes("<name>nonllis:nonllis-status</name>"), "Codex did not expand the status skill");
   assert(!empty.state);
+  assert(!empty.messages.some(m => m.includes("主会话调度")));
   const tools = empty.first.tools.find((t) => t.name === "mcp__nonllis")?.tools;
   assert.deepEqual(tools?.map((tool) => tool.name).sort(), ["nonllis_init", "nonllis_journal", "nonllis_task", "nonllis_worktree"]);
   for (const skill of readdirSync(join(market, "plugins/nonllis/skills"))) assert(JSON.stringify(empty.first).includes(skill), skill);
@@ -113,6 +114,7 @@ async function check() {
     assert(name);
     const other = await turn([]);
     assert.match(other.state, /Status: no_task/);
+    assert.equal(other.messages.filter(m => m.includes("主会话调度")).length, 1);
     assert.match(other.state, /explicit handoff, verify the named task and PRD before start/);
     assert.doesNotMatch(other.state, /^Active task:/m);
     assert.notEqual(other.id, a.id);
@@ -121,10 +123,11 @@ async function check() {
     const resumed = await turn([task("start", { name, commits: 1 })], { resume: a.id, forceCompact: true });
     assert.equal(resumed.id, a.id);
     assert.match(resumed.state, /Status: planning/);
+    assert(resumed.messages.some(m => m.includes("主会话调度")));
     assert(resumed.messages.some((m) => m.includes("Checkout: main")));
     assert(requests.length >= 3, "CLI skipped compaction");
     const restored = requests.at(-1).input.filter((m) => m.role === "developer").flatMap((m) => m.content.map((c) => c.text));
-    assert(restored.some((m) => m.includes("Checkout: main") && m.includes("Status: in_progress")), "compact did not refresh the task state");
+    assert(restored.some((m) => m.includes("主会话调度") && m.includes("Checkout: main") && m.includes("Status: in_progress")), "compact did not refresh the task state");
     const fork = await turn([], { fork: a.id });
     assert.notEqual(fork.id, a.id);
     assert.match(fork.state, /Status: no_task/);

@@ -4,10 +4,10 @@
 
 ## 快速上手
 
-需要 Node.js 20+、npm、Git 和所选宿主。只使用 Codex 时无需安装 Pi，反之亦然。运行 `npm install -g nonllis` 安装最新版本。离线安装时将构建好的 npm 包复制到目标设备，下面以 0.2.1 为例。
+需要 Node.js 20+、npm、Git 和所选宿主。只使用 Codex 时无需安装 Pi，反之亦然。运行 `npm install -g nonllis` 安装最新版本。离线安装时将构建好的 npm 包复制到目标设备，下面以 0.2.2 为例。
 
 ```sh
-npm install -g --offline ./nonllis-0.2.1.tgz
+npm install -g --offline ./nonllis-0.2.2.tgz
 nonllis --version
 nonllis install codex --dry-run
 nonllis install codex
@@ -83,6 +83,12 @@ nonllis submodel pi reset worker
 | 只读比较方案、解释取舍 | oracle | acp_oracle |
 | 按授权文件范围实现并验证 | worker | acp_worker |
 | 独立只读评审 | reviewer | acp_reviewer |
+
+主会话根据任务规模、依赖和已知模型成本选择分工。简单问题通常直接处理。例如排查跨模块问题时，可以让调研员追踪调用链，主会话同时核对复现条件。要并行实现，先划清各自可写的文件。实际派发仍受宿主权限、用户要求和项目审批约束，提示词不会切换模型。
+
+Pi 把调度规则加入主会话系统提示和工具指引。Codex 在已初始化项目的会话启动、恢复和压缩后通过 Hook 提供规则，在会话内首次调用 `nonllis_init` 初始化项目时，工具结果会补充指引。若从外部终端初始化，重开或恢复会话即可加载完整指引。未初始化目录仍可显式使用 `$acp-delegate`。
+
+主会话收到 `DONE` 后核对证据，收到 `PARTIAL` 后补齐缺口，遇到 `BLOCKED` 时核实阻塞，遇到 `NEEDS_DECISION` 时处理取舍。评审员完成检查后仍可判定验收不通过。
 
 在 Codex 对话中可输入以下内容。
 
