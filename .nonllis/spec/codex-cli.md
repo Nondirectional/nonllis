@@ -35,6 +35,7 @@ verifyTurn(host.dataDir, turn, bound);
 
 - `session_id` 对应 `_meta.threadId`、`sessionId` 及 `x-codex-turn-metadata` 的根线程标识。`turn_id` 只供当轮校验。恢复沿用指针，分叉用新键。见 [指针契约](./worktree.md)。
 - 记录缺失、过期、目录或客户线冲突时在 `readActiveTask` 之前拒绝。读活动任务也可能写失效指针的墓碑。Hook 调用 `renderState` 时传 `{ readOnly: true }`，包括附加信息采集在内都不可清理指针。
+- `snapshot` 保留宿主推断线与原始环境摘要。通过验证后才叠加会话选择与活动任务，`nonllis_line use/clear` 不重写轮次。多仓每次输入刷新 Git 与规范。单次跨线建任务后，下一次绑定检查须先核对自有指针指向的唯一任务，允许有效任务线不同于宿主默认。
 - 首次 init 前也核对线变量摘要，使用 `buildManifestInput`、`validateReposConfig` 及 `resolveLine` 检验拟创建的配置。未声明的自定义变量、无效线目录或与拟建工作区冲突的旧指针需要在落盘前拒绝。成功 init 后重新绑定，允许同轮建任务。
 - 有线指针在未定线会话恢复时，如果同名目录命中多条线或命中的线与指针冲突，输出警告并拒写。显式指定名称的任务、日志和工作树操作也须用 `resolveTaskTarget` 核对目标。
 - Codex CLI 0.178.0 的原生子线程也会触发 UserPromptSubmit，共用主线程的 session_id，却有独立 turn_id。只要带非空值（非 null / undefined）的 `agent_id` 或 `agent_type`，在绑定与 recordTurn 前返回空结果，否则会覆盖主线程的最新轮次。不可只在拼接提示时过滤。

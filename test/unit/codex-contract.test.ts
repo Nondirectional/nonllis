@@ -93,10 +93,11 @@ function writeJournalSkeleton(root: string): void {
 }
 
 describe("工具定义与 pi 注册（参数枚举与必填项一致性）", () => {
-  it("toolDefinitions 是四个纯 JSON Schema 定义", () => {
+  it("toolDefinitions 是五个纯 JSON Schema 定义", () => {
     expect(toolDefinitions.map((item) => item.name).sort()).toEqual([
       "nonllis_init",
       "nonllis_journal",
+      "nonllis_line",
       "nonllis_task",
       "nonllis_worktree",
     ]);
@@ -108,6 +109,8 @@ describe("工具定义与 pi 注册（参数枚举与必填项一致性）", () 
 
     const byName = new Map(toolDefinitions.map((item) => [item.name, item.inputSchema as any]));
     const task = byName.get("nonllis_task")!;
+    expect(task.properties.line.type).toBe("string");
+    expect(byName.get("nonllis_line").properties.action.enum).toEqual(["list", "current", "use", "clear"]);
     expect(task.type).toBe("object");
     expect(task.required).toEqual(["action"]);
     expect(task.properties).not.toHaveProperty("commits");
@@ -151,6 +154,7 @@ describe("工具定义与 pi 注册（参数枚举与必填项一致性）", () 
     expect(tools.map((tool) => tool.name).sort()).toEqual([
       "nonllis_init",
       "nonllis_journal",
+      "nonllis_line",
       "nonllis_task",
       "nonllis_worktree",
     ]);
@@ -215,9 +219,9 @@ describe("executeTool 分发与拒绝条件", () => {
     expect(existsSync(join(dir, ".nonllis"))).toBe(false);
   });
 
-  it("ws 为 null 时三个项目工具都返回未初始化错误", async () => {
+  it("ws 为 null 时四个项目工具都返回未初始化错误", async () => {
     const dir = makeTempDir("nonllis-codex-contract-guard-");
-    for (const name of ["nonllis_task", "nonllis_journal", "nonllis_worktree"]) {
+    for (const name of ["nonllis_task", "nonllis_line", "nonllis_journal", "nonllis_worktree"]) {
       const result = await executeTool(name, { action: "list" }, {
         ws: null,
         cwd: dir,

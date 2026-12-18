@@ -204,9 +204,16 @@ pi install ~/Projects/nonllis        # 或 pi install git:github.com/Nondirectio
 | Tool | 用途 |
 |---|---|
 | `nonllis_init` | 生成 `.nonllis/` 骨架；在 `AGENTS.md` 写入受管区块；polyrepo：传 `repos`（可选 `lines`）生成 `.nonllis/repos.json`，落地步骤见 `docs/polyrepo-rollout.md` |
+| `nonllis_line` | 查看可用线 `list`、当前线和代码路径 `current`、设定会话默认线 `use`、清除偏好 `clear` |
 | `nonllis_task` | 任务生命周期：`create` / `start` / `finish` / `archive` / `list` / `current` / `status`（多 checkout doctor） |
 | `nonllis_journal` | 追加 journal 条目并更新 `index.md`（`/nonllis-journal` 同源） |
 | `nonllis_worktree` | worktree 编排：`up` / `merge` / `down` / `status`（需 `.nonllis/worktree.json`） |
+
+### 在项目根目录切换客户线
+
+配置了 `.nonllis/repos.json` 的 `lines` 后，可在 Pi 或 Codex 里直接说“设置 NONLLIS_LINE=sf”。Agent 调用 `nonllis_line` 的 `{"action":"use","line":"sf"}`，同一轮就能继续建任务。恢复原会话会沿用选择，其他窗口和分叉独立。用 `clear` 恢复启动时的环境变量或目录推断。
+
+只想给一个任务指定客户线时，向 `nonllis_task` 传入 `{"action":"create","title":"修复草稿路径","line":"sf"}`。任务落到 `.nonllis/tasks/lines/sf/`，期间工具、成员仓和规范跟随 sf。结束或归档后恢复原来的默认线。跨线开发前先收尾当前任务。选线不会修改 shell 的工作目录或环境变量，请按工具返回的成员仓绝对路径操作。
 
 ## 关键约定
 
@@ -214,7 +221,7 @@ pi install ~/Projects/nonllis        # 或 pi install git:github.com/Nondirectio
 - 状态分作用域：任务目录与 spec 随分支；会话指针、`active-task` 镜像、`archive/`、`journal` 属仓库（主 checkout）。
 - git worktree：`git worktree list --porcelain` 首条 = 主工作树（`repoRoot`）；`archive` / `journal` 在 worktree 里会被拒绝。
 - 旧项目零迁移：`RUNTIME/active-task` 旧格式继续可读；非 git 项目行为与单根时代一致。
-- **polyrepo（纪律根 + 多个独立 git 成员仓 + 客户线）**：纪律根下放 `.nonllis/repos.json` 即启用，文件缺失 = 单仓模式（删文件即回滚）。线身份由 `NONLLIS_LINE` > cwd（`lines/<line>/…`）> 无线 推断；有线时任务落 `tasks/lines/<line>/`。契约见 `.nonllis/spec/polyrepo.md`。
+- **polyrepo（纪律根 + 多个独立 git 成员仓 + 客户线）**：纪律根下放 `.nonllis/repos.json` 即启用，文件缺失 = 单仓模式（删文件即回滚）。默认线依次取会话选择、配置的环境变量、cwd（`lines/<line>/…`）。未选线时可跨线查询或创建平台级任务；有线时任务落 `tasks/lines/<line>/`。契约见 `.nonllis/spec/polyrepo.md`。
 
 ## 文档
 

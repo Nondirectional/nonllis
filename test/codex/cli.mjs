@@ -91,7 +91,7 @@ async function check() {
   const config = join(market, "plugins/nonllis/.mcp.json");
   const transport = JSON.parse(text(config));
   assert.equal(transport.mcpServers.nonllis.default_tools_approval_mode, undefined);
-  // 仅临时副本允许模拟服务调用这四个工具。发行配置必须保留默认审批。
+  // 仅临时副本允许模拟服务调用这些工具。发行配置必须保留默认审批。
   if (mode !== "install") {
     transport.mcpServers.nonllis.default_tools_approval_mode = "approve";
     writeFileSync(config, JSON.stringify(transport));
@@ -103,9 +103,9 @@ async function check() {
   assert(!empty.state);
   assert(!empty.messages.some(m => m.includes("主会话调度")));
   const tools = empty.first.tools.find((t) => t.name === "mcp__nonllis")?.tools;
-  assert.deepEqual(tools?.map((tool) => tool.name).sort(), ["nonllis_init", "nonllis_journal", "nonllis_task", "nonllis_worktree"]);
+  assert.deepEqual(tools?.map((tool) => tool.name).sort(), ["nonllis_init", "nonllis_journal", "nonllis_line", "nonllis_task", "nonllis_worktree"]);
   for (const skill of readdirSync(join(market, "plugins/nonllis/skills"))) assert(JSON.stringify(empty.first).includes(skill), skill);
-  console.log("✓ detached plugin, skills, four MCP tools, silent empty project");
+  console.log("✓ detached plugin, skills, five MCP tools, silent empty project");
   if (mode !== "install") {
     const base = join(cwd, ".nonllis");
     const task = (action, params = {}) => ["nonllis_task", { action, ...params }];
@@ -168,9 +168,30 @@ async function check() {
       const line = await turn([["nonllis_init", manifest], task("create", { title: "line", slug: "fixture-line" })]);
       assert(readdirSync(join(base, "tasks/lines/qa")).some((name) => name.endsWith("-fixture-line")));
       const activeLine = await turn([], { resume: line.id });
-      assert(activeLine.messages.some((m) => m.includes(`Line: qa (from ${lineKey})`)));
+      assert((await turn([])).state.includes(`Line: qa (from ${lineKey})`));
+      assert(activeLine.state.includes("Line: qa (from active task)"));
       assert(activeLine.state.includes("Active task: .nonllis/tasks/lines/qa/"));
       assert(activeLine.state.includes("Dispatch paths: backend=" + join(cwd, "lines/qa/backend")));
+      delete env[lineKey];
+      const sf = join(cwd, "lines/sf/backend");
+      mkdirSync(sf, { recursive: true });
+      mkdirSync(join(base, "spec/lines/sf"), { recursive: true });
+      git("-C", sf, "init", "-q", "-b", "sf-main");
+      git("-C", sf, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "sf", "--allow-empty");
+      const selected = await turn([
+        ["nonllis_line", { action: "use", line: "sf" }],
+        ["nonllis_line", { action: "current" }],
+        task("create", { title: "SF task", slug: "sf-task" }),
+      ]);
+      const sfTask = readdirSync(join(base, "tasks/lines/sf")).find(name => name.endsWith("-sf-task"));
+      assert(sfTask);
+      const next = await turn([task("finish")], { resume: selected.id });
+      assert.match(next.state, /Line: sf \(from active task\)/);
+      assert.match(next.state, /Repo backend: sf-main/);
+      assert(next.state.includes(".nonllis/spec/lines/sf/") && next.state.includes(sf));
+      assert.match((await turn([], { resume: selected.id })).state, /Line: sf \(from session\)/);
+      assert.match((await turn([], { fork: selected.id })).state, /Line: \(none/);
+      console.log("✓ session line, same-turn create, refreshed Git/specs, resume and fork isolation");
       const manifestFile = join(base, "repos.json");
       const valid = text(manifestFile);
       writeFileSync(manifestFile, "{");

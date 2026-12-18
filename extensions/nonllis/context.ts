@@ -438,18 +438,18 @@ function formatJournalLine(info: JournalInfo | null): string {
  *   hy (from cwd) / hy (from NONLLIS_LINE) / (none — …)
  * 用 ws.line === undefined 判单仓；line 为 null 表示多仓但无线，不能靠真值判断。
  * (none) 是受支持的形态（未定线会话可操作所有线的任务，start 后由 state 段跟随），
- * env 配置了才追加 `set <env>` 提示（想固定线就用它），未配置时不提。
+ * 只有配置客户线时才提示选线。
  */
 export function formatLine(ws: Workspace, opts?: StartupOpts): string {
   if (ws.line !== undefined && ws.line !== null) {
     const source = ws.lineSource === "env" && opts?.linesEnv !== undefined
       ? `from ${opts.linesEnv}`
-      : "from cwd";
+      : `from ${ws.lineSource ?? "cwd"}`;
     return `Line: ${ws.line} (${source})`;
   }
   // (none)：未定线是受支持的用法——所有线的任务都可操作，start 某条线的任务后
   // 会话即跟随该线（state 段 `Line: <l> (from active task)` 行）。
-  const tail = opts?.linesEnv !== undefined ? `; set ${opts.linesEnv} to pin one` : "";
+  const tail = opts?.linesDir ? "; use nonllis_line use to select one" : "";
   return `Line: (none — all lines' tasks are operable; starting one adopts its line${tail})`;
 }
 

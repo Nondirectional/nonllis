@@ -31,7 +31,9 @@ export async function runHook(event: Record<string, unknown>, host: Host) {
     const parts: string[] = [];
     if (name === "SessionStart") parts.push(codexDispatch, await renderStartup(ws, exec, host.packageRoot));
     if (name === "UserPromptSubmit" || event.source === "compact") {
-      parts.push(latest, await renderState(ws, exec, host.packageRoot, { readOnly: true }), mapping);
+      parts.push(latest);
+      if (name === "UserPromptSubmit" && ws.repos) parts.push(await renderStartup(ws, exec, host.packageRoot));
+      parts.push(await renderState(ws, exec, host.packageRoot, { readOnly: true }), mapping);
     }
     return { hookSpecificOutput: { hookEventName: name, additionalContext: bounded(parts.join("\n")) } };
   } catch (error) {

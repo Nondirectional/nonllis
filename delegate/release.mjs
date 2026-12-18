@@ -16,7 +16,7 @@ export const releaseFiles = [
   "extensions/delegate/LICENSE",
   ...files("extensions/delegate", "agents config events fleet index model-edit notify runner submodel", ".ts"),
   ...files("extensions/nonllis", "atomic context git index init journal pointers provision repos-config " +
-    "runtime spec-routing task-name tasks tier tools workflow workspace worktree-config worktree", ".ts"),
+    "runtime session-line spec-routing task-name tasks tier tools workflow workspace worktree-config worktree", ".ts"),
   ...files("prompts", commands, ".md").map(path => path.replace("prompts/", "prompts/nonllis-")),
   ...skills.split(" ").map(name => "skills/nonllis-" + name + "/SKILL.md"),
   ...templates,

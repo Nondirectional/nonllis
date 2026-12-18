@@ -1,5 +1,5 @@
 /**
- * tools.ts — 四个 nonllis 工具的参数契约与业务入口（无 pi SDK 依赖）。
+ * tools.ts — nonllis 工具的参数契约与业务入口（无 pi SDK 依赖）。
  *
  * pi 与 Codex CLI 的 MCP 共用这里的 `toolDefinitions` 与 `executeTool`：
  * - 参数 schema 只定义一份，pi 的 `defineTool` 与 MCP 的 `inputSchema` 取同一对象，
@@ -15,6 +15,7 @@
  */
 
 import { Type, type TUnsafe } from "typebox";
+import { describeLine, runLineAction, sessionView, toolWorkspace } from "./session-line.ts";
 import type { ExecFn } from "./git.ts";
 import { runInit, type InitOptions, type ReposManifestInput } from "./init.ts";
 import { runJournal, type JournalParams } from "./journal.ts";
@@ -57,9 +58,15 @@ export const initParameters = Type.Object({
   }, { description: "customer-line config; omit = multiple repos without lines" })),
 });
 
+export const lineParameters = Type.Object({
+  action: stringEnum(["list", "current", "use", "clear"] as const),
+  line: Type.Optional(Type.String({ description: "Required only for use. Select an existing customer line for this session." })),
+});
+
 /** `nonllis_task` 的参数 schema。 */
 export const taskParameters = Type.Object({
   action: stringEnum(["create", "start", "finish", "archive", "list", "current", "status"] as const),
+  line: Type.Optional(Type.String({ description: "create only: assign this task to an existing customer line without changing the session default." })),
   title: Type.Optional(Type.String({ description: "create 时必填：任务标题" })),
   name: Type.Optional(
     Type.String({ description: "start/finish/archive 的目标任务目录名；finish/current 可省略（取 active）" }),
@@ -108,6 +115,7 @@ export const worktreeParameters = Type.Object({
 export const toolParameters = {
   nonllis_init: initParameters,
   nonllis_task: taskParameters,
+  nonllis_line: lineParameters,
   nonllis_journal: journalParameters,
   nonllis_worktree: worktreeParameters,
 };
@@ -132,10 +140,15 @@ export const toolDefinitions: ToolDefinition[] = [
     inputSchema: initParameters,
   },
   {
+    name: "nonllis_line",
+    description: "List customer lines, show current code roots, use a session default or clear it. For 设置 NONLLIS_LINE=sf call use with line sf, then continue the pending request immediately. No restart or shell export needed.",
+    inputSchema: lineParameters,
+  },
+  {
     name: "nonllis_task",
     description: [
       "Manage the nonllis task lifecycle for this project (.nonllis/tasks/).",
-      "Actions: create (make task dir + prd.md template, set active; needs title),",
+      "Actions: create (make task dir + prd.md template, set active; needs title; pass line for a single customer task from the project root),",
       "start (gate: prd.md must contain real Requirements and Acceptance Criteria; sets in_progress, records branch;",
       "adopts an already in_progress task when this session has no pointer),",
       "finish (clear this session's active-task pointer), archive (mark completed, move to tasks/archive/YYYY-MM/;",
@@ -195,6 +208,27 @@ export async function executeTool(
   params: Record<string, unknown>,
   ctx: ToolContext,
 ): Promise<ToolExecuteResult> {
+  if (name === "nonllis_init") return executeBoundTool(name, params, ctx);
+  if (!ctx.ws) return { ok: false, error: NOT_ACTIVE_ERROR };
+  if (name === "nonllis_line") return runLineAction(ctx.ws, params);
+  if (params.line !== undefined && (name !== "nonllis_task" || params.action !== "create")) {
+    return { ok: false, error: "Only nonllis_task create accepts line." };
+  }
+  const view = sessionView(ctx.ws);
+  if (!view) {
+    if (params.line !== undefined) return { ok: false, error: "Customer lines require a lines configuration in .nonllis/repos.json." };
+    return executeBoundTool(name, params, ctx);
+  }
+  if (!view.ok) return view;
+  const ws = toolWorkspace(ctx.ws, view, name, params);
+  if ("error" in ws) return ws;
+  const result = await executeBoundTool(name, params, { ...ctx, ws });
+  if (!result.ok || name === "nonllis_journal" || ["list", "status"].includes(String(params.action))) return result;
+  const after = sessionView(ctx.ws);
+  return after ? { ok: true, text: result.text + "\n" + (after.ok ? describeLine(after) : after.error) } : result;
+}
+
+async function executeBoundTool(name: string, params: Record<string, unknown>, ctx: ToolContext): Promise<ToolExecuteResult> {
   switch (name) {
     case "nonllis_init": {
       // 参数层错误：lines 依赖 repos（线是成员仓的分组），没有成员仓声明就没有意义。

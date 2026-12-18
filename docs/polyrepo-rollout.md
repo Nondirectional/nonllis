@@ -74,7 +74,7 @@ repos:
 **纪律根会话对比**：在根仓根目录再开一个会话，`Line:` 行应为无线形态（此时各成员仓视图回主检出，`Repo:` 行仍列出两仓）：
 
 ```
-Line: (none — start the session under lines/<line>/ or set NONLLIS_LINE)
+Line: (none — all lines' tasks are operable; starting one adopts its line; use nonllis_line use to select one)
 ```
 
 ## 4. 可选迁移：Trellis 旧任务
@@ -103,7 +103,7 @@ cp -R .trellis/tasks/lines/<line>/<task> .nonllis/tasks/lines/<line>/
 
 - **P0 不含编排**：`nonllis_worktree up` 会开**根仓**的 worktree，不是成员仓的（成员仓营地属 P1）。
 - journal 的 `Branch:` 行只记**第一个成员仓**的分支（`start` 写入 `task.json` 顶层 `branch` 的那个值）。
-- `ctx.cwd` 是否随会话内 `cd` 变化未验证——**换线请开新会话**或设 `NONLLIS_LINE`。env 指向不存在的线目录不会静默回退 cwd 推断，而是视为无线并在 state 段出 `Line ignored:` 告警。
+- 在当前会话里通过 `nonllis_line use` 设定默认线，`clear` 恢复环境变量或目录推断。单个任务可用 `nonllis_task create` 的 `line` 参数。两种方式都保留宿主 cwd，操作成员仓前用 `nonllis_line current` 核对路径。
 
 ## 操作建议
 

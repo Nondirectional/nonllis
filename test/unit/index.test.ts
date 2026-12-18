@@ -438,3 +438,23 @@ it("Pi 子进程不会注册任务工具、日志命令或会话注入", () => {
     else process.env.PI_ACP_DELEGATE_DEPTH = previous;
   }
 });
+
+it("Pi 同轮清单删除客户线配置后停止使用旧宿主线，清除偏好后按新配置创建", async () => {
+  const tmp = mkdtempSync(join(tmpdir(), "nonllis-pi-line-"));
+  cleanedDirs.push(tmp);
+  const fx = makePolyrepo(tmp, { lines: ["hy", "sf"] });
+  const { pi, tools, handlers } = makeMockPi();
+  Object.assign(pi, { exec: fx.exec });
+  nonllisExtension(pi);
+  const ctx = { cwd: fx.lineDir("hy"), sessionManager: { getSessionId: () => "pi-select" } };
+  await handlers.session_start({}, ctx);
+  const invoke = (name: string, args: object) =>
+    tools.find(t => t.name === name).execute("test", args, new AbortController().signal, undefined, ctx);
+  const create = { action: "create", title: "platform", slug: "platform" };
+  expect((await invoke("nonllis_line", { action: "use", line: "sf" })).isError).toBeUndefined();
+  fx.writeReposJson({ repos: [{ id: "backend", path: "backend" }] });
+  expect((await invoke("nonllis_task", create)).isError).toBe(true);
+  expect((await invoke("nonllis_line", { action: "clear" })).isError).toBeUndefined();
+  const result = await invoke("nonllis_task", create);
+  expect(result.content[0].text).toMatch(/Created .nonllis\/tasks\/\d\d-\d\d-platform/);
+});

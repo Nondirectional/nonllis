@@ -146,8 +146,8 @@ export interface Workspace {
   cwd?: string;
   /** 线名；多仓无线为 null；单仓为 undefined。 */
   line?: string | null;
-  /** 线的来源：env 显式指定 / cwd 推断 / 无线。 */
-  lineSource?: "env" | "cwd" | "none";
+  /** 宿主绑定与运行时选择分开，工具和提示必须显示实际来源。 */
+  lineSource?: "env" | "cwd" | "none" | "session" | "active task" | "explicit";
   /** 成员仓视图，按 manifest 顺序；单仓为 undefined。 */
   repos?: RepoView[];
   /**

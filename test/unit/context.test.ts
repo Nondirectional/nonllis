@@ -580,12 +580,12 @@ describe.skipIf(spawnSync("git", ["--version"]).status !== 0)("polyrepo：注入
     //    未定线是受支持的用法——文案中性，不再把根目录会话表述为错误用法（prd R6）
     const noneWs = polyWs(fx, { line: null, lineSource: "none" });
     expect(buildStartupSection(noneWs, info, null, workflow, opts)).toContain(
-      "Line: (none — all lines' tasks are operable; starting one adopts its line; set NONLLIS_LINE to pin one)",
+      "Line: (none — all lines' tasks are operable; starting one adopts its line; use nonllis_line use to select one)",
     );
 
     // 3) 未传 linesEnv：括号里不提 set 提示
     expect(buildStartupSection(noneWs, info, null, workflow, { linesDir: "lines" })).toContain(
-      "Line: (none — all lines' tasks are operable; starting one adopts its line)",
+      "Line: (none — all lines' tasks are operable; starting one adopts its line; use nonllis_line use to select one)",
     );
   });
 

@@ -2,13 +2,13 @@
  * index.ts — nonllis 的 pi 扩展适配层。
  *
  * pi 专属的注册与协议包装都在这里：
- * 1. `session_start`：定位项目根并解析工作区；无条件注册 `nonllis_init`（未 init 项目也要能调），
- *    root 非 null 时再注册 `nonllis_task` / `nonllis_journal` / `nonllis_worktree` 并置 firstTurn 标记
+ * 1. `session_start`：定位项目根并记录会话键；无条件注册 `nonllis_init`（未 init 项目也要能调），
+ *    root 非 null 时再注册 `nonllis_line` / `nonllis_task` / `nonllis_journal` / `nonllis_worktree` 并置 firstTurn 标记
  *    （reload/new/resume 都会触发本事件，标记随之重置）。
  * 2. `before_agent_start`：每轮从共享 runtime 重新渲染 `sections.nonllis_state`；
- *    首轮额外赋值 `sections.nonllis_startup`。
+ *    首轮和多仓项目每轮额外赋值 `sections.nonllis_startup`。
  * 3. 模块级注册 `/nonllis-journal` 命令（不依赖 root，未 init 时提示先跑 init）。
- * 4. 定义四个工具；参数 schema 与业务执行都在 tools.ts，与 Codex CLI 的 MCP 同源。
+ * 4. 定义工具；参数 schema 与业务执行都在 tools.ts，与 Codex CLI 的 MCP 同源。
  *
  * 硬约束：
  * - section 值是裸文本，不包 XML 标签（pi 会按 key 名自动包裹）。
@@ -19,21 +19,14 @@ import { defineTool, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ExecFn } from "./git.ts";
-import { parseJournalArgs, runJournal } from "./journal.ts";
+import { parseJournalArgs } from "./journal.ts";
 import { collectInjectionExtras, findRoot, renderStartup, renderState } from "./runtime.ts";
 import { executeTool, toolDefinitions, toolParameters } from "./tools.ts";
-import { fallbackWorkspace, resolvePolyWorkspace, sanitizeSessionKey, type Workspace } from "./workspace.ts";
+import { resolvePolyWorkspace, sanitizeSessionKey } from "./workspace.ts";
 
 /** 本文件所在目录（<packageRoot>/extensions/nonllis/），package 根是它的上两级。 */
 const MODULE_DIR = dirname(fileURLToPath(import.meta.url));
 const PACKAGE_ROOT = resolve(MODULE_DIR, "..", "..");
-
-/** 会话内共享的可变状态：root 为 null 表示本会话未启用 nonllis。 */
-let root: string | null = null;
-/** 工作区视图（checkout 根 + 主工作树 + sessionKey）；session_start 时解析，工具调用复用。 */
-let workspace: Workspace | null = null;
-/** 首轮标记：session_start 置 true，首轮 before_agent_start 用掉（reload/new/resume 会重置）。 */
-let firstTurn = false;
 
 /** 取工具描述（从共享定义里读，保证 pi 与 MCP 文案同源）。 */
 function toolDescription(name: string): string {
@@ -69,6 +62,29 @@ export { collectInjectionExtras, findRoot };
 export default function nonllisExtension(pi: ExtensionAPI): void {
   // 子进程会重新加载同一包。任务指针和生命周期工具只属于派发它的主会话。
   if (Number(process.env.PI_ACP_DELEGATE_DEPTH) > 0) return;
+  // 一个进程可承载多个 Pi 实例，宿主绑定只在各自的扩展实例内复用。
+  let root: string | null = null;
+  let sessionKey = "default";
+  // 清单可能在同一轮内增删客户线配置，不能复用旧的成员仓或宿主线。
+  const currentWorkspace = (cwd: string) => root === null ? null
+    : resolvePolyWorkspace(makeExecFn(pi.exec, cwd), root, cwd, sessionKey, process.env);
+  let firstTurn = false;
+
+  const nonllisLineTool = defineTool({
+    name: "nonllis_line",
+    label: "nonllis line",
+    description: toolDescription("nonllis_line"),
+    promptSnippet: "List, inspect, select or clear this session's customer line",
+    parameters: toolParameters.nonllis_line,
+    async execute(_id, params, _signal, _update, ctx) {
+      const result = await executeTool("nonllis_line", params, {
+        ws: await currentWorkspace(ctx.cwd), cwd: ctx.cwd, exec: makeExecFn(pi.exec, ctx.cwd), packageRoot: PACKAGE_ROOT,
+      });
+      if (!result.ok) return { isError: true, content: [{ type: "text", text: result.error }], details: undefined };
+      return { content: [{ type: "text", text: result.text }], details: undefined };
+    },
+  });
+
   /**
    * `nonllis_task` 工具。
    * 参数 schema 与执行都来自共享 tools.ts；这里只包一层 pi 的结果协议。
@@ -85,10 +101,8 @@ export default function nonllisExtension(pi: ExtensionAPI): void {
     ],
     parameters: toolParameters.nonllis_task,
     async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
-      // 工具只在 root 确立后才注册，这里理论上必非 null；防御性兜底
-      const activeWs = workspace ?? (root === null ? null : fallbackWorkspace(root));
       const result = await executeTool("nonllis_task", params as unknown as Record<string, unknown>, {
-        ws: activeWs,
+        ws: await currentWorkspace(ctx.cwd),
         cwd: ctx.cwd,
         exec: makeExecFn(pi.exec, ctx.cwd),
         packageRoot: PACKAGE_ROOT,
@@ -150,10 +164,8 @@ export default function nonllisExtension(pi: ExtensionAPI): void {
     ],
     parameters: toolParameters.nonllis_journal,
     async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
-      // 工具只在 root 确立后才注册，这里理论上必非 null；防御性兜底
-      const activeWs = workspace ?? (root === null ? null : fallbackWorkspace(root));
       const result = await executeTool("nonllis_journal", params as unknown as Record<string, unknown>, {
-        ws: activeWs,
+        ws: await currentWorkspace(ctx.cwd),
         cwd: ctx.cwd,
         exec: makeExecFn(pi.exec, ctx.cwd),
         packageRoot: PACKAGE_ROOT,
@@ -182,9 +194,8 @@ export default function nonllisExtension(pi: ExtensionAPI): void {
     ],
     parameters: toolParameters.nonllis_worktree,
     async execute(_toolCallId, params, signal, _onUpdate, ctx) {
-      const activeWs = workspace ?? (root === null ? null : fallbackWorkspace(root));
       const result = await executeTool("nonllis_worktree", params as unknown as Record<string, unknown>, {
-        ws: activeWs,
+        ws: await currentWorkspace(ctx.cwd),
         cwd: ctx.cwd,
         exec: makeExecFn(pi.exec, ctx.cwd),
         packageRoot: PACKAGE_ROOT,
@@ -222,7 +233,9 @@ export default function nonllisExtension(pi: ExtensionAPI): void {
         sanitizeSessionKey(ctx.sessionManager.getSessionId()),
         process.env,
       );
-      const result = await runJournal(parsed.params, commandWs, makeExecFn(pi.exec, ctx.cwd));
+      const result = await executeTool("nonllis_journal", { ...parsed.params }, {
+        ws: commandWs, cwd: ctx.cwd, exec: makeExecFn(pi.exec, ctx.cwd), packageRoot: PACKAGE_ROOT,
+      });
       if (ctx.hasUI) {
         ctx.ui.notify(result.ok ? result.text : result.error, result.ok ? "info" : "error");
       }
@@ -235,24 +248,14 @@ export default function nonllisExtension(pi: ExtensionAPI): void {
     // session_start 在 startup/reload/new/resume/fork 时都会触发，
     // 首轮标记在这里重置；/new 之后首轮注入能重新出现。
     firstTurn = root !== null;
-    // 双根解析：checkout 根（当前目录所在工作区）+ 主工作树（仓库级状态的家）；失败降级为单根。
-    // 现在还要把 cwd 与 env 传进去：findRoot 找到纪律根后 cwd 被丢弃，线身份（在 lines/<line>/...
-    // 下开会话）就丢了；env 用于 NONLLIS_LINE 显式指定线。两者都是推线/成员仓视图的输入。
-    workspace = root === null
-      ? null
-      : await resolvePolyWorkspace(
-          makeExecFn(pi.exec, ctx.cwd),
-          root,
-          ctx.cwd,
-          sanitizeSessionKey(ctx.sessionManager.getSessionId()),
-          process.env,
-        );
+    sessionKey = root === null ? "default" : sanitizeSessionKey(ctx.sessionManager.getSessionId());
     // nonllis_init 无条件注册：未 init 的项目里模型也要能调它——
     // 否则「把项目接上 nonllis」这种自主初始化在 run 中没有入口。执行时以 ctx.cwd 为项目根。
     pi.registerTool(nonllisInitTool);
     if (root !== null) {
       // 文档：session_start 内注册工具即时生效，无需 /reload
       pi.registerTool(nonllisTaskTool);
+      pi.registerTool(nonllisLineTool);
       pi.registerTool(nonllisJournalTool);
       pi.registerTool(nonllisWorktreeTool);
     }
@@ -261,10 +264,8 @@ export default function nonllisExtension(pi: ExtensionAPI): void {
 
   // --- 每轮注入 ---
   pi.on("before_agent_start", async (event, ctx) => {
-    if (root === null) {
-      return;
-    }
-    const ws = workspace ?? fallbackWorkspace(root);
+    const ws = await currentWorkspace(ctx.cwd);
+    if (!ws) return;
     const exec = makeExecFn(pi.exec, ctx.cwd);
 
     // 每轮状态段（sections 每轮从空开始，必须每轮重新赋值）；
@@ -272,8 +273,8 @@ export default function nonllisExtension(pi: ExtensionAPI): void {
     const sections = event.systemPromptOptions.sections;
     sections.nonllis_state = await renderState(ws, exec, PACKAGE_ROOT);
 
-    // 首轮环境段：git 与 journal 查询只发生在这里，失败都降级不阻塞
-    if (firstTurn) {
+    // 多仓会话可中途切线，刷新成员仓 Git 视图和规范层。
+    if (firstTurn || ws.repos) {
       sections.nonllis_startup = await renderStartup(ws, exec, PACKAGE_ROOT);
       firstTurn = false;
     }

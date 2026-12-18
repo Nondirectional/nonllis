@@ -26,6 +26,7 @@ import { branch, dirtyCount, type ExecFn } from "./git.ts";
 import { readWorktreeState } from "./provision.ts";
 import { loadReposConfig } from "./repos-config.ts";
 import { collectChangedFiles, loadSpecMetas, routeSpecs, type CodeRootInput } from "./spec-routing.ts";
+import { sessionView } from "./session-line.ts";
 import { resolveWorkflow } from "./workflow.ts";
 import type { Workspace } from "./workspace.ts";
 
@@ -133,6 +134,9 @@ export async function renderState(
   packageRoot: string,
   options: { readOnly?: boolean } = {},
 ): Promise<string> {
+  const view = sessionView(ws);
+  if (view && !view.ok) return `[nonllis-warning] ${view.error}`;
+  if (view) ws = view.ws;
   // 项目覆盖的 workflow.md 优先，回退 package 内置；缺块由 context 可见报错
   const workflow = resolveWorkflow(ws.checkoutRoot, packageRoot, WORKFLOW_STATUSES);
   // worktree 装配状态与 spec 路由要读盘 / 跑 git，异步采集后交给纯函数构造
@@ -163,6 +167,14 @@ export async function renderStartup(
   exec: ExecFn,
   packageRoot: string,
 ): Promise<string> {
+  const view = sessionView(ws);
+  if (view && !view.ok) return `[nonllis-warning] ${view.error}`;
+  if (view) {
+    ws = view.ws;
+    const active = readDelegateContext(ws);
+    if (active && "warning" in active) return `[nonllis-warning] ${active.warning}`;
+    if (active?.worktreePath) ws = { ...ws, repos: active.repos };
+  }
   const root = ws.checkoutRoot;
   const workflow = resolveWorkflow(root, packageRoot, WORKFLOW_STATUSES);
   // journal 是仓库级状态：worktree 里读到的是分叉副本，统一读主 checkout（背景见 `spec/worktree.md`）
@@ -187,7 +199,13 @@ export async function renderStartup(
       lines === undefined
         ? undefined
         : { linesDir: lines.dir, ...(lines.env !== undefined ? { linesEnv: lines.env } : {}) };
-    return buildStartupSection(ws, { repos }, journalInfo, workflow, opts);
+    const summary = buildStartupSection(ws, { repos }, journalInfo, workflow, opts);
+    if (!view) return summary;
+    return [
+      summary,
+      "Member paths: " + ws.repos.map(r => r.id + "=" + r.root).join(", "),
+      "For a single customer task pass line to nonllis_task create. To set a session default use nonllis_line use, then continue immediately. Ask once only if the intended customer line is unclear.",
+    ].join("\n");
   }
   // 单仓 / manifest 非法：既有逻辑一行不变，查纪律根的 Branch。
   const [branchName, dirty] = await Promise.all([branch(exec, root), dirtyCount(exec, root)]);

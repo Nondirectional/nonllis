@@ -16,7 +16,7 @@
 
 ```
 nonllis/                               ← ~/Projects/nonllis，pi install ~/Projects/nonllis
-├── README.md                           ← 安装、四个工具、关键约定、文档指针
+├── README.md                           ← 安装、五个工具、关键约定、文档指针
 ├── package.json
 ├── CHANGELOG.md                        ← 可选；pi 读它显示 "Extension Updates"
 ├── extensions/
@@ -219,7 +219,7 @@ index.ts ──→ workspace.ts   （双根解析：checkoutRoot / repoRoot / is
 
 | 事件 | 行为 |
 |---|---|
-| `session_start` | `root = findRoot(ctx.cwd)`；`workspace = await resolveWorkspace(exec, root, sessionKey)`（`git worktree list --porcelain` 首条 = 主工作树；失败降级为单根）；置 `firstTurn = root !== null`；`registerTool(nonllis_init)` **无条件注册**（未 init 项目也要能调）；`root` 非 null 时再 `registerTool(nonllis_task)`、`registerTool(nonllis_journal)` 与 `registerTool(nonllis_worktree)`（文档：此处注册即时生效，无需 reload）。`root` 为 null 时 `before_agent_start` 直接返回 |
+| `session_start` | `root = findRoot(ctx.cwd)`；`workspace = await resolveWorkspace(exec, root, sessionKey)`（`git worktree list --porcelain` 首条 = 主工作树；失败降级为单根）；置 `firstTurn = root !== null`；`registerTool(nonllis_init)` **无条件注册**（未 init 项目也要能调）；`root` 非 null 时再 `registerTool(nonllis_line)`、`registerTool(nonllis_task)`、`registerTool(nonllis_journal)` 与 `registerTool(nonllis_worktree)`（文档：此处注册即时生效，无需 reload）。`root` 为 null 时 `before_agent_start` 直接返回 |
 | `before_agent_start` | 每轮：`ctx.systemPromptOptions.sections.nonllis_state = buildStateSection({ws, workflow})`；若 `firstTurn` 再追加 `sections.nonllis_startup = buildStartupSection(ws, …)`（journal 统计读 `ws.repoRoot`）并置 `firstTurn = false` |
 | 模块级 | `registerCommand("nonllis-journal", …)`：用户手动入口，解析参数后调同一 `runJournal`；不依赖 root |
 | `tool_call`（bash） | 不做 env 注入（v0.1 无 Python 脚本需要会话身份） |
@@ -291,13 +291,16 @@ Workflow: package default
 - 返回 `{ source: 'project' | 'package', blocks: Map<status, string>, missing: status[] }`。
 - 纯函数 `parseWorkflowBlocks(text): Map<string, string>` 单测覆盖：正常块、嵌套标签、重复块（取第一个）、未知状态名。
 
-### 3.5 `nonllis_task` 工具（`tasks.ts`）
+### 3.5 `nonllis_task` 与 `nonllis_line`
+
+两端共享 `tools.ts` 的参数和分发。每次工具调用和注入都从宿主工作区解析 `session-line.ts` 的有效视图。活动任务优先，其次是本会话的选择和启动时绑定。用 `nonllis_line` 的 `list`、`current` 只读查询，用 `use`、`clear` 设置和清除 `.nonllis/RUNTIME/lines/<sessionKey>.json`。只有 create 可以用 line 指定一次性归属，其他动作核对任务实际归属。
 
 > 实现备注：pi v1.9.0 的 `@earendil-works/pi-ai` 不再 re-export `Type`，从 `typebox` 导入；`StringEnum` 仍从 pi-ai 导入，其返回类型放进 `Type.Object` 后 `params.action` 推断为 `unknown`，execute 内收窄一次（运行时校验由 pi schema 保证）。
 
 ```ts
 parameters: Type.Object({
   action: StringEnum(["create", "start", "finish", "archive", "list", "current", "status"]),
+  line: Type.Optional(Type.String({ description: "仅 create 可指定客户线" })),
   title: Type.Optional(Type.String({ description: "create 时必填" })),
   name: Type.Optional(Type.String({ description: "start/finish/archive 目标任务目录名；finish/current 可省略（取 active）" })),
   slug: Type.Optional(Type.String({ description: "create 可选：目录名 slug（不含日期，MM-DD- 前缀由工具自动加），默认由 title 生成" })),

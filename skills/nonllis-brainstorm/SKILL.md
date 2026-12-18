@@ -25,7 +25,7 @@ description: "Only in projects with a .nonllis/ directory. Runs requirements dis
 
 ## 规划流程
 
-1. 用户提出需求且需要建任务：`nonllis_task create`（title 从用户原话提炼），进入 planning。
+1. 用户提出需求且需要建任务：`nonllis_task create`（title 从用户原话提炼），进入 planning。多仓项目中，单次指定客户线时直接传 `line`。设置会话默认线时先用 `nonllis_line use`，继续原需求。仅在客户线有歧义时集中询问一次，按返回的任务目录写 PRD。
 2. 把已知信息先写进实际任务目录的 `prd.md`（模板已由 create 生成）：Goal、Requirements、Acceptance Criteria。
 3. 查证据（自己查或派 `researcher`），把发现分成三类：已确认事实（写进 prd 对应节）、仍需用户拍板的决策、判定为范围外的事项。
 4. 若还有需要用户拍板的问题：**按下方批量问答规则提问**，附你的建议与取舍，然后结束回合。同一回合不做实现。

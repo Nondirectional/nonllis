@@ -811,7 +811,9 @@ function actionCreate(
     return { ok: false, error: tierResult.error };
   }
 
-  const built = buildDirName(ws, title, params.slug);
+  // 根目录会话切线后仍须能恢复指针。同名跨线任务在未选线视图中无法消歧。
+  const scoped = ws.lineSource === "explicit" || ws.lineSource === "session" || ws.lineSource === "active task";
+  const built = buildDirName(scoped ? { ...ws, line: null } : ws, title, params.slug);
   if ("conflict" in built) {
     return {
       ok: false,
@@ -882,15 +884,9 @@ async function repoBranchLines(ws: Workspace, exec: ExecFn): Promise<string[]> {
   return lines;
 }
 
-/**
- * start / 收养写指针时的 line 值（spec/polyrepo.md §指针契约）。
- * 有线 → 会话线（既有行为与测试不变）；未定线 → 唯一命中的线目录或任务自己的 task.json.line
- * （建档时写入的 authoritative 线；平铺任务无该键 → null）。未定线会话据此能把
- * 后续 readActiveTask 带到线目录，journal / doctor 的指针候选序也用同一值。
- * 调用方已保证只在 polyrepo（ws.line !== undefined）分支进入，单仓不写 extra。
- */
+/** 平铺任务不能继承临时选择，否则清除选择或恢复原宿主线后指针会与任务冲突。 */
 function pointerLineOf(ws: Workspace, task: TaskJson, dir: string): string | null {
-  return ws.line ?? taskDirectoryLine(ws, dir) ?? task.line ?? null;
+  return taskDirectoryLine(ws, dir) ?? task.line ?? null;
 }
 
 /**

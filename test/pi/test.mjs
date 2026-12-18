@@ -63,7 +63,19 @@ function mockProvider(requests) {
     };
     emit({ role: "assistant" });
     const rpc = model === "rpc-abort" || model === "rpc-success";
-    if (rpc && last.role === "user" && !messages.some(m => m.role === "tool")) {
+    const lineCalls = [
+      ["nonllis_line", { action: "use", line: "sf" }],
+      ["nonllis_line", { action: "current" }],
+      ["nonllis_task", { action: "create", title: "SF task", slug: "sf-task" }],
+    ];
+    const count = messages.filter(m => m.role === "tool").length;
+    if (model === "lines" && count < lineCalls.length) {
+      const [name, params] = lineCalls[count];
+      emit({ tool_calls: [{ index: 0, id: "line-" + count, type: "function", function: {
+        name, arguments: JSON.stringify(params),
+      } }] });
+      emit({}, "tool_calls");
+    } else if (rpc && last.role === "user" && !messages.some(m => m.role === "tool")) {
       const args = { agent: "worker", task: "RPC child", model: model === "rpc-abort" ? "local/pause" : "local/ok",
         timeoutMinutes: 0.5 };
       emit({ tool_calls: [{ index: 0, id: "rpc-call", type: "function", function: {
@@ -95,7 +107,7 @@ async function smoke(jiti) {
   const provider = {
     baseUrl: "http://127.0.0.1:" + server.address().port + "/v1",
     api: "openai-completions", apiKey: "offline",
-    models: ["ok", "cli-global", "denied", "retry", "pause", "parent", "rpc-abort", "rpc-success", "length"].map(id => ({ id, reasoning: id === "cli-global" })),
+    models: ["lines", "ok", "cli-global", "denied", "retry", "pause", "parent", "rpc-abort", "rpc-success", "length"].map(id => ({ id, reasoning: id === "cli-global" })),
   };
   writeFileSync(join(cwd, "marker.txt"), "RESUME_MARKER");
   writeFileSync(join(agentDir, "models.json"), JSON.stringify({ providers: { local: provider } }));
@@ -274,6 +286,10 @@ async function smoke(jiti) {
     assert.match(list.content[0].text, /worker.*local\/ok.*thinking=low/);
     await check(await launch("ok", { model: undefined }), "completed", /本地成功 ok/);
     console.log("Pi 命令写入、单字段重置、项目模型覆盖与下一次派发通过");
+    const { makePolyrepo } = await jiti.import("../fixtures/polyrepo.ts");
+    const fx = makePolyrepo(join(temp, "poly"), { lines: ["sf", "hy"] });
+    mkdirSync(join(fx.platform, ".nonllis/spec/lines/sf"), { recursive: true });
+    await realRpc(args, requests, "lines", fx.platform);
   } finally {
     hooks.get("session_shutdown")?.();
     server.closeAllConnections();
@@ -282,10 +298,10 @@ async function smoke(jiti) {
 }
 
 // 用真实 CLI 的 stdin 和 stdout，覆盖低层 agent 已结束而 RPC 会话还在等子进程的窗口。
-async function realRpc(args, requests, model) {
+async function realRpc(args, requests, model, workspace = cwd) {
   const first = requests.length;
   const child = spawn(process.execPath, [cli, ...args, "--mode", "rpc", "--no-session", "--model", "local/" + model], {
-    cwd, stdio: ["pipe", "pipe", "pipe"],
+    cwd: workspace, stdio: ["pipe", "pipe", "pipe"],
   });
   const closed = new Promise(resolve => child.once("close", resolve));
   let pending = "", stderr = "", ended = false;
@@ -309,7 +325,19 @@ async function realRpc(args, requests, model) {
   const settled = () => events.find(e => e.type === "agent_settled");
   try {
     child.stdin.write(JSON.stringify({ type: "prompt", id: "start", message: "RPC delegate" }) + "\n");
-    if (model === "rpc-abort") {
+    if (model === "lines") {
+      await until("同轮选线和创建任务", settled, 18000);
+      const calls = requests.slice(first);
+      assert.equal(calls.length, 4);
+      assert.match(JSON.stringify(calls.at(-1).messages.at(-1)), /Created .nonllis\/tasks\/lines\/sf\//);
+      child.stdin.write(JSON.stringify({ type: "prompt", id: "next", message: "check line" }) + "\n");
+      await until("刷新客户线", () => requests.length >= first + 5, 6000);
+      const system = JSON.stringify(requests[first + 4].messages[0]);
+      assert.match(system, /Line: sf .*active task/);
+      assert.match(system, /Repo backend: DMS\/SF\/main/);
+      assert.match(system, /spec\/lines\/sf/);
+      console.log("真实 Pi 同轮选线、创建任务与跨轮 Git 和规范刷新通过");
+    } else if (model === "rpc-abort") {
       await until("等待 RPC 主轮结束和子进程挂起", () => events.some(e => e.type === "agent_end") &&
         requests.slice(first).some(r => r.model === "pause" && r.messages.at(-1).role === "tool"), 15000);
       // 普通命令含嵌套同名字段不应中止。真正的 abort 分块送入，验证跨 chunk 的 JSONL 分帧。

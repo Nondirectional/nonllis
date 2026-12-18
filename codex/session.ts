@@ -8,7 +8,7 @@ import { writeFileAtomic } from "../extensions/nonllis/atomic.ts";
 import type { ExecFn } from "../extensions/nonllis/git.ts";
 import { buildManifestInput, type ReposManifestInput } from "../extensions/nonllis/init.ts";
 import { loadReposConfig, validateReposConfig } from "../extensions/nonllis/repos-config.ts";
-import { resolveTaskTarget } from "../extensions/nonllis/tasks.ts";
+import { pointerTarget } from "../extensions/nonllis/session-line.ts";
 import { readOwnPointer } from "../extensions/nonllis/pointers.ts";
 import { findRoot } from "../extensions/nonllis/runtime.ts";
 import { resolveLine, resolvePolyWorkspace, resolveWorkspace, type Workspace } from "../extensions/nonllis/workspace.ts";
@@ -42,7 +42,7 @@ export async function checkInit({ cwd, exec }: Binding, key: string, args: Recor
 function checkPointer(ws: Workspace): void {
   const pointer = readOwnPointer(ws);
   if (!pointer?.task) return;
-  const target = resolveTaskTarget(ws, pointer.task);
+  const target = pointerTarget(ws, pointer.task, pointer);
   if (!target.ok) throw new Error(`Ambiguous task: ${target.error}`);
 }
 

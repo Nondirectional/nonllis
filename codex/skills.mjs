@@ -11,7 +11,7 @@ const skillRef = new RegExp(`(?<![\\w$:.\\/-])(?:\\/)?(${names.join("|")})(?![\\
 
 const footer = `## Codex 宿主约束
 
-- 使用 MCP 工具 \`nonllis_init\`、\`nonllis_task\`、\`nonllis_journal\` 和 \`nonllis_worktree\`。仅根线程执行任务操作，子代理不得代行生命周期写入。
+- 使用 MCP 工具 \`nonllis_init\`、\`nonllis_line\`、\`nonllis_task\`、\`nonllis_journal\` 和 \`nonllis_worktree\`。仅根线程执行任务操作，子代理不得代行生命周期写入。
 - 使用 Codex 原生子线程，按名选择 \`acp_\` 角色，支持时关闭历史复制（\`fork_context=false\`）。仅主线程派发，子线程简报证据与未验证项。无法委派时可在主线程调研和实现。若项目要求独立评审却没有可用的独立上下文，标记为「待独立评审」，说明原因，保持评审门禁，不得伪称通过。
 - 新线程先检查当前任务。用户指定已有任务时先读原 PRD，规划获批后或接管进行中任务时使用 \`nonllis_task\` 的 \`start\` 和明确的 \`name\`。避免同时在两个窗口编辑。`;
 

@@ -8,7 +8,8 @@ description: 恢复 nonllis 上下文：读当前任务与规范，汇报状态�
 1. 先读本轮状态和 `Active task:` 路径，必要时核对 `nonllis_task current`。禁止从旧消息、其他窗口或共享镜像自行接管。用户指定接续时，先核对名称、客户线和原 PRD，再由主会话按名称 `start` 接管进行中任务或启动已获批任务。
    - 不确定自己在哪个工作区时，`git worktree list` 首条是主 checkout；worktree 里的任务目录归分支所有。
    - 多会话并存时，别的会话的任务看 `nonllis_task` 的 `list` / `status`，不要抢着改。
-   - 注入里有 `Line:` 行时，本会话在一条客户线上（polyrepo 项目）：线任务落 `.nonllis/tasks/lines/<line>/`，实际目录以本轮摘要为准，spec 两层各读各的——`.nonllis/spec/lines/<line>/`（本线业务契约）与 `.nonllis/spec/shared/`（与分支无关的通用规范），不是覆盖关系；成员仓的分支与脏文件看 `Repo <id>:` 行，**不要**用纪律根的分支推断业务代码状态。启动时未定线但当前任务带线时，以本轮 `Customer line:` 和 `Dispatch paths:` 为准，不能按启动时的成员仓分支猜测任务落点。
+   - 用户说“设置 NONLLIS_LINE=sf”时，用 `nonllis_line` 的 `use` 选择 sf，按返回路径继续原需求。需要核对可用线或代码位置时用 `list` 或 `current`，不要求重启或重发需求。
+   - 注入里有明确的 `Line:` 值时，本会话在一条客户线上（polyrepo 项目）：线任务落 `.nonllis/tasks/lines/<line>/`，实际目录以本轮摘要为准，spec 两层各读各的——`.nonllis/spec/lines/<line>/`（本线业务契约）与 `.nonllis/spec/shared/`（与分支无关的通用规范），不是覆盖关系；成员仓的分支与脏文件看 `Repo <id>:` 行，**不要**用纪律根的分支推断业务代码状态。启动时未定线但当前任务带线时，以本轮 `Customer line:` 和 `Dispatch paths:` 为准，不能按启动时的成员仓分支猜测任务落点。
 2. 活动任务实际目录中的 `task.json` — status、title、branch、notes。
 3. 任务产物：`prd.md`，以及 `design.md`（若存在）。
 4. `.nonllis/spec/index.md`。
