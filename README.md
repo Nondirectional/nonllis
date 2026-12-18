@@ -4,10 +4,10 @@
 
 ## 快速上手
 
-需要 Node.js 20+、npm、Git 和所选宿主。只使用 Codex 时无需安装 Pi，反之亦然。运行 `npm install -g nonllis` 安装最新版本。离线安装时将构建好的 npm 包复制到目标设备，下面以 0.2.3 为例。
+需要 Node.js 20+、npm、Git 和所选宿主。只使用 Codex 时无需安装 Pi，反之亦然。运行 `npm install -g nonllis` 安装最新版本。离线安装时将构建好的 npm 包复制到目标设备，下面以 0.2.4 为例。
 
 ```sh
-npm install -g --offline ./nonllis-0.2.3.tgz
+npm install -g --offline ./nonllis-0.2.4.tgz
 nonllis --version
 nonllis install codex --dry-run
 nonllis install codex
