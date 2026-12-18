@@ -1,9 +1,9 @@
 {
   "name": "12-18-polyrepo-session-line",
   "title": "支持按客户线创建任务与会话内动态切线（P0 + P1）",
-  "status": "in_progress",
+  "status": "completed",
   "created_at": "2026-12-18",
-  "completed_at": null,
+  "completed_at": "2026-12-18",
   "branch": "main",
   "parent": null,
   "notes": "",

@@ -8,8 +8,8 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-1.md`
-- **Total Sessions**: 31
-- **Last Active**: 2026-12-17
+- **Total Sessions**: 32
+- **Last Active**: 2026-12-18
 <!-- @@@/auto:current-status -->
 
 ---
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-1.md` | ~1284 | Active |
+| `journal-1.md` | ~1318 | Active |
 <!-- @@@/auto:active-documents -->
 
 ---
@@ -29,6 +29,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 32 | 2026-12-18 | 按客户线创建任务与会话内动态切线 | `0f06d39942db5ab2c26a15311974278bd7aba3d0` | `main` |
 | 31 | 2026-12-17 | 发布 nonllis 0.2.3 到 npm | `e54de32` | `main` |
 | 30 | 2026-12-17 | 按任务范围授权本地提交，取消工作提交笔数门禁 | `39a9b9e` | `feat/flexible-commits` |
 | 29 | 2026-12-17 | 统一主会话调度策略并发布 nonllis 0.2.2 | `a3aa253` | `main` |

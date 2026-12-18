@@ -1282,3 +1282,37 @@ PRD 批准覆盖范围内必要的本地提交，归档列出实际工作提交�
 ### Status
 
 [OK] **Completed**
+
+
+## Session 32: 按客户线创建任务与会话内动态切线
+<!-- nonllis:session 32 -->
+
+**Date**: 2026-12-18
+**Task**: 12-18-polyrepo-session-line
+**Branch**: `main`
+
+### Summary
+
+Pi 与 Codex 支持在项目根目录直接建线任务和切换会话默认线，工具、成员仓、规范与任务树跟随实际任务归属。
+
+### Decisions
+
+- create 的 line 仅决定单个任务归属，nonllis_line use/clear 独立保存或移除当前会话偏好，保留宿主 cwd 与轮次校验。
+- dispatch: worker=2(~0m) reviewer=3(~4m)；pi、codex_tests 线程因模型无法读取派发内容未执行，主会话实现。review 线程独立评审及两轮复审通过。
+- 修复平铺任务覆盖活动指针、平铺任务继承临时线和移除配置后误写平台任务。补测缺失配置时有无偏好及活动指针的组合，复审通过。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `0f06d39942db5ab2c26a15311974278bd7aba3d0` | feat(polyrepo): 支持按客户线创建任务与会话内动态切线 |
+
+### Testing
+
+- [OK] npm run typecheck、npm test（35 文件 693 项）、git diff --check 通过。
+- [OK] npm run build、npm run test:codex -- install、npm run test:codex、npm run test:pi、npm run test:install 通过。npm run test:delegate 隔离回归通过。
+- [OK] 隔离多仓夹具验证同轮切线建任务、跨轮恢复、分叉、拒写、工作树 up/status/merge/down、归档和日志。
+
+### Status
+
+[OK] **Completed**
