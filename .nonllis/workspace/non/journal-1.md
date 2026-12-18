@@ -1316,3 +1316,36 @@ Pi 与 Codex 支持在项目根目录直接建线任务和切换会话默认线�
 ### Status
 
 [OK] **Completed**
+
+
+## Session 33: 发布 nonllis 0.2.4 到 npm
+<!-- nonllis:session 33 -->
+
+**Date**: 2026-12-18
+**Task**: 12-18-npm-release-024
+**Branch**: `main`
+
+### Summary
+
+已发布支持按客户线创建任务和会话内动态切线的 nonllis@0.2.4，公共 latest 与空缓存安装结果均已核实。
+
+### Decisions
+
+- 从 2db8434 仅同步发行版本和任务材料，使用暂存树隔离构建，原有 package.json、package-lock.json 修改与 .openidea/ 均保留。沿用现有打包契约，无需新增规范。
+- dispatch: worker=0 reviewer=1(~1m)。release_review 独立只读核对提交范围、隔离快照、发行文件与摘要，评审通过。
+- 首次验证过期后重新核实版本未占用，用户完成新验证，npm 接受上传后等待公共 latest 更新。未推送 Git 或替换本机插件。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `630ac3c7ad1044e9213dcb7f255b796ef0a6cd40` | chore(release): 发布 nonllis 0.2.4 |
+
+### Testing
+
+- [OK] npm ci、npm run typecheck、npm run build、npm test（35 文件 693 项）通过。test:pi、test:codex（含 install）、test:delegate、test:install 均通过。
+- [OK] npm publish --dry-run、发行清单 84 个文件及离线安装验证通过。公共 npm latest 为 0.2.4，SHA-512 与本地一致，cmp 比对无差异，空缓存隔离安装 nonllis@latest 后 nonllis --version 为 0.2.4。
+
+### Status
+
+[OK] **Completed**
