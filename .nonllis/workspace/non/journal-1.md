@@ -1349,3 +1349,37 @@ Pi 与 Codex 支持在项目根目录直接建线任务和切换会话默认线�
 ### Status
 
 [OK] **Completed**
+
+
+## Session 34: 成本优先派发独立调研与实现任务
+<!-- nonllis:session 34 -->
+
+**Date**: 2026-12-21
+**Task**: 12-21-cost-first-delegation
+**Branch**: `main`
+
+### Summary
+
+统一两端主会话和各阶段的低成本单项派发规则，同步本机 Codex 技能、插件和全局指引。
+
+### Decisions
+
+- 预计可降低含交接及复核开销的总成本时，单项调研或获批实现也主动派发。主会话验收证据，按需接手。
+- dispatch: worker=1(~2m) reviewer=1(~1.5m) researcher=1(~3m)。调研和实现经本机 Magpie 完成，未测费用。
+- 独立评审通过。按 P3 建议限定有活动任务时附任务路径和 PRD，补充断言并重跑校验，原独立评审线程复审通过。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `c987ec52163b47c26bec399d17d001ba6d0964aa` | feat(delegate): 按预计总成本主动派发单项调研与实现 |
+
+### Testing
+
+- [OK] npm run typecheck、npm run build 通过。原环境 5433 和 8081 端口占用导致 5 项失败，bwrap --unshare-net 隔离后 npm test 694/694 通过。
+- [OK] npm run test:pi、test:install、test:delegate、test:codex -- install 和 test:codex 均通过。
+- [OK] 本机 nonllis doctor codex、安装产物比对、角色与脚本校验通过，两个角色各实际完成一次任务。
+
+### Status
+
+[OK] **Completed**
