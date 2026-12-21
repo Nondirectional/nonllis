@@ -120,7 +120,9 @@ stream_max_retries = 0
         assert "管理子代理模型" in inputs[0]
         assert inputs[0].count("主会话调度") == int(project)
         if project:
+            assert "只有一项可独立验证的工作也要主动派发" in inputs[0]
             assert "追踪调用链交给 acp_researcher" in inputs[0]
+            assert "获准的实现与验证交给 acp_worker" in inputs[0]
         for skill in ("submodel", "acp-delegate", "nonllis:nonllis-status"):
             assert inputs[0].count(f"<name>{skill}</name>") == 1, skill
         assert (cwd / ".nonllis").exists() == project

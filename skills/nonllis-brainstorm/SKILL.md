@@ -18,7 +18,7 @@ description: "Only in projects with a .nonllis/ directory. Runs requirements dis
 向用户提问之前，先检查答案是否已经在仓库里：
 
 - 代码、测试、配置、文档、`.nonllis/spec/`、历史任务的 prd / Decisions
-- 主会话按需用 `acp_delegate` 的 `researcher` 查证据、`planner` 拆解步骤、`oracle` 比较取舍。三者只读，禁止写文件、再派发和操作任务生命周期。主会话按需把报告写入当前任务的 `research/`。
+- 计入交接和复核开销后预计能降低总成本时，主会话用 `acp_delegate` 主动派 `researcher` 查证据，单项调研也适用。按需派 `planner` 拆解步骤、`oracle` 比较取舍。三者只读，禁止写文件、再派发和操作任务生命周期。主会话按需把报告写入当前任务的 `research/`。
 - 派发首行用本轮 `Active task:` 路径，并附 PRD、已有设计、规范索引、实际代码根的绝对路径及客户线，写明目标、只读范围和验收证据。
 
 只有产品意图、偏好、范围边界、风险取舍才问用户。仓库能回答的事实（现状行为、技术约束）自己查。已有的代码模式只是选项与建议证据，不等于用户已经做过决策。
@@ -27,7 +27,7 @@ description: "Only in projects with a .nonllis/ directory. Runs requirements dis
 
 1. 用户提出需求且需要建任务：`nonllis_task create`（title 从用户原话提炼），进入 planning。多仓项目中，单次指定客户线时直接传 `line`。设置会话默认线时先用 `nonllis_line use`，继续原需求。仅在客户线有歧义时集中询问一次，按返回的任务目录写 PRD。
 2. 把已知信息先写进实际任务目录的 `prd.md`（模板已由 create 生成）：Goal、Requirements、Acceptance Criteria。
-3. 查证据（自己查或派 `researcher`），把发现分成三类：已确认事实（写进 prd 对应节）、仍需用户拍板的决策、判定为范围外的事项。
+3. 按上面的证据规则调研，把发现分成三类：已确认事实（写进 prd 对应节）、仍需用户拍板的决策、判定为范围外的事项。
 4. 若还有需要用户拍板的问题：**按下方批量问答规则提问**，附你的建议与取舍，然后结束回合。同一回合不做实现。
 5. 用户回答后：**立即更新 prd.md**，重新盘点未决问题，回到第 3 步。
 6. 未决问题清零后：检查是否满足 design.md 触发条件（见下），满足才在同目录写 `design.md`。

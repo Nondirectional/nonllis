@@ -49,8 +49,8 @@ description: "Only in projects with a .nonllis/ directory. Loads task context an
 
 ## 主会话派发
 
-- 按需用 `acp_delegate` 的 `researcher` 查事实、`planner` 拆步骤、`oracle` 分析取舍。三者只读，返回带 file:line 的证据或建议。主会话按需将报告写入当前任务的 `research/`。
-- 仅在获批后派 `worker` 实现。独立工作可并行，每个文件只交给一个写入者，保留其他窗口的改动。
+- 计入交接和复核开销后预计能降低总成本时，即使只有一项工作也要主动用 `acp_delegate` 派发。由 `researcher` 查事实，按需派 `planner` 拆步骤、`oracle` 分析取舍。三者只读，返回带 file:line 的证据或建议。主会话按需将报告写入当前任务的 `research/`。
+- 将边界明确且已获批的实现、测试或验证交给 `worker`。独立工作可并行，每个文件只交给一个写入者，保留其他窗口的改动。
 - 首行复制本轮 `Active task:` 路径，附 `prd.md`、可选 `design.md`、`.nonllis/spec/index.md` 和目标成员仓代码根的绝对路径、客户线、目标、变更边界、可写文件清单（默认只读）、验收方式和交付证据。让子代理自行读文件。任务或工作树变更后重新核实路径。
 - 明确告知子代理禁止再派发、操作任务生命周期和 git 写操作（含 `git commit` / `push` / `merge` / `--amend`）。子代理遇到本流程只执行分配的阅读、实现和验证步骤。
 - 实现者先跑 lint / typecheck / test，返回改动文件、命令、关键结果及未验证项。主会话汇总后进入 nonllis-check。

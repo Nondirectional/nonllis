@@ -31,6 +31,8 @@ it("主会话指引覆盖两个宿主的全部角色，角色前缀之外使用�
     expect(codex).toContain("acp_" + role);
   }
   expect(codex.replaceAll("acp_", "")).toBe(pi);
+  expect(dispatchPolicy).toMatch(/简单问答.*小改.*直接完成/);
+  expect(dispatchPolicy).toMatch(/交接和复核开销.*降低总成本.*只有一项.*主动派发/);
   expect(dispatchPolicy).toContain("结论冲突");
   expect(dispatchPolicy).toContain("必需评审未通过");
 });
@@ -59,6 +61,10 @@ it("Pi 与 Codex 从同一文件生成相同角色正文，各自保留交付规
   });
   expect(result.status, result.stderr).toBe(0);
   const skill = readFileSync(join(dir, ".agents/skills/acp-delegate/SKILL.md"), "utf8");
+  const { frontmatter, body: instructions } = parseFrontmatter(skill);
+  expect(frontmatter.description).toMatch(/降低总成本.*单项只读调研.*acp_researcher.*获批.*acp_worker/);
+  expect(instructions).toMatch(/主动派发.*单项任务.*简单问答.*直接完成/);
+  expect(skill).not.toMatch(/至少两项|必须并行/);
   expect(skill).toMatch(/原样复制.*Active task:.*lines\/<line>\//);
   expect(skill).not.toContain("Active task: .nonllis/tasks/<name>");
   const pi = builtinAgentTemplates();

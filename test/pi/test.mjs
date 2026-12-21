@@ -139,6 +139,7 @@ async function smoke(jiti) {
     assert.match(waitTool.function.description, /read 读取结果文件/);
     const parentPrompt = JSON.stringify(requests[0].messages);
     assert.equal(parentPrompt.split("主会话调度").length, 2);
+    assert.match(parentPrompt, /降低总成本.*只有一项.*主动派发/);
     assert.match(parentPrompt, /追踪调用链交给 researcher/);
     assert.match(parentPrompt, /复杂依赖由 planner/);
     assert.match(parentPrompt, /方案取舍咨询 oracle/);

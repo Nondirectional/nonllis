@@ -521,28 +521,28 @@ For new work that modifies project files, call `nonllis_task create` first. For 
 ### Sub-agent dispatch
 
 - The main session alone manages tasks, worktrees, journal and git writes. No nested dispatch. Never adopt another window’s task from a mirror. With no project, delegation needs no initialization.
-- Choose roles as needed via acp_delegate. Read-only roles return findings without writing files. `researcher` traces facts with file:line, `planner` proposes steps and verification, `oracle` advises on trade-offs and `reviewer` checks evidence and reports defects. The main session saves useful findings under the task’s `research/`.
+- Count handoff and verification costs. When a capable configured role lowers expected total cost, proactively delegate even one self-contained task via acp_delegate. Handle simple questions and inexpensive edits directly. Verify evidence and take over only unresolved work. Read-only roles return findings without writing files. `researcher` traces facts with file:line, `planner` proposes steps and verification, `oracle` advises on trade-offs and `reviewer` checks evidence and reports defects. The main session saves useful findings under the task’s `research/`.
 - Only `worker` may implement as a sub-agent after approval. Parallelize independent work with one writer per file. No sub-agent may commit, push, merge or amend.
-- Start each project dispatch with the current `Active task:` path (including `lines/<line>/` when present). Pass absolute PRD, optional design, spec index and actual code roots, customer line, goal, allowed files (default read-only), acceptance checks and expected evidence. Refresh after task or worktree changes. Agents read the files themselves.
+- With an active task, start each dispatch with its `Active task:` path (including `lines/<line>/` when present) and provide absolute paths to the PRD, optional design and spec index. Always include actual code roots, applicable customer line, goal, allowed files (default read-only), acceptance checks and expected evidence. Refresh after task or worktree changes. Agents read the files themselves.
 - `trivial` self-checks. `normal` requires independent review for ≥2 top-level directories (including docs), an invariant change, a new public interface/tool signature, diff > 300 lines or no added test coverage (see `skills/nonllis-check/SKILL.md`). `large` always requires independent review.
 - Implementers run lint/typecheck/tests. Give the independent `reviewer` the boundary, changed files, commands and results. Implementers fix and retest, then resubmit for independent review. Missing, failed or cancelled reviews stay pending and block commits. For self-check, the main session reviews every diff line and records the conclusion at journal time.
 
 <!-- Per-turn breadcrumb blocks. The extension injects the block whose tag matches task.json.status (or no_task). -->
 
 [workflow-state:no_task]
-No active task. For an explicit handoff, verify the named task and PRD before start. For new project edits, call nonllis_task create first, then load the nonllis-brainstorm skill and write prd.md. For questions or read-only work, answer directly.
+No active task. For an explicit handoff, verify the named task and PRD before start. For new project edits, call nonllis_task create first, then load the nonllis-brainstorm skill and write prd.md. Answer simple questions directly. For read-only investigations, delegate even one lookup to `researcher` when it saves total cost. No task creation needed.
 [/workflow-state:no_task]
 
 [workflow-state:planning]
 Planning only. The main session writes task artifacts. No product edits.
-Use nonllis-brainstorm for open questions. When delegating via acp_delegate, use read-only `researcher` for facts, `planner` for steps or `oracle` for trade-offs. Save reports in research/ yourself as needed.
+Use nonllis-brainstorm for open questions. When it saves total cost, delegate even one investigation to read-only `researcher` via acp_delegate. Use `planner` for steps or `oracle` for trade-offs as needed. Save reports in research/ yourself as needed.
 `trivial`: PRD Goal, Requirements and Acceptance Criteria only. Otherwise add design.md for a new interface, data structure change or trade-off across ≥3 modules. For `large`, slice ## Plan into ≤45-minute units with verification commands.
 Show the PRD and get approval before nonllis_task start. Approval covers necessary local commits within scope.
 [/workflow-state:planning]
 
 [workflow-state:in_progress]
 Implementation allowed. Only the main session handles lifecycle and git writes.
-Load nonllis-before-dev first. For independent implementation slices you may dispatch `worker` via acp_delegate with current task paths, exclusive files, goal and checks. No nested dispatch. Implementers run lint/typecheck/tests. Load nonllis-check.
+Load nonllis-before-dev first. When it saves total cost, delegate even one approved implementation or test to `worker` via acp_delegate with current task paths, exclusive files, goal and checks. No nested dispatch. Implementers run lint/typecheck/tests. Load nonllis-check.
 - `trivial`: no design or independent review. Run full checks, review every diff line and record the conclusion at journal time.
 - `normal` (default if Tier is missing): require independent read-only `reviewer` for ≥2 top-level directories, invariants, new public interfaces/tool signatures, diff > 300 lines or no added test coverage. Otherwise self-check as above.
 - `large`: verify each ≤45-minute Plan slice. Always require independent read-only `reviewer`. Only raise tiers.
@@ -559,10 +559,10 @@ After checks pass, run nonllis-update-spec. Default to one work commit, split by
 所有 description 以 "Only in projects with a `.nonllis/` directory." 开头（PRD 验收 9）。
 
 ### nonllis-brainstorm
-批量询问独立决策；能从代码/配置/文档查到的不要问用户；每次回答后立即更新 `prd.md`；满足 design.md 触发条件时写 design.md；主会话取得 PRD 批准后调用 `nonllis_task start`。按需派只读 `researcher`、`planner`、`oracle`，主会话按需写入 `research/`。禁止在 planning 阶段改产品代码。
+批量询问独立决策；能从代码/配置/文档查到的不要问用户；每次回答后立即更新 `prd.md`；满足 design.md 触发条件时写 design.md；主会话取得 PRD 批准后调用 `nonllis_task start`。预计能降低总成本时，单项调研也主动派给只读 `researcher`。按需派 `planner`、`oracle`，主会话按需写入 `research/`。禁止在 planning 阶段改产品代码。
 
 ### nonllis-before-dev
-读 `prd.md` → `design.md`（若有）→ 按将要改动的文件路由 `.nonllis/spec/*`（各 spec front matter 的 `applies-to`；`index.md` 是路由表，**不全量读**）。非平凡任务（跨多文件/跨层/改公共接口）先写下变更边界：行为差距、改动文件及理由、明确不做什么。主会话给 `worker` 独占的写入清单，要求返回验证命令和结果。
+读 `prd.md` → `design.md`（若有）→ 按将要改动的文件路由 `.nonllis/spec/*`（各 spec front matter 的 `applies-to`；`index.md` 是路由表，**不全量读**）。非平凡任务（跨多文件/跨层/改公共接口）先写下变更边界：行为差距、改动文件及理由、明确不做什么。预计能降低总成本时，主会话主动派 `worker` 完成已获批的实现或验证，单项也适用。指定独占的可写文件，要求返回验证命令和结果。
 
 ### nonllis-check
 对 diff 做五类检查：正确性、测试、spec 同步（代码契约变了要写回 spec）、scope 纪律（只动任务范围内文件）、跨层影响。实现者跑 lint / typecheck / test。`trivial` 与未命中阈值的 `normal` 由主会话逐行自检。命中任一阈值的 `normal` 和全部 `large` 交独立只读 `reviewer` 核验文件、边界与证据并报告缺陷。实现者修复、复验后交回复审。独立评审缺失、失败或取消时保持待独立评审，阻止提交和收尾。

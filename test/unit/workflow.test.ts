@@ -166,6 +166,13 @@ describe("默认工作流的实际注入", () => {
     expect(text).not.toMatch(/commit_plan|confirmCommits|commits=|work commit count/);
   });
 
+  it("单项调研无需建任务，规划只派只读调研，获批后可下放单项实现", () => {
+    expect(text).toMatch(/With an active task,.*Active task:.*PRD/);
+    expect(blocks.get("no_task")).toMatch(/simple questions directly.*even one lookup.*researcher.*total cost.*No task creation needed/i);
+    expect(blocks.get("planning")).toMatch(/total cost.*even one investigation.*read-only .researcher/);
+    expect(blocks.get("in_progress")).toMatch(/total cost.*even one approved implementation or test.*worker/);
+  });
+
   it("规划只读，执行按档位评审，修复与复验交回实现者", () => {
     expect(blocks.get("planning")).toMatch(/read-only .*researcher.*planner.*oracle/);
     const progress = blocks.get("in_progress")!;
