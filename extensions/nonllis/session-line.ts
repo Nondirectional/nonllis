@@ -3,6 +3,7 @@ import { lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync }
 import { dirname, join, resolve } from "node:path";
 import { readDelegateContext } from "../../delegate/context.ts";
 import { writeFileAtomic } from "./atomic.ts";
+import { checkedPath, PENDING, readRecord } from "./close-files.ts";
 import { formatLine } from "./context.ts";
 import { readOwnPointer, readSessionPointer, RUNTIME_DIR, type OwnPointer } from "./pointers.ts";
 import { loadReposConfig, type ReposConfig } from "./repos-config.ts";
@@ -66,8 +67,25 @@ function conflict(task: string | null, line: string): Failure {
 export function pointerTarget(ws: Workspace, name: string, pointer: OwnPointer) {
   const different = ws.repos && ws.line && pointer.line && pointer.line !== ws.line;
   if (different) {
-    const target = resolveTaskTarget({ ...ws, line: null }, name);
+    const allLines = { ...ws, line: null };
+    const target = resolveTaskTarget(allLines, name);
     if (!target.ok || (target.dir && target.line === pointer.line)) return target;
+    // 临时线任务刚移入归档、尚未清指针时中断。宿主绑定早于工具执行，必须在这里识别原线。
+    // 仅接续恢复记录指向的同一份归档，普通陈旧指针仍按原规则处理。
+    if (!target.dir) {
+      try {
+        const pending = readRecord<{ name: string; line: string | null; dest: string }>(checkedPath(ws.checkoutRoot, PENDING));
+        if (pending?.name === name && pending.line === pointer.line) {
+          const moved = resolveTaskTarget(allLines, name, true);
+          if (!moved.ok) return moved;
+          if (moved.archived && moved.dir === checkedPath(ws.checkoutRoot, pending.dest, true)) {
+            return { ...moved, line: pending.line };
+          }
+        }
+      } catch (error) {
+        return fail(`Cannot recover customer line. Inspect ${PENDING}: ${String(error)}`);
+      }
+    }
   }
   return resolveTaskTarget(ws, name);
 }
@@ -178,8 +196,9 @@ export function toolWorkspace(host: Workspace, view: View, name: string, params:
     }
     return params.line === undefined ? ws : withLine(host, config, requested, "explicit");
   }
-  const historical = name === "nonllis_journal" || name === "nonllis_worktree";
-  const targetName = historical ? params.task : params.name;
+  const closing = name === "nonllis_task" && params.action === "close";
+  const historical = closing || name === "nonllis_journal" || name === "nonllis_worktree";
+  const targetName = historical && !closing ? params.task : params.name;
   if (typeof targetName !== "string" || targetName === task) return ws;
   if (!historical && !["start", "finish", "archive"].includes(String(params.action))) return ws;
   const lookup = active || !host.line || view.selected || historical ? { ...host, line: null } : ws;
@@ -187,6 +206,6 @@ export function toolWorkspace(host: Workspace, view: View, name: string, params:
   if (!target.ok) return target;
   if (active && active !== target.line && (target.line || params.action === "start")) return conflict(task, active);
   if (!target.line) return ws;
-  if (!historical && !available.includes(target.line)) return fail(`Missing checkout for ${target.line}.`);
+  if ((!historical || closing) && !available.includes(target.line)) return fail(`Missing checkout for ${target.line}.`);
   return withLine(host, config, target.line, "explicit");
 }

@@ -74,6 +74,60 @@ it("拒绝旧轮次、伪造参数与不完整元数据，不在项目写文件"
   expect(readFileSync(journal)).toEqual(before);
 });
 
+it("close 在 MCP 层校验必填证据与额外字段，拒绝时不写盘", async () => {
+  const { host } = fixture();
+  const call = await connect(host);
+  await prompt(host);
+  await call("init");
+  git(host.cwd, "init", "-q", "-b", "main");
+  git(host.cwd, "config", "user.email", "test@example.com");
+  git(host.cwd, "config", "user.name", "test");
+  git(host.cwd, "commit", "-qm", "initial", "--allow-empty");
+  const evidence = {
+    name: "12-23-none",
+    summary: "s",
+    tests: ["npm test 通过"],
+    review: { kind: "self", outcome: "passed", conclusion: "逐行自检", commits: ["a".repeat(40)] },
+  };
+  const review = { ...evidence, review: undefined };
+  expect(await call("task", { action: "close", ...review }, meta(), true)).toMatch(/review must be an object/);
+  expect(await call("task", { action: "close", ...evidence, cwd: "/tmp" }, meta(), true)).toMatch(/invalid arguments/);
+  const emptyTests = { ...evidence, tests: [], review: { ...evidence.review, kind: "independent", source: "thread-1" } };
+  expect(await call("task", { action: "close", ...emptyTests }, meta(), true)).toMatch(/tests must not be empty/);
+  const absentSource = { ...evidence, review: { ...evidence.review, kind: "independent", conclusion: "逐项核对 diff 与回归" } };
+  expect(await call("task", { action: "close", ...absentSource }, meta(), true)).toMatch(/independent review requires review\.source/);
+  const created = await call("task", { action: "create", title: "fixture", slug: "close-fixture" });
+  const name = created.match(/Created \.nonllis\/tasks\/([^\n]+)/)![1];
+  const taskDir = join(host.cwd, ".nonllis/tasks", name);
+  writeFileSync(join(taskDir, "prd.md"), "## Requirements\n\n- Example\n\n## Acceptance Criteria\n\n- [ ] Done\n");
+  await call("task", { action: "start", name });
+  git(host.cwd, "add", "--", ".nonllis");
+  git(host.cwd, "commit", "-qm", `work\n\nTask: ${name}`);
+  const oid = git(host.cwd, "rev-parse", "HEAD");
+  const ready = { ...evidence, name, review: { ...evidence.review, kind: "independent" as const, source: "thread-1", conclusion: "逐行核对 diff、Task 归属与回归结果，全部通过", commits: [oid] } };
+  const rejected = await call("task", { action: "close", ...ready, review: { ...ready.review, conclusion: "DONE" } }, meta(), true);
+  expect(rejected).toMatch(/substantive description/);
+  expect(existsSync(join(taskDir, "task.json"))).toBe(true);
+  expect(readFileSync(join(host.cwd, ".nonllis/workspace/non/journal-1.md"), "utf8")).not.toContain("## Session 1");
+  const closed = await call("task", { action: "close", ...ready }, meta());
+  expect(closed).toContain(`Closed ${name}`);
+  expect(closed).toContain("Work commits: 1");
+  expect(closed).toContain(oid);
+  expect(closed).toMatch(/Close-out: [0-9a-f]{40}/);
+  expect(closed).toMatch(/Archive: \.nonllis\/tasks\/archive\/\d{4}-\d{2}\//);
+  expect(closed).toContain("Session: 1");
+  expect(readFileSync(join(host.cwd, ".nonllis/workspace/non/journal-1.md"), "utf8")).toContain(oid);
+  const closeOid = /Close-out: ([0-9a-f]{40})/.exec(closed)![1];
+  const month = git(host.cwd, "log", "-1", "--format=%cd", "--date=short").slice(0, 7);
+  expect(git(host.cwd, "show", "--pretty=format:", "--name-only", closeOid).split("\n").filter(Boolean).sort())
+    .toEqual([
+      `.nonllis/tasks/archive/${month}/${name}/prd.md`,
+      `.nonllis/tasks/archive/${month}/${name}/task.json`,
+      `.nonllis/workspace/non/index.md`,
+      `.nonllis/workspace/non/journal-1.md`,
+    ].sort());
+});
+
 it("客户线不一致时拒写，同一目录正确透传成员仓分支、spec 与日志提交", async () => {
   const { root, host } = fixture();
   const fx = makePolyrepo(join(root, "poly"));

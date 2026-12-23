@@ -39,7 +39,7 @@ export function createServer(host: Host) {
       signal.throwIfAborted();
       const result = await executeTool(name, args, {
         ...bound, packageRoot: host.packageRoot, signal,
-        ...(name === "nonllis_task" && args.action === "start"
+        ...(name === "nonllis_task" && (args.action === "start" || args.action === "close")
           ? { startView: { delegation: delegateMode("codex", host.env), skillPrefix: "$nonllis:" } }
           : {}),
       });

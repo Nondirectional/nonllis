@@ -16,6 +16,7 @@ import { describe, expect, it } from "vitest";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { parseWorkflowBlocks } from "../../extensions/nonllis/workflow.ts";
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const SPEC_DIR = join(REPO_ROOT, ".nonllis", "spec");
@@ -380,5 +381,65 @@ describe("派发手册与收尾门禁", () => {
       expect(text).toMatch(/large.*命中阈值.*normal.*独立只读/);
       expect(text).not.toContain("自检结论已进 journal");
     }
+  });
+});
+
+describe("自动收尾与小改免任务的双端契约", () => {
+  const read = (file: string) => readFileSync(join(REPO_ROOT, file), "utf8");
+
+  it("finish 技能承载 close 详细字段、来源边界与人工恢复", () => {
+    const finish = read("prompts/nonllis-finish.md");
+    expect(finish).toMatch(/`review\.outcome` 必填 `"passed"`/);
+    expect(finish).toContain("`review.commits` 必须是本次全部工作提交的完整 OID 列表");
+    expect(finish).toContain("`review.source` 必填");
+    expect(finish).toContain("主会话负责核对宿主中的真实评审身份和内容，工具不独立认证线程身份");
+    expect(finish).toContain("仅用于异常手动恢复");
+    expect(finish).toContain("不重复执行 `close` 已完成的步骤");
+  });
+
+  it("普通与单模型工作流的 no_task 都用 For other edits 区分正式任务", () => {
+    for (const file of ["workflow.md", "workflow-solo.md"]) {
+      const blocks = parseWorkflowBlocks(read(file));
+      const noTask = blocks.get("no_task") ?? "";
+      expect(noTask, `${file} 缺小改条件`).toContain("限单仓单层、至多两文件，不改契约和核心不变量");
+      expect(noTask, `${file} 缺正式任务分流`).toContain("For other edits, call nonllis_task create first");
+      expect(noTask, `${file} 仍先要求所有改动建任务`).not.toContain("For new edits, call nonllis_task create first");
+    }
+  });
+
+  it("start、check、update-spec、before-dev、brainstorm 与 README 对齐两条路径", () => {
+    const start = read("prompts/nonllis-start.md");
+    expect(start).toContain("符合小改边界");
+    expect(start).toContain("其他需要改文件的新工作调用 `nonllis_task create`");
+    expect(start).toContain('`nonllis_task` `action: "close"`');
+    expect(start).toContain("一次调用");
+    expect(start).toContain("/nonllis-finish");
+
+    const check = read("skills/nonllis-check/SKILL.md");
+    expect(check).toContain("不得退回自检或手动分步绕过");
+    expect(check).toContain("无活动任务的小改免任务");
+
+    const updateSpec = read("skills/nonllis-update-spec/SKILL.md");
+    expect(updateSpec).toContain("无活动任务的小改免任务");
+    expect(updateSpec).toContain("仅用于异常手动恢复");
+
+    for (const file of ["skills/nonllis-before-dev/SKILL.md", "skills/nonllis-brainstorm/SKILL.md"]) {
+      const text = read(file);
+      expect(text, `${file} 缺小改边界`).toContain("小改");
+      expect(text, `${file} 缺已有任务例外`).toMatch(/已有任务（含显式 `trivial`）/);
+    }
+
+    const readme = read("README.md");
+    expect(readme).toContain('`action: "close"`');
+    expect(readme).toContain("无活动任务");
+    expect(readme).toContain("不独立认证身份");
+    expect(readme).toContain("旧项目可显式运行新版 `nonllis init` 刷新 `AGENTS.md` 受管块");
+  });
+
+  it("init 说明旧项目刷新方式并保留块外内容、定制工作流与数据", () => {
+    const initPrompt = read("prompts/nonllis-init.md");
+    expect(initPrompt).toContain("显式运行新版 `nonllis init`");
+    expect(initPrompt).toContain("块外内容、定制工作流与已存任务数据保留");
+    expect(initPrompt).toContain("升级不扫描改写其他项目");
   });
 });

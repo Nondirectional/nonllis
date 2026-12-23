@@ -9,6 +9,8 @@ description: "Only in projects with a .nonllis/ directory. After implementation,
 
 用户暂缓提交或归档时，只汇报变更、验证和风险，保留任务指针。不得提交、归档或调用 `nonllis_journal`。在获准收尾并归档后再记自检或评审结论。
 
+正式任务通过校验和评审后，主会话按 `/nonllis-finish` 在主检出一次调用 `nonllis_task` `action: "close"`。必需评审缺失、失败或过期时阻断 close，不得退回自检或手动分步绕过。无活动任务的小改免任务时逐行自检并跑项目校验，无归档和日志。
+
 ## 是否需要独立评审
 
 先核对当前模式。仅在明确 `Delegation: off` 时，所有档位由主模型逐行复核 diff 和新增文件，完成下方检查，修复后复验。提交和收尾仍按用户授权执行，归档后再记自检结论和风险。保留档位与切片要求，跳过独立评审。额度耗尽、评审失败或设置异常均不能代替用户关闭派发。

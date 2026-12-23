@@ -1,5 +1,7 @@
 ---
 applies-to:
+  - extensions/nonllis/close.ts
+  - test/unit/close-poly.test.ts
   - extensions/nonllis/context.ts
   - extensions/nonllis/journal.ts
   - test/unit/context.test.ts

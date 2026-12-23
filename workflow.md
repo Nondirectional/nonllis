@@ -2,10 +2,10 @@
 
 ## Core Principles
 
-1. Plan before code — `prd.md` exists and is approved before any implementation.
+1. For formal tasks, get approval for `prd.md` before implementation. See the small-edit exception below.
 2. Specs are read, not recalled — open `.nonllis/spec/index.md` and the files it points to before editing.
-3. Persist everything — research, decisions, and lessons go into task files or `spec/`; conversations get compacted, files don't.
-4. One task at a time — finish or archive the active task before starting another.
+3. Keep formal task decisions in the task directory and reusable lessons in `spec/`.
+4. Finish the active task before starting another. Old `finish`/`archive`/`nonllis_journal` stay for manual recovery.
 5. Capture learnings — run `nonllis-update-spec` before the work commit so the deposits travel with the code.
 6. Repo-level actions live in the main checkout. In a git worktree you implement and commit only. Check the injected `Checkout:` line to know where you are. The task root and the code root are separate: when `Code root:` is injected (a worktree task held by a main-checkout session, or a polyrepo task tree via `task.json.worktree_path`), use absolute paths under it for file tools and `git -C <Code root>` for git. The session cwd never changes.
 7. With `.nonllis/worktree.json`, use `nonllis_worktree up|merge|down` from the main checkout. Single repo: leave a new task uncommitted until `up` moves it and updates the pointer. Use `Code root:` for specs and edits. With `members`, keep the task, pointer and specs at the project root. Edit member worktrees and merge each into its line checkout. Never copy a task directory by hand. Check `Worktree env:` for slot/ports/project/env, `Specs to read:` for matches and `nonllis_worktree status` for partial setup.
@@ -14,11 +14,13 @@
 
 Plan     → create task → write prd.md (+ design.md if needed) → user approves → start
 Execute  → implement and validate → self-check (delegation off, trivial or below threshold) or independent read-only review (delegation on, normal threshold hit or large) → implementer fixes and retests → repeat required review until clean → spec deposits (nonllis-update-spec)
-Finish   → commit the work → merge in the main checkout (`nonllis_worktree merge` when worktree.json exists, else `git merge --no-ff`) → archive + journal there → commit the close-out → `nonllis_worktree down` once the worktree is retired
+Finish   → commit work → merge in main (`nonllis_worktree merge` with worktree.json, else `git merge --no-ff`) → /nonllis-finish runs `nonllis_task` `action: "close"` once → `nonllis_worktree down` when retiring the tree
 
+If the user defers commit or archive, also defer the journal. Otherwise show the close-out scope before calling the tool in main.
 ### Gates
 
 - **start gate**: `nonllis_task start` only after the user has read and approved `prd.md`.
+- **close gate**: `nonllis_task` `action: "close"` after work commits, required review and merges. `review` needs `outcome: "passed"`, detailed `conclusion`, complete `commits` (all work OIDs) and `source` when independent; main verifies reviewer identity, tool does not. Missing, failed or stale review blocks close-out. Ambiguous paths, incomplete commits, `wip:`, non-main checkout and close-out path conflicts are refused. Retry on interruption.
 - **Local commits**: PRD approval authorizes necessary local commits within scope. Get approval for scope changes. Stage only task paths and show the intended changes before committing.
   - Default to one work commit for implementation, task artifacts and related spec updates. Combine coupled changes, split independently reversible changes or add follow-up fixes as needed. Recheck changes and repeat required reviews. No count approval is needed.
   - **Every work commit body carries a line `Task: <task-dir-name>`.** `archive` reports matching work commits and flags incomplete queries. Verify the actual OIDs for `journal`.
@@ -38,12 +40,11 @@ Finish   → commit the work → merge in the main checkout (`nonllis_worktree m
 - **推断（`start`）**：prd 里的 `Tier: <档>` 声明 > `design.md` 存在（→ `large`）> `normal`。纯文档改动（只碰 `skills/` / `prompts/` / `docs/` / `.nonllis/spec/`）按意图落 `normal`，但**跨层仍命中 reviewer 阈值**因为文档接缝真会漏。**永不自动推断 `trivial`**，缺少证据（没写 design.md）不等于证据表明改动简单。
 - **注入**：`Tier:` 行只在 `task.json` 带该字段时出现。旧任务不迁移，缺省按 normal。
 - **「碰不变量」白名单**：`pointers.ts`、`context.ts` 注入段构造、`makeExecFn` 适配器、`worktree.ts` 路径解析。
-
 - **所有档位采用同一提交规则**。工作提交按逻辑拆合，收尾独立，便于 `journal` 引用已落地的工作提交 OID。
 
 ### Task-creation rule
-
-For new work that modifies project files, call `nonllis_task create` first. For questions, read-only exploration, or when the user says no task, skip it.
+Answer questions and investigate without a task. Verify explicit handoffs first. For new edits outside the exception, call `nonllis_task create` before editing.
+**Small-edit exception (no active task)**. Only clearly scoped, low-risk changes to ≤2 files in one repo and one layer can skip PRD, approval, archive and journal. Respect project rules and requests for tracking. Exclude contracts, public APIs, invariants and all large-tier triggers. Read specs first, verify actual scope, review every line and run full checks. Git commit needs separate authorization. If uncertain or expanding, stop, preserve and explain changes, then create a task and get approval. Existing tasks, including `trivial`, follow their original flow. Never split to bypass review.
 
 ### Sub-agent dispatch
 - With explicit Delegation: off, use workflow-solo.md instead of the dispatch rules and state blocks below. Work directly at every tier, review every change, run full checks, fix and retest, then record self-check results. Unavailable agents do not switch the mode.
@@ -57,7 +58,7 @@ For new work that modifies project files, call `nonllis_task create` first. For 
 [workflow-state:no_task]
 No active task.
 Answer simple questions directly. For read-only work, delegate even one lookup to `researcher` when it saves total cost. No task creation needed.
-For an explicit handoff, verify the named task and PRD before start. For new edits, call nonllis_task create first, load nonllis-brainstorm and write prd.md. Use only the requested output format. Omit extra commentary.
+For an explicit handoff, verify the named task and PRD before start. 仅无任务、项目允许且明确低风险的小改可免建任务、审批、归档和日志。限单仓单层、至多两文件，不改契约和核心不变量，不触发大改。先读规范，逐行自检并全量验证，提交须另获授权。存疑或超界先停，保留并说明改动，建任务获批再继续。禁止拆单。 For other edits, call nonllis_task create first, load nonllis-brainstorm and write prd.md. Use only the requested output format. Omit extra commentary.
 [/workflow-state:no_task]
 
 [workflow-state:planning]
@@ -74,5 +75,5 @@ Self-check: review every diff line and new file, run full checks, fix defects an
 - `normal` (default if Tier is missing): require independent read-only `reviewer` for ≥2 top-level directories, invariants, new public interfaces/tool signatures, diff > 300 lines or no added test coverage. Otherwise self-check as above.
 - `large`: verify each ≤45-minute Plan slice. Always require independent read-only `reviewer`.
 For required review, send boundary, changed files and command results. Reviewers report only. Implementers fix, retest and resubmit. Missing, failed or cancelled reviews stay pending and block commits.
-Squash `wip:` checkpoints with `Task: <name>` before merge or archive. Never amend or push. After checks pass, run nonllis-update-spec. Default to one work commit, split by logical change or add fixes as needed. Include `Task: <name>` in each body. Get approval for scope changes. Use absolute code roots. If asked to defer, stop before commit, archive and journal. Otherwise merge worktrees in main (nonllis_worktree merge or git merge --no-ff), then run /nonllis-finish there.
+Squash `wip:` checkpoints with `Task: <name>` before merge. Never amend or push. After checks pass, run nonllis-update-spec. Default to one work commit, split by logical change or add fixes as needed. Include `Task: <name>` in each body. Get approval for scope changes. Use absolute code roots. If asked to defer, stop before commit, archive and journal. Otherwise merge worktrees in main (nonllis_worktree merge or git merge --no-ff). Run `nonllis_task` `action: "close"` once in main after review and work commits (see /nonllis-finish). Separate archive and journal calls are for manual recovery only.
 [/workflow-state:in_progress]

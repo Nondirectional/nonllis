@@ -20,6 +20,8 @@ it("先预检模板，重跑保留已有项目数据和块外文字", async ({ o
   expect(log).toHaveBeenCalledWith("创建", ".nonllis/spec/index.md");
   const before = readFileSync(docs, "utf8");
   expect(before).toMatch(/^项目说明\n\n<!-- NONLLIS:START -->/);
+  expect(before).toContain("small-edit exception");
+  expect(before).toContain("nonllis_task close");
   writeFileSync(spec, "已有规范");
   await initialize(cwd, root);
   expect(log).toHaveBeenCalledWith("跳过", ".nonllis/spec/index.md");

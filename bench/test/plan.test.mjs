@@ -8,7 +8,7 @@ import { join } from 'node:path';
 
 test('a round filter never changes the manifest protocol or allows a different endpoint', async () => {
   const opts = options(['--offline', '--pilot', '--rounds', '3']);
-  assert.ok(plan(pilot, opts.config).every((job) => job.protocol === 3));
+  assert.ok(plan(pilot, opts.config).every((job) => job.protocol === 4));
   await assert.rejects(runSuite(opts, 4), /Invalid round/);
   await assert.rejects(runSuite({ ...opts, endpoint: 'http://localhost:1' }, 1), /loopback/);
 });

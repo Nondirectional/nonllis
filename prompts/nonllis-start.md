@@ -25,6 +25,6 @@ description: 恢复 nonllis 上下文：读当前任务与规范，汇报状态�
 
 最后按 `.nonllis/workflow.md`（不存在则用 package 内置默认，关闭派发时使用 workflow-solo.md）中与当前 status 匹配的 `[workflow-state:*]` 块行动：
 
-- `no_task` 时先检查是否要接续已有任务。只有新工作需要改文件时才调用 `nonllis_task create`，纯问答不建任务。
+- `no_task` 时先检查是否要接续已有任务。纯问答不建任务；符合小改边界（单仓单层、至多两个明确文件、无契约或不变量改动、无要求建任务的项目规则）的明确低风险改动可直接实现、逐行自检并跑项目校验，免 PRD、归档与日志，提交须另有用户授权；其他需要改文件的新工作调用 `nonllis_task create`。范围扩大或存在任何不确定就停下，保留已有改动并建任务获批后继续。已有任务（含显式 `trivial`）仍按原流程执行，禁止拆单规避评审。
 - `planning`：需求不清就加载 nonllis-brainstorm 继续澄清；prd 已完整则请用户批准 PRD 的范围，然后不带笔数参数调用 `nonllis_task start`。批准后按范围默认一次工作提交，可按逻辑拆分或为补修追加；无需审批笔数，范围外变更需重新审批。
-- `in_progress`：按 nonllis-before-dev → 实现 → nonllis-check（`Delegation: off` 时各档均逐行自检并完整验证。开启时全部 `large` 和命中阈值的 `normal` 须通过独立只读评审，其余自检）→ nonllis-update-spec → 按批准的 PRD 范围完成工作提交（实现 + 任务产物 + spec 沉淀，每笔正文带 `Task: <name>` 归属行）→ /nonllis-finish（归档 + journal + 独立收尾提交）的顺序继续。工作提交默认一次，需要时按逻辑拆分或为补修追加；不要再问笔数，也不要为凑数量重写历史或误删其他改动。范围外变更先重新审批。在 worktree 里（`Checkout:` 不是 `main`）收口要走：本 checkout 做工作提交 → 回主 checkout `nonllis_worktree merge`（没有 worktree.json 时 `git merge --no-ff`）→ 在主 checkout archive/journal 并做收尾提交；拆 worktree 用 `nonllis_worktree down`。
+- `in_progress`：按 nonllis-before-dev → 实现 → nonllis-check（`Delegation: off` 时各档均逐行自检并完整验证。开启时全部 `large` 和命中阈值的 `normal` 须通过独立只读评审，其余自检）→ nonllis-update-spec → 按批准的 PRD 范围完成工作提交（实现 + 任务产物 + spec 沉淀，每笔正文带 `Task: <name>` 归属行）→ /nonllis-finish（主会话在主检出一次调用 `nonllis_task` `action: "close"` 完成归档、日志、索引与独立收尾提交）的顺序继续。工作提交默认一次，需要时按逻辑拆分或为补修追加；不要再问笔数，也不要为凑数量重写历史或误删其他改动。范围外变更先重新审批。在 worktree 里（`Checkout:` 不是 `main`）先在本 checkout 做工作提交，再回主 checkout `nonllis_worktree merge`（没有 worktree.json 时 `git merge --no-ff`）。暂缓时停止提交、归档和日志；拆 worktree 用 `nonllis_worktree down`。

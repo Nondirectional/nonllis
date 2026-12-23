@@ -1,5 +1,12 @@
 ---
 applies-to:
+  - extensions/nonllis/close.ts
+  - extensions/nonllis/close-files.ts
+  - extensions/nonllis/close-evidence.ts
+  - test/unit/close.test.ts
+  - test/unit/close-poly.test.ts
+  - test/unit/close-recovery.test.ts
+  - test/unit/close-evidence.test.ts
   - extensions/nonllis/tools.ts
   - extensions/nonllis/git.ts
   - prompts/nonllis-finish.md
@@ -14,6 +21,8 @@ max-lines: 160
 # 本地提交与归档
 
 ## 授权范围
+
+免任务小改见 [档位契约](./tier.md)。仅正式任务走以下流程，小改不能借用正式任务的提交授权。
 
 用户批准 PRD 后，主会话可以在该范围内执行必要的本地提交。工作提交默认一次。紧密相关的实现、规划产物与 spec 一起提交，能独立验证和回滚的改动可以拆开，发现遗漏可以追加修复。范围变化先更新 PRD 并重新取得批准。禁止 push 和 amend。
 
@@ -60,7 +69,25 @@ Task: 12-14-preserve-fields
 
 没有匹配记录或查询失败时仍允许归档，兼容历史任务和非 Git 仓库。对照各仓实际历史核实工作提交，再写 journal。不能把部分清单当成完整记录，也不能把查询失败当成零提交。
 
-## 部分写入与恢复
+## 自动收尾
+
+主会话核对用户授权、工作提交、按需合入及真实评审结论后，在主检出调用一次 `nonllis_task close`。用户暂缓时不调用。示例中的变量来自本次已核实的交付证据。
+
+```ts
+// 错误。缺少评审范围、来源和实际结论
+{ action: "close", name, summary, tests, review: "passed" }
+// 正确。只提交归档移动、日志与索引。自检用 kind: "self"，可省略 source
+{ action: "close", name, summary, tests,
+  review: { kind: "independent", outcome: "passed", source: threadId, commits: workOids, conclusion } }
+```
+
+- 主会话核实宿主中的身份与结论。每个校验项和复核结论都要写明检查内容和通过结果，例如“npm test 通过”。命令名、单独的 PASS 或评审启动消息均不足以收尾。程序核对当前档位、宿主派发模式、可判定的评审触发项、来源字段与完整工作 OID 集合。它无法自行认证宿主线程或代替人工判断评审内容。改动后必须重新验证并按原规则复审。
+- 自动提交比单独归档多一步核实。根仓和各成员仓查询全部 ref，逐笔验证对应目标 HEAD 包含该工作提交。零匹配、部分结果、未合入、未清检查点、非主检出、同名歧义或收尾路径有非预期改动时停止。只用明确文件路径暂存与提交，保留无关暂存。旧动作按原有范围供手动操作。
+- 同一仓库的收尾串行执行。先确认 Git 忽略 `.nonllis/RUNTIME/`，记录包含本次参数和日志原文。`.nonllis/RUNTIME/close-pending.json` 固定请求摘要、任务、线、日期、原 HEAD、文件状态与日志序号。中断后先核对报错阶段，修复外部条件再原参重试。已暂存并被 Git 钩子拦下时先比对暂存内容，不能重复暂存已删除的源路径。提交后返回的回执可用于同参重放。
+- 临时线归档移动后若指针尚未清除，宿主绑定先核对恢复记录中的任务、原线和目标归档，再恢复操作。普通过期指针不借用同名归档。原子写使用唯一且独占创建的临时文件，保留同名文件和链接。
+- 不一致时保留现场，核对工作区、暂存区、归档、日志、索引和历史。禁止直接删除恢复记录或绕过评审。恢复测试见 `test/unit/close-recovery.test.ts`。
+
+## 分步操作的部分写入与恢复
 
 目录已移动后元数据写入可能失败。追加日志后索引也可能失败。必须核对任务源目录、归档目录、指针、实际日志与索引，报告已完成步骤和剩余工作。禁止盲目再次调用 archive 或 journal。故障注入见 `test/unit/finish-failures.test.ts`。
 
@@ -74,7 +101,7 @@ Task: 12-14-preserve-fields
 ```bash
 git add -A -- ".nonllis/tasks/<name>" ".nonllis/tasks/archive/YYYY-MM/<name>" \
   ".nonllis/workspace/<user>/journal-N.md" ".nonllis/workspace/<user>/index.md"
-git commit -m "chore(task): <name> 归档与 journal"
+git commit --only -m "chore(task): <name> 归档与 journal" -- <本次收尾路径>
 ```
 
 ## 影响面

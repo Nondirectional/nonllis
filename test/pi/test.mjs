@@ -3,7 +3,7 @@
  * 防止继承用户模型凭据、代理或真实 Pi 配置目录。
  */
 import assert from "node:assert/strict";
-import { execFile, spawn } from "node:child_process";
+import { execFile, execFileSync, spawn } from "node:child_process";
 import { createServer } from "node:http";
 import { promisify } from "node:util";
 import { setTimeout as delay } from "node:timers/promises";
@@ -19,6 +19,7 @@ const temp = mkdtempSync(join(tmpdir(), "nonllis-pi-"));
 const cwd = join(temp, "workspace");
 const agentDir = join(temp, "agent");
 const orig = process.cwd();
+let soloClose;
 try {
   for (const key of Object.keys(process.env)) {
     if (!["PATH", "SystemRoot", "LANG"].includes(key)) delete process.env[key];
@@ -73,6 +74,7 @@ function mockProvider(requests) {
     if (model === "solo" && last.role === "user" && count < 2) {
       actions[count] = ["nonllis_task", count ? { action: "start" } : { action: "create", title: "solo", tier: "large" }];
     }
+    if (model === "solo" && count === 2 && soloClose) actions[count] = ["nonllis_task", soloClose];
     if (actions[count]) {
       const [name, params] = actions[count];
       emit({ tool_calls: [{ index: 0, id: "line-" + count, type: "function", function: {
@@ -329,6 +331,9 @@ async function smoke(jiti) {
     const solo = await checkMode(cwd, "Delegation: off.");
     assert.match(solo, /investigate directly/);
     assert.doesNotMatch(solo, /delegate even one/);
+    assert.match(solo, /限单仓单层、至多两文件，不改契约和核心不变量/);
+    assert.match(solo, /提交须另获授权/);
+    assert.match(solo, /close records the journal/);
     writeFileSync(marker, "tampered\n");
     const warning = await checkMode(cwd, "暂停派发，保留原有独立评审要求");
     assert.doesNotMatch(warning, /Delegation: off\.|delegate even one/);
@@ -384,7 +389,31 @@ async function realRpc(args, requests, model, workspace = cwd) {
         assert.doesNotMatch(prompt, /Dispatch paths:|delegate even one|主会话调度/);
         if (index) assert.match(prompt, /review every diff line/);
       }
-      console.log("真实 Pi 单模型初始化、规划与开发通过");
+      const git = (...args) => execFileSync("git", args, { cwd: workspace, encoding: "utf8" }).trim();
+      git("init", "-q", "-b", "main");
+      git("config", "user.name", "Pi fixture");
+      git("config", "user.email", "pi@example.invalid");
+      git("add", "--", ".nonllis", "AGENTS.md");
+      git("commit", "-qm", "work\n\nTask: " + name);
+      const work = git("rev-parse", "HEAD");
+      soloClose = {
+        action: "close", name, summary: "Pi 单模型收尾", tests: ["Pi 隔离回归通过"],
+        review: { kind: "self", outcome: "passed", conclusion: "已逐行核对本次改动，全量验证通过", commits: [work] },
+      };
+      const start = requests.length;
+      child.stdin.write(JSON.stringify({ type: "prompt", id: "close", message: "close" }) + "\n");
+      await until("单模型收尾", () => events.filter(e => e.type === "agent_settled").length === 4, 15000);
+      assert.equal(requests.length - start, 2);
+      const output = JSON.stringify(requests.at(-1).messages.at(-1));
+      assert(output.includes("Closed " + name) && output.includes(work), output);
+      assert(output.includes("Close-out: " + git("rev-parse", "HEAD")) && output.includes("Session: 1"), output);
+      const journal = ".nonllis/workspace/non/journal-1.md";
+      assert(git("show", "HEAD:" + journal).includes(work));
+      const changed = git("diff", "--no-renames", "--name-only", work, "HEAD").split("\n");
+      assert(changed.includes(journal) && changed.includes(".nonllis/workspace/non/index.md"));
+      assert(changed.every(file => file.startsWith(".nonllis/tasks/") || file.startsWith(".nonllis/workspace/non/")));
+      assert(!existsSync(join(tasks, name)));
+      console.log("真实 Pi 单模型初始化、规划、开发与一次 close 收尾通过");
     } else if (model === "lines") {
       await until("同轮选线和创建任务", settled, 18000);
       const calls = requests.slice(first);

@@ -183,6 +183,35 @@ describe("默认工作流的实际注入", () => {
     expect(progress).toContain("Implementers fix, retest and resubmit");
     expect(progress).toContain("stay pending and block commits");
   });
+
+  it("no_task 区分小改与正式任务，close 门禁明确评审字段与人工恢复", () => {
+    const noTask = blocks.get("no_task")!;
+    expect(noTask).toContain("限单仓单层、至多两文件，不改契约和核心不变量");
+    expect(noTask).toContain("For other edits, call nonllis_task create first");
+    expect(noTask).not.toContain("For new edits, call nonllis_task create first");
+    expect(noTask).toContain("提交须另获授权");
+    expect(noTask).toContain("存疑或超界先停，保留并说明改动，建任务获批再继续");
+    expect(noTask).toContain("先读规范，逐行自检并全量验证");
+
+    expect(text).toContain("**Small-edit exception (no active task)**");
+    expect(text).toMatch(/skip PRD, approval, archive and journal/);
+    expect(text).toMatch(/Git commit needs separate authorization/);
+    expect(text).toMatch(/Existing tasks, including `trivial`, follow their original flow/);
+    expect(text).toContain('`outcome: "passed"`');
+    expect(text).toContain("complete `commits` (all work OIDs)");
+    expect(text).toContain("main verifies reviewer identity, tool does not");
+    expect(text).toMatch(/old `finish`\/`archive`\/`nonllis_journal` stay for manual recovery/i);
+  });
+
+  it("常驻 in_progress 块只保留 close 概要，详细评审字段留在 finish 技能", () => {
+    const progress = blocks.get("in_progress")!;
+    expect(progress).toContain('`nonllis_task` `action: "close"`');
+    expect(progress).toContain("see /nonllis-finish");
+    expect(progress).toContain("manual recovery only");
+    expect(progress).not.toContain('outcome: "passed"');
+    expect(progress).not.toContain("review.commits");
+    expect(progress).not.toContain("review.source");
+  });
 });
 
 it("单模型内置状态块覆盖三个阶段，保留审批、切片和验证门禁", () => {
@@ -190,8 +219,15 @@ it("单模型内置状态块覆盖三个阶段，保留审批、切片和验证�
   expect([...blocks.keys()]).toEqual(["no_task", "planning", "in_progress", "review_pending"]);
   expect([...blocks.values()].join("")).not.toMatch(/acp_|reviewer|delegate|dispatch/);
   expect(blocks.get("no_task")).toContain("Use only the requested output format. Omit extra commentary.");
+  expect(blocks.get("no_task")).toContain("限单仓单层、至多两文件，不改契约和核心不变量");
+  expect(blocks.get("no_task")).toContain("For other edits, call nonllis_task create first");
+  expect(blocks.get("no_task")).not.toContain("For new edits, call nonllis_task create first");
   expect(blocks.get("planning")).toContain("get approval before nonllis_task start");
   expect(blocks.get("in_progress")).toMatch(/large.*45-minute/);
   expect(blocks.get("in_progress")).toMatch(/every tier.*review every diff line.*full checks.*retest.*journal/);
   expect(blocks.get("in_progress")).toContain("Task: <name>");
+  expect(blocks.get("in_progress")).toContain('`nonllis_task` `action: "close"`');
+  expect(blocks.get("in_progress")).toContain("see `/nonllis-finish`");
+  expect(blocks.get("in_progress")).not.toContain('outcome: "passed"');
+  expect(blocks.get("in_progress")).not.toContain("review.source");
 });

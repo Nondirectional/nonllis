@@ -24,6 +24,7 @@ import {
 } from "./tasks.ts";
 import { repoLevelActionError, relativeCheckout, type Workspace } from "./workspace.ts";
 import { loadReposConfig } from "./repos-config.ts";
+import { withCloseLock } from "./close-files.ts";
 
 /** journal 条目参数：tool schema 与命令行解析后都归一成这个形状。 */
 export interface JournalParams {
@@ -496,19 +497,22 @@ function journalTask(ws: Workspace, name: string | undefined, title: string):
 }
 
 /**
- * 写一条 journal 条目（tool 与命令共用）。
+ * 只读预计算本次日志及索引的完整前后内容，供单独记日志和可恢复的自动收尾共用。
  *
  * 顺序（design.md §4）：
  * 1. 解析 commit 证据（任一 oid 失败 → ok:false，不写任何文件）；
  * 2. 定位目标 journal 文件（行数 ≥ 2000 或写入后超限 → 轮转新 Part）；
  * 3. 推断 session 号（index 历史表最大号 + 1，损坏则回退 journal 标题最大值 + 1）；
- * 4. 追加条目（原子写）+ 重建 index.md 三个区块（原子写）。
+ * 4. 预生成日志条目和 index.md 三个区块，在任何写入之前检查标记。
  *
  * @param params 条目内容
  * @param ws     工作区视图（checkout 根 + 主 checkout 根 + sessionKey）
  * @param exec   git 查询（commitSubject 用），运行时传 pi.exec
  */
-export async function runJournal(params: JournalParams, ws: Workspace, exec: ExecFn): Promise<JournalResult> {
+export async function prepareJournal(params: JournalParams, ws: Workspace, exec: ExecFn, date = localDate()): Promise<
+  | { ok: false; error: string }
+  | { ok: true; result: Extract<JournalResult, { ok: true }>; writes: JournalWrite[] }
+> {
   const title = params.title.trim();
   const summary = params.summary.trim();
   if (title === "" || summary === "") {
@@ -530,7 +534,6 @@ export async function runJournal(params: JournalParams, ws: Workspace, exec: Exe
   }
 
   // --- 1) commit 证据：先全部解析成功，才允许动盘（design.md §4）---
-  const date = localDate();
   const evidence: CommitEvidence[] = [];
   // polyrepo（ws.repos 存在）：oid 按 [纪律根, ...成员仓] 顺序逐仓尝试，任一命中即通过。
   // 提交只会存在于其中一个仓里，顺序无碰撞风险。单仓 dirs 只有一项，行为与原实现相同。
@@ -662,14 +665,10 @@ export async function runJournal(params: JournalParams, ws: Workspace, exec: Exe
     };
   }
 
-  // --- 落盘：journal 先写、index 后写（两步都原子；index 写失败极罕见，journal 已落盘可重试修 index）---
-  writeFileAtomic(join(dir, targetFile), newContent);
-  writeFileAtomic(indexPath, rebuilt);
-
   const rotationNote = targetNum === latest.n ? "" : `\nRotated: created ${targetFile} (previous journal reached ~${MAX_JOURNAL_LINES} lines).`;
   const degradedNote = degraded ? "\nNote: session number fell back to scanning journal entries (index history was missing or empty)." : "";
-  return {
-    ok: true,
+  const result = {
+    ok: true as const,
     session,
     file: `${WORKSPACE_DIR}/${targetFile}`,
     text: [
@@ -680,4 +679,29 @@ export async function runJournal(params: JournalParams, ws: Workspace, exec: Exe
       `Next: mention the entry location in your finish report (design.md /nonllis-finish step 5).${rotationNote}${degradedNote}`,
     ].join("\n"),
   };
+  return {
+    ok: true,
+    result,
+    writes: [
+      { path: result.file, before: rotated ? null : currentText, after: newContent },
+      { path: `${WORKSPACE_DIR}/${INDEX_FILE}`, before: indexOriginal, after: rebuilt },
+    ],
+  };
+}
+
+export interface JournalWrite {
+  path: string;
+  before: string | null;
+  after: string;
+}
+
+/** 单独记日志仍按日志、索引顺序原子替换，工具与命令共用同一计划。 */
+export async function runJournal(params: JournalParams, ws: Workspace, exec: ExecFn): Promise<JournalResult> {
+  const record = async () => {
+    const plan = await prepareJournal(params, ws, exec);
+    if (!plan.ok) return plan;
+    for (const write of plan.writes) writeFileAtomic(join(ws.checkoutRoot, write.path), write.after);
+    return plan.result;
+  };
+  return ws.isWorktree ? record() : withCloseLock(ws.checkoutRoot, record, true);
 }

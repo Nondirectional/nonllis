@@ -180,9 +180,13 @@ codex plugin add nonllis@nonllis-local
 
 ### 本地提交
 
-批准 PRD 后，代理可以在批准范围内完成必要的本地提交。默认一次工作提交，独立改动可以拆开，相关改动可以合并，遗漏可以追加修复。范围变化需重新批准。每个工作提交正文都要写 `Task: <任务目录名>`。归档时列出实际工作提交，journal 记录对应的 OID，最后单独提交归档和日志。
+批准 PRD 后，代理可以在批准范围内完成必要的本地提交。默认一次工作提交，独立改动可以拆开，相关改动可以合并，遗漏可以追加修复。范围变化需重新批准。每个工作提交正文都要写 `Task: <任务目录名>`。完成工作提交与合并后，主会话在主检出调用一次 `nonllis_task` `action: "close"`，传 `name`、`summary`、`tests` 和 `review`（`outcome: "passed"`、详细 `conclusion`、全部工作提交完整 OID，独立评审另需可追溯 `source`；主会话核对真实评审身份与内容，工具不独立认证身份）。工具归档、写一次日志和索引并单独提交收尾文件。旧 `finish`、`archive`、`nonllis_journal` 与分步命令仅用于异常手动恢复，不重复执行 `close` 已完成步骤，不得绕过评审。
 
-升级后，调用 `nonllis_task` 时去掉 `start` 的 `commits` 和 `archive` 的 `confirmCommits` 参数。旧任务无需迁移。`nonllis_journal` 的 `commits` 仍接收工作提交 OID。若项目自定义了 `.nonllis/workflow.md`，请同步调整其中的提交规则。
+无活动任务、单仓单层、至多两个明确文件、无契约或不变量改动、无要求建任务的项目规则时，明确低风险小改可直接实现和校验，免 PRD、流程审批、归档与日志；提交须另有用户授权。范围扩大或不确定时停下，保留改动并建任务获批后继续。已有任务（含显式 `trivial`）仍按原流程执行。
+
+例如，只改一处按钮文案，读完相关规范后可直接修改并验证，默认不提交。若还要改公共接口、涉及第三个文件、跨层或修改任务指针，先建正式任务。不能拆成多次小改来规避评审。
+
+升级后，调用 `nonllis_task` 时去掉 `start` 的 `commits` 和 `archive` 的 `confirmCommits` 参数，正式任务改用 `close` 收尾。旧项目可显式运行新版 `nonllis init` 刷新 `AGENTS.md` 受管块，块外内容、定制工作流与已存项目数据保留，升级不扫描改写其他项目。旧任务无需迁移。`nonllis_journal` 的 `commits` 仍接收工作提交 OID。若项目自定义了 `.nonllis/workflow.md`，请同步调整其中的提交规则。
 
 ### 切换窗口
 

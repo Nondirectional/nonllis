@@ -386,8 +386,44 @@ describe("Codex skills 构建：宿主适配", () => {
 
   it("接续已有任务优先于创建新任务", () => {
     for (const name of ["nonllis-start", "nonllis-brainstorm"]) {
-      expect(read(pluginRoot, skillPath(name))).toMatch(/no_task` 时先检查是否要接续已有任务。.*只有新工作/);
+      const text = read(pluginRoot, skillPath(name));
+      expect(text).toMatch(/no_task` 时先检查是否要接续已有任务。/);
+      expect(text).toContain("nonllis_task create");
     }
+  });
+
+  it("小改免任务与 close 双端一致，详细评审字段只在 finish 技能", () => {
+    const workflow = parseWorkflowBlocks(read(pluginRoot, "workflow.md"));
+    const solo = parseWorkflowBlocks(read(pluginRoot, "workflow-solo.md"));
+    for (const [label, blocks] of [["workflow", workflow], ["workflow-solo", solo]] as const) {
+      const noTask = blocks.get("no_task") ?? "";
+      expect(noTask, `${label} 缺小改条件`).toContain(
+        "限单仓单层、至多两文件，不改契约和核心不变量",
+      );
+      expect(noTask, `${label} 缺正式任务分流`).toContain("For other edits, call nonllis_task create first");
+      expect(noTask, `${label} 仍先要求所有改动建任务`).not.toContain("For new edits, call nonllis_task create first");
+    }
+    const progress = workflow.get("in_progress") ?? "";
+    expect(progress).toContain('`nonllis_task` `action: "close"`');
+    expect(progress).toContain("$nonllis:nonllis-finish");
+    expect(progress).not.toContain('outcome: "passed"');
+    expect(progress).not.toContain("review.commits");
+    const soloProgress = solo.get("in_progress") ?? "";
+    expect(soloProgress).toContain("$nonllis:nonllis-finish");
+    expect(soloProgress).not.toContain("review.source");
+
+    const finish = read(pluginRoot, skillPath("nonllis-finish"));
+    expect(finish).toMatch(/`review\.outcome` 必填 `"passed"`/);
+    expect(finish).toContain("完整 OID 列表");
+    expect(finish).toContain("`review.source` 必填");
+    expect(finish).toContain("工具不独立认证线程身份");
+    expect(finish).toContain("仅用于异常手动恢复");
+    expect(finish).toContain("不重复执行 `close` 已完成的步骤");
+
+    const start = read(pluginRoot, skillPath("nonllis-start"));
+    expect(start).toContain("符合小改边界");
+    expect(start).toContain("一次调用");
+    expect(start).not.toContain("review.commits");
   });
 
   it("生成的默认工作流仍可被 parseWorkflowBlocks 解析出三个状态块", () => {

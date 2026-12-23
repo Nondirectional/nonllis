@@ -21,6 +21,7 @@ import {
 } from "node:fs";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { writeFileAtomic } from "./atomic.ts";
+import { withCloseLock } from "./close-files.ts";
 import { branch, classifyTaskCommits, dirtyCount, taskCommitsFor, taskCommitsForAll, type TaskCommit } from "./git.ts";
 import type { ExecFn } from "./git.ts";
 import {
@@ -134,6 +135,11 @@ export function localDate(now: Date = new Date()): string {
 
 /** 按 design 固定字段顺序与格式（2 空格缩进 + 尾随换行）原子写 task.json。 */
 export function writeTaskJson(file: string, task: TaskJson): void {
+  writeFileAtomic(file, serializeTask(task));
+}
+
+/** 预先计算归档元数据的精确字节，重试时据此区分已写入与外部修改。 */
+export function serializeTask(task: TaskJson): string {
   // 用显式字面量重建对象，保证字段顺序与 design.md §2 一致（JSON.stringify 保留插入顺序）
   // line 是可选字段：单仓（line===undefined）时一个字节都不多写，保证既有 task.json 不变；
   // polyrepo 有线时它排在 notes 之后，写盘顺序稳定。
@@ -162,7 +168,7 @@ export function writeTaskJson(file: string, task: TaskJson): void {
       }
     }
   }
-  writeFileAtomic(file, `${JSON.stringify(ordered, null, 2)}\n`);
+  return `${JSON.stringify(ordered, null, 2)}\n`;
 }
 
 /**
@@ -726,7 +732,9 @@ export async function runTaskAction(
     case "finish":
       return actionFinish(params, ws);
     case "archive":
-      return actionArchive(params, ws, exec);
+      if (ws.isWorktree) return actionArchive(params, ws, exec);
+      return withCloseLock(ws.checkoutRoot, () => actionArchive(params, ws, exec), true)
+        .catch(error => ({ ok: false as const, error: String(error) }));
     case "list":
       return actionList(ws, exec);
     case "current":
@@ -1188,23 +1196,25 @@ function actionFinish(params: TaskActionParams, ws: Workspace): ActionResult {
  *   各线检出共享同一对象库，在任一检出跑 `--all` 一次就覆盖全部线分支。
  *   不这样做，未定线会话归档线任务会漏列工作提交，线分支上未 squash 的 `wip:` 也看不见。
  *
+ * 只读查询工作提交及检查点。自动收尾传 allRefs 核对尚未合入的分支，分步归档维持原范围。
  * 记录查询失败的仓库数，避免把多仓的部分结果当成完整清单。全部失败时跳过检查，
  * 与「查到了但一条没有」严格区分。代价：逐仓串行、单仓 10s 上限，polyrepo 三仓最坏 30s；
  * 归档是一次性动作，可以接受，但别再往上加仓。
  */
-async function taskCommitStats(
+export async function taskCommitStats(
   ws: Workspace,
   exec: ExecFn,
   name: string,
-): Promise<{ work: TaskCommit[]; wip: TaskCommit[]; coverage: "none" | "partial" | "full" }> {
+  allRefs = false,
+): Promise<{ work: (TaskCommit & { root: string })[]; wip: TaskCommit[]; coverage: "none" | "partial" | "full" }> {
   // 首项是纪律根（按 HEAD），其余是成员仓（按全部 ref）；seen 去重时保留首次出现的查询口径——
   // 成员仓路径与纪律根重合（manifest root 配置使两者同目录）时按纪律根的 HEAD 口径，不扩大范围。
   const scoped: { root: string; all: boolean }[] = [
-    { root: ws.checkoutRoot, all: false },
+    { root: ws.checkoutRoot, all: allRefs },
     ...(ws.repos ?? []).map((repo) => ({ root: repo.root, all: true })),
   ];
   const seen = new Set<string>();
-  const work: TaskCommit[] = [];
+  const work: (TaskCommit & { root: string })[] = [];
   const wip: TaskCommit[] = [];
   let failures = 0;
   for (const { root, all } of scoped) {
@@ -1218,7 +1228,7 @@ async function taskCommitStats(
       continue;
     }
     const split = classifyTaskCommits(commits);
-    work.push(...split.work);
+    work.push(...split.work.map(commit => ({ ...commit, root })));
     wip.push(...split.wip);
   }
   const coverage = failures === 0 ? "full" : failures === seen.size ? "none" : "partial";
@@ -1240,11 +1250,17 @@ function workCommitReport(name: string, stats: Awaited<ReturnType<typeof taskCom
   return [...lines, ...stats.work.map(({ oid, subject }) => `  ${oid} ${subject}`)];
 }
 
-async function actionArchive(
+/** 归档和自动收尾共享的只读预检。分步归档允许不完整清单，自动提交必须另行核实。 */
+export async function prepareArchive(
   params: TaskActionParams,
   ws: Workspace,
   exec: ExecFn,
-): Promise<ActionResult> {
+  allRefs = false,
+): Promise<
+  | { ok: false; error: string }
+  | { ok: true; dir: string; dest: string; task: TaskJson; date: string; taskLine: string | null;
+      ambiguous: boolean; stats: Awaited<ReturnType<typeof taskCommitStats>> }
+> {
   // 收口守卫：archive 是仓库级动作，只在主 checkout 执行（worktree 里只做实现与提交）。
   // 注意用 readOwnPointer（无副作用）取名字：readActiveTask 可能清理 stale 指针 = 写盘，守卫生效前不能写。
   if (ws.isWorktree) {
@@ -1281,7 +1297,7 @@ async function actionArchive(
     };
   }
   const dir = located.dir;
-  // B1：先读 task.json——失败直接返回，状态与目录都不动
+  // 先读 task.json——失败直接返回，状态与目录都不动
   const read = readTaskJson(join(dir, "task.json"));
   if (!read.ok) {
     return { ok: false, error: `Cannot archive ${name}: ${read.problem}.` };
@@ -1305,7 +1321,7 @@ async function actionArchive(
 
   // 中间检查点守卫（背景见 `spec/commit-workflow.md` §中间检查点）：未整理的 `wip:` 提交不得进归档历史。
   // 在任何写盘（归档目录 mkdir / rename / task.json / 清指针）之前返回。零写盘。
-  const stats = await taskCommitStats(ws, exec, name);
+  const stats = await taskCommitStats(ws, exec, name, allRefs);
   if (stats.wip.length > 0) {
     return {
       ok: false,
@@ -1337,7 +1353,23 @@ async function actionArchive(
     return { ok: false, error: `Ambiguous legacy pointer for ${name}. Resolve its line before archiving. Nothing was changed.` };
   }
 
-  // B1：先移动目录（rename 同一文件系统内原子），成功后再写归档位置的 task.json。
+  return { ok: true, dir, dest, task: read.task, date, taskLine, ambiguous, stats };
+}
+
+/** 归档后失去原目录的线信息，旧任务须在此补齐。返回新对象，不改变预检结果。 */
+export function completedTask(task: TaskJson, date: string, line: string | null): TaskJson {
+  return { ...task, status: "completed", completed_at: date, line: task.line ?? line ?? undefined };
+}
+
+async function actionArchive(params: TaskActionParams, ws: Workspace, exec: ExecFn): Promise<ActionResult> {
+  const plan = await prepareArchive(params, ws, exec);
+  if (!plan.ok) return plan;
+  const { dir, dest, task, date, taskLine, ambiguous, stats } = plan;
+  const name = params.name ?? task.name;
+  const month = date.slice(0, 7);
+  const archiveDir = join(ws.checkoutRoot, TASKS_DIR, "archive", month);
+
+  // 先移动目录（rename 同一文件系统内原子），成功后再写归档位置的 task.json。
   // 旧顺序（先写 status=completed 再 rename）会在 rename 失败时留下「json 已 completed 但
   // 目录没移动」的半状态；新顺序最坏只留下「目录已移动、json 还是旧值」，可人工补救。
   try {
@@ -1352,12 +1384,8 @@ async function actionArchive(
 
   // rename 成功后写归档目录里的 task.json；失败**不做回滚**（把目录 rename 回去反而可能
   // 失败并掩盖真实问题），如实报告让调用方手动修 json。
-  read.task.status = "completed";
-  read.task.completed_at = date;
-  // 归档移走线目录后不再能从路径推断旧任务的归属，保留给后续的 journal 和 down。
-  if (taskLine && read.task.line === undefined) read.task.line = taskLine;
   try {
-    writeTaskJson(join(dest, "task.json"), read.task);
+    writeTaskJson(join(dest, "task.json"), completedTask(task, date, taskLine));
   } catch (e) {
     return {
       ok: false,

@@ -98,13 +98,14 @@ export default function nonllisExtension(pi: ExtensionAPI): void {
     description: toolDescription("nonllis_task"),
     promptSnippet: "Task lifecycle",
     promptGuidelines: [
-      "Use nonllis_task before modifying any repository file when Status is no_task.",
+      "Follow the project workflow for task-free small edits. Create a task before other edits.",
       "Use nonllis_task with action start only after the user has approved prd.md.",
     ],
     parameters: toolParameters.nonllis_task,
-    async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
+    async execute(_toolCallId, params, signal, _onUpdate, ctx) {
       const result = await executeTool("nonllis_task", params as unknown as Record<string, unknown>, {
         startView: { delegation },
+        signal,
         ws: await currentWorkspace(ctx.cwd),
         cwd: ctx.cwd,
         exec: makeExecFn(pi.exec, ctx.cwd),
@@ -163,7 +164,7 @@ export default function nonllisExtension(pi: ExtensionAPI): void {
     description: toolDescription("nonllis_journal"),
     promptSnippet: "Record journal entry",
     promptGuidelines: [
-      "Use nonllis_journal once at task finish, after nonllis_task archive, with the task's commit oids from git log.",
+      "close records the journal. Use nonllis_journal separately only for manual entries or verified recovery.",
     ],
     parameters: toolParameters.nonllis_journal,
     async execute(_toolCallId, params, _signal, _onUpdate, ctx) {

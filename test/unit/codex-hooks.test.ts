@@ -29,6 +29,9 @@ it("未初始化时静默，初始化之后每轮取项目覆盖，压缩时恢�
   mkdirSync(dot);
   const state = async () => (await hook()).hookSpecificOutput?.additionalContext;
   expect(await state()).toContain("Status: no_task");
+  expect(await state()).toContain("限单仓单层、至多两文件，不改契约和核心不变量");
+  expect(await state()).toContain("提交须另获授权");
+  expect(await state()).toContain("Map /nonllis-* references to $nonllis:nonllis-* skills");
   writeFileSync(join(dot, "workflow.md"), "[workflow-state:no_task]\nOverride one\n[/workflow-state:no_task]");
   writeFileSync(join(dot, "workflow.local.md"), "Local rule");
   const first = await state();

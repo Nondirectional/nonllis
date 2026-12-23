@@ -166,6 +166,9 @@ describe("buildStateSection", () => {
       expect(text.split(FORMAT_RULE)).toHaveLength(2);
       expect(text.split("verify the named task and PRD before start")).toHaveLength(2);
       expect(text.split("call nonllis_task create first")).toHaveLength(2);
+      expect(text.split("限单仓单层、至多两文件，不改契约和核心不变量")).toHaveLength(2);
+      expect(text.split("For other edits, call nonllis_task create first")).toHaveLength(2);
+      expect(text).not.toContain("For new edits, call nonllis_task create first");
       expect(text.trim().split("\n").filter((line) => line.startsWith("Next:"))).toHaveLength(1);
       expect(text.split("No active task.")).toHaveLength(2);
     }
@@ -196,6 +199,9 @@ describe("buildStateSection", () => {
       const rows = text.trim().split("\n");
       expect(rows.filter((line) => line.startsWith("Next:")), tier ?? "missing").toHaveLength(1);
       expect(text.split("Implementation allowed.")).toHaveLength(2);
+      expect(text).toContain('`nonllis_task` `action: "close"`');
+      expect(text).toContain("see /nonllis-finish");
+      expect(text).not.toContain('outcome: "passed"');
       const expected = tier === "trivial" || tier === "normal" || tier === "large" ? tier : "normal";
       expect(rows.some((line) => /^- `\w+`/.test(line))).toBe(true);
       expect(rows.filter((line) => /^- `(trivial|normal|large)`/.test(line))).toHaveLength(1);

@@ -23,3 +23,4 @@ description: 初始化当前项目的 .nonllis/ 目录并接入 nonllis 工作�
    - init **不生成** workflow 覆盖文件；工作流默认用 package 内置 `workflow.md`，项目想整体覆盖就自建 `.nonllis/workflow.md`，想追加项目特例（如“提交前必须跑 `pnpm lint:py`”）就自建 `.nonllis/workflow.local.md`。
    - `spec/index.md` 是模板，项目规范随任务进行用 nonllis-update-spec 逐次沉淀。
    - `RUNTIME/` 已写入 `.nonllis/.gitignore`，不会进版本库。
+   - 旧项目要刷新 `AGENTS.md` 受管块（含小改免任务与 `nonllis_task close` 收尾说明），显式运行新版 `nonllis init` 即可；块外内容、定制工作流与已存任务数据保留，升级不扫描改写其他项目。

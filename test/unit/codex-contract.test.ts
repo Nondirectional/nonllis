@@ -117,13 +117,26 @@ describe("工具定义与 pi 注册（参数枚举与必填项一致性）", () 
     expect(task.properties).not.toHaveProperty("confirmCommits");
     expect(task.properties.action).toEqual({
       type: "string",
-      enum: ["create", "start", "finish", "archive", "list", "current", "status"],
+      enum: ["create", "start", "finish", "archive", "close", "list", "current", "status"],
     });
     expect(task.properties.tier.anyOf).toEqual([
       { const: "trivial", type: "string" },
       { const: "normal", type: "string" },
       { const: "large", type: "string" },
     ]);
+    expect(task.properties).toHaveProperty("summary");
+    expect(task.properties).toHaveProperty("tests");
+    expect(task.properties).toHaveProperty("review");
+    expect(task.required).toEqual(["action"]);
+    const review = (task.properties.review as any).anyOf
+      ? (task.properties.review as any).anyOf.find((item: any) => item.type === "object")
+      : task.properties.review;
+    expect(review.properties.kind.enum.sort()).toEqual(["independent", "self"]);
+    expect(review.properties.outcome.const).toBe("passed");
+    expect(review.properties.conclusion.type).toBe("string");
+    expect(review.properties.commits.type).toBe("array");
+    expect(review.properties.source.type).toBe("string");
+    expect(review.required).toEqual(["kind", "outcome", "conclusion", "commits"]);
 
     const journal = byName.get("nonllis_journal")!;
     expect(journal.properties.commits.type).toBe("string");
@@ -305,6 +318,15 @@ describe("executeTool 分发与拒绝条件", () => {
       packageRoot: REPO_ROOT,
     });
     expect(unknown.ok).toBe(false);
+  });
+
+  it("nonllis_task close 的参数门禁：拒绝缺失 review 证据与额外字段，零写盘", async () => {
+    const dir = makeTempDir("nonllis-codex-contract-close-");
+    const ctx = { ws: fallbackWorkspace(dir, "sess-close"), cwd: dir, exec: failingExec, packageRoot: REPO_ROOT };
+    const missing = await executeTool("nonllis_task", { action: "close", name: "12-23-none", summary: "s", tests: [] }, ctx);
+    expect(missing.ok).toBe(false);
+    if (!missing.ok) expect(missing.error).toMatch(/tests must not be empty/);
+    expect(existsSync(join(dir, ".nonllis"))).toBe(false);
   });
 });
 

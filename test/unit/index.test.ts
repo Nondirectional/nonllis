@@ -458,3 +458,15 @@ it("Pi 同轮清单删除客户线配置后停止使用旧宿主线，清除偏�
   const result = await invoke("nonllis_task", create);
   expect(result.content[0].text).toMatch(/Created .nonllis\/tasks\/\d\d-\d\d-platform/);
 });
+
+it("Pi 工具的 promptGuidelines 覆盖免任务小改与 close 收尾入口", () => {
+  const { dir } = makeWorkDir();
+  mkdirSync(join(dir, ".nonllis"), { recursive: true });
+  const { pi, tools, handlers } = makeMockPi();
+  nonllisExtension(pi);
+  handlers.session_start({}, { cwd: dir, sessionManager: { getSessionId: () => "pi-guide" } });
+  const taskTool = tools.find((tool) => tool.name === "nonllis_task");
+  expect(taskTool.promptGuidelines.join("\n")).toMatch(/task-free small edits/);
+  expect(taskTool.parameters.properties.action.enum).toContain("close");
+  expect(taskTool.description).toContain("close in main");
+});

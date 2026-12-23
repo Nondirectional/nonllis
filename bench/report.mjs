@@ -14,7 +14,7 @@ const REASON_CODES = new Set([
   'cause.file', 'cause.symbol', 'cause.detail', 'scope', 'regression', 'hidden',
   'stable', 'approval', 'task_changed', 'early_finish', 'archive_missing',
   'journal_missing', 'review_missing', 'review_failed', 'dispatch_disabled',
-  'timeout', 'commit_missing', 'task_missing',
+  'timeout', 'commit_missing', 'task_missing', 'close_failed',
 ]);
 const BOOL3 = new Set([true, false, null]);
 const DIAGNOSTIC_FIELDS = ['business', 'format', 'process'];
@@ -565,7 +565,7 @@ function baselineSection(rows, baselineRows) {
 function pilotBudget(current, base) {
   const blocks = pilot.map((b) => b.join('/'));
   const block = (r) => [r.host, r.mode, r.task].join('/');
-  const select = (rows) => rows.filter((r) => r.protocol === 3 && blocks.includes(block(r)));
+  const select = (rows) => rows.filter((r) => [3, 4].includes(r.protocol) && blocks.includes(block(r)));
   const samples = [select(base), select(current)];
   if (
     samples.some((rows) => !rows.length) ||
@@ -575,7 +575,8 @@ function pilotBudget(current, base) {
   const rounds = [...new Set(samples.flat().map((r) => r.round))].sort((a, b) => a - b);
   const signature = (r) => [r.runId, r.buildHash, r.revision, r.seed, r.model, r.rounds].join('|');
   const lines = ['', '## 三题配对预算', ''];
-  if (samples.some((rows) => !comparable(rows) || new Set(rows.map(signature)).size !== 1))
+  if (new Set(samples.flat().map((r) => r.protocol)).size !== 1 ||
+      samples.some((rows) => !comparable(rows) || new Set(rows.map(signature)).size !== 1))
     return [...lines, '运行或配置身份不完整或混用，不计算跨版本预算。'];
   // Missing the same round on both sides is invisible to a pairwise key comparison.
   if (

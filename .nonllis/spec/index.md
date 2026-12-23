@@ -24,8 +24,8 @@ max-lines: 80
 | 决定一份 spec 放 `shared/` 还是 `lines/<line>/`；改 update-spec / before-dev 的落点规则 | [`polyrepo-spec-layers.md`](./polyrepo-spec-layers.md)（判据 = 内容是否依赖某条线的分支；线 spec 只写本线为真的事，各线可各一份副本，不跨线引用） |
 | checkout 根解析 / 会话指针 / `start` 收养 / `archive`·`journal` 收口守卫 / `nonllis_worktree` 的 up·merge·down·status 编排 / hook 契约 | [`worktree.md`](./worktree.md) |
 | `worktree.json` 的 `members` / `slots` / `env` / `steps` / slot 分配 / env 渲染 / 状态文件 / polyrepo 任务树 / `Worktree env:` 与 `Specs to read:` 注入行 | [`worktree-provision.md`](./worktree-provision.md)（从 worktree.md 拆出：谁执行——hook 归那份，nonllis 自己跑的归这份） |
-| 档位推断 / `start` 的 `tier` 写入 / `archive` 的降级校验 / 注入的 `Tier:` 行 / `workflow.md` 的 Task tiers | [`tier.md`](./tier.md) |
-| 本地提交授权 / `Task:` 归属行 / `wip:` 检查点 / 归档清单 / `workflow.md`·finish prompt 的提交段 | [`commit-workflow.md`](./commit-workflow.md) |
+| 小改免任务 / 档位推断 / `start` 的 `tier` 写入 / `archive` 的降级校验 / 注入的 `Tier:` 行 / `workflow.md` 的 Task tiers | [`tier.md`](./tier.md) |
+| 本地提交授权 / `Task:` 归属行 / `wip:` 检查点 / 归档清单 / `close` 与中断恢复 / `workflow.md`·finish prompt 的提交段 | [`commit-workflow.md`](./commit-workflow.md) |
 | `buildDirName` / `slugify` / `stripDatePrefix` / `nonllis_task` 的 `slug` 参数 schema | [`task-dir.md`](./task-dir.md) |
 | 向用户提决策问题；或改 brainstorm / prompts 的问答措辞 | [`interaction.md`](./interaction.md)（`Q1` / `A` 全 ASCII、推荐项恒居首、**门禁不等于决策**、`Qn` 必须同消息可回溯） |
 | `extensions/` 下的文件头 doc / 导出函数 doc / 行内注释 / 常量注释；或 review 时判断一条注释是否交代了「为什么」 | [`code-comments.md`](./code-comments.md)（注释回答「为什么」不复述「做了什么」；**禁止引用任务工件** `（任务 12-xx-xxx）` / `prd R5`；`docs/design.md §N` 须带 `docs/` 前缀且只引章节不引行号） |
@@ -48,5 +48,5 @@ max-lines: 80
 - 改 `extensions/` 的注释时：注释里不得引用任务工件。自查 `grep -nE '^\s*(//|\*|/\*\*)' extensions/nonllis/*.ts | grep -E 'prd [RQ][0-9]|（任务 |task 12-|12-[0-9]{2}-[a-z]'` 的输出只剩**字面量示例**（`git.ts` 的 `12-11-fix-exec` 前缀判定、`tasks.ts` 的 `12-12-foo`、`worktree-config.ts` 的 `sampleVars`），其余一律改成「背景见 `spec/xxx.md` §章节」或删掉；`docs/design.md` 只引章节、带 `docs/` 前缀。规则见 [`code-comments.md`](./code-comments.md)。
 - 改档位 / 注入段时：`test/unit/tier.test.ts` 与 `context.test.ts` 的三条档位注入用例要跟着改。
 - polyrepo 相关改动：`test/unit/repos-config.test.ts`（校验文案矩阵）与 `workspace` / `context` / `tasks` 的 polyrepo 用例要跟着改；**无 manifest 的回归锚点不能退化**。夹具只用 `test/fixtures/polyrepo.ts`，禁止对真实项目跑 init / worktree。
-- 改 `nonllis_init` 的骨架清单或参数后：`test/unit/init.test.ts` 的既有 9 条 + `polyrepo：repos 参数` 用例都要过；不传 `repos` 时 created/skipped/AGENTS.md 块必须逐字节不变。
+- 改 `nonllis_init` 的骨架清单或参数后，验证单仓和多仓初始化、重复运行、受管块外内容保留，未传 `repos` 时不改变已有多仓语义。受管块的任务指引应与当前小改规则一致。
 - 改交互规范 / 问答手册时：`test/unit/docs.test.ts` 断言 `interaction.md` 的五条必备条款存在、`skills/**/SKILL.md` 正文无被禁编号形态、brainstorm 只引用不复制规范正文。

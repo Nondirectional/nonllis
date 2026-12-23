@@ -5,14 +5,21 @@
  * 若继续放在 tasks.ts 会形成循环 import。tasks.ts 仍 re-export，既有调用方（journal.ts）不变。
  */
 
-import { writeFileSync, renameSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { writeFileSync, renameSync, rmSync } from "node:fs";
 
 /**
  * 原子写文本：先写同目录 tmp 文件，再 rename 覆盖目标。
  * rename 在同一文件系统内是原子的，读者要么看到旧内容要么看到新内容。
  */
 export function writeFileAtomic(file: string, content: string): void {
-  const tmp = `${file}.tmp-${process.pid}`;
-  writeFileSync(tmp, content, "utf8");
-  renameSync(tmp, file);
+  // 进程号会复用，固定临时路径可能已经是用户的文件或链接。只替换自己独占创建的文件。
+  const tmp = `${file}.tmp-${randomUUID()}`;
+  writeFileSync(tmp, content, { flag: "wx", encoding: "utf8" });
+  try {
+    renameSync(tmp, file);
+  } catch (error) {
+    rmSync(tmp, { force: true });
+    throw error;
+  }
 }

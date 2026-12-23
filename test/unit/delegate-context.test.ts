@@ -44,6 +44,8 @@ it("无指针、共享镜像、墓碑、坏任务和过期指针均不派发，�
   const { dot, ws, pointer, task, dir } = fixture();
   const state = () => renderState(ws, noGit, process.cwd(), { readOnly: true });
   expect(await state()).not.toContain("Active task:");
+  expect(await state()).toContain("限单仓单层、至多两文件，不改契约和核心不变量");
+  expect(await state()).toContain("For other edits, call nonllis_task create first");
   task();
   const other = pointer("other");
   const mirror = join(dot, "RUNTIME/active-task");

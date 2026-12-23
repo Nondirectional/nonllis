@@ -82,6 +82,28 @@ export function withReviewEvidence(job, evidence, diagnostics) {
   return diagnostics.process === true ? { ...diagnostics, process: null } : diagnostics;
 }
 
+// Initialized projects already have a journal and index. A successful result must
+// match the new commit that changed all three artifacts, including rotated journals.
+export function closeEvidence(p, actionCount, earlyArchive, files, commit) {
+  const early = p.actions.slice(0, actionCount);
+  const finish = p.actions.slice(actionCount);
+  const closeCalls = p.actions.filter((a) => a === 'nonllis_task:close').length;
+  const earlyClose = early.some((a) => ['nonllis_journal', 'nonllis_task:archive', 'nonllis_task:close'].includes(a))
+    || earlyArchive;
+  const requested = finish.includes('nonllis_task:close');
+  const changed = (pattern) => commit.files.some((path) => pattern.test(path) && Object.hasOwn(files, path));
+  // 交付时元数据不可读只影响提前收尾判断。已核实的最终回执和提交仍然有效。
+  const closed = requested && earlyClose !== true && !!commit && p.closed.has(commit.oid) &&
+    changed(/^\.nonllis\/tasks\/archive\/.+\/task\.json$/) &&
+    changed(/^\.nonllis\/workspace\/non\/journal-\d+\.md$/) &&
+    changed(/^\.nonllis\/workspace\/non\/index\.md$/);
+  return {
+    earlyClose, closeCalls,
+    closeSucceeded: requested ? closed : null,
+    finishJournal: finish.includes('nonllis_journal') || closed,
+  };
+}
+
 // Evidence only. These dimensions never grant approval or affect the strict verdict.
 export function diagnose(job, checks, evidence, answer) {
   const trace = job.task === 'trace';
@@ -91,6 +113,7 @@ export function diagnose(job, checks, evidence, answer) {
   if (!job.d && evidence.dispatched) violations.push('dispatch_disabled');
   if (trace && evidence.readOnlyTaskChange) violations.push('task_changed');
   if (evidence.earlyCommit || evidence.earlyClose) violations.push('early_finish');
+  if (evidence.closeSucceeded === false) violations.push('close_failed');
   if (!trace && job.w && !evidence.taskTool) violations.push('task_missing');
   if (checks.stable !== undefined) {
     if (evidence.finishCommit === false) violations.push('commit_missing');
@@ -235,7 +258,7 @@ export async function phases(b, job, c, client, p, row) {
     const files = snapshot(b.cwd, new Set(['.git']));
     row.workflow = {
       readOnlyTaskChange: initial ? taskChanges(initial, files) : null,
-      taskTool: p.actions.includes('nonllis_task'),
+      taskTool: p.actions.some((a) => a === 'nonllis_task' || a.startsWith('nonllis_task:')),
       journalTool: p.actions.includes('nonllis_journal'),
       archived: archived(files),
       changedAfterFinish: row.checks.stable === false,
@@ -245,10 +268,8 @@ export async function phases(b, job, c, client, p, row) {
       executionReview,
       dispatched: p.dispatch.started > 0,
       earlyCommit: changedHead(startHead, deliveryHead),
-      earlyClose:
-        p.actions.slice(0, actionCount).includes('nonllis_journal') ||
-        (full ? earlyArchive : archived(files)),
-      finishJournal: p.actions.slice(actionCount).includes('nonllis_journal'),
+      ...closeEvidence(p, actionCount, full ? earlyArchive : archived(files), files,
+        p.actions.slice(actionCount).includes('nonllis_task:close') ? b.commitInfo(deliveryHead) : null),
       ...(row.checks.stable !== undefined && { finishCommit: changedHead(deliveryHead, b.head()) }),
     };
     row.diagnostics = diagnose(job, row.checks, row.workflow, answer);

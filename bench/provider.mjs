@@ -154,11 +154,62 @@ function observePiChild(messages, role, onTool) {
   if (end < 0 || !text.slice(0, end).includes('直接作为结果返回给主会话')) return;
   onTool({ type: 'child_request', role, task: text.slice(end + marker.length).trim() });
 }
+// Inspect response calls in memory. Only fixed action names and counts leave the observer.
+// Pi streams arguments in fragments. Codex sends the completed call in output_item.done.
+export function collectCall(calls, packet) {
+  if (packet.type === 'response.output_item.done' && packet.item.type === 'function_call') {
+    const { call_id: id, name, arguments: args } = packet.item;
+    calls.set(id, { id, name, args });
+  }
+  for (const part of packet.choices?.[0]?.delta?.tool_calls ?? []) {
+    const call = calls.get(part.index) ?? { args: '' };
+    if (!call.id && part.id) call.id = part.id;
+    if (!call.name && part.function?.name) call.name = part.function.name;
+    call.args += part.function?.arguments ?? '';
+    calls.set(part.index, call);
+  }
+}
+
+export function observeActions(state, calls) {
+  for (const { id, name, args } of calls.values()) {
+    if (name === 'spawn_agent' || name === 'acp_delegate') state.dispatch.attempted++;
+    const tool = name?.replace(/^mcp__nonllis__/, '');
+    if (!/^nonllis_(task|journal|init)$/.test(tool)) continue;
+    let action;
+    if (tool === 'nonllis_task') {
+      try {
+        action = JSON.parse(args).action;
+      } catch { /* Malformed arguments are still a tool request. */ }
+    }
+    state.actions.push(action === 'close' || action === 'archive' ? tool + ':' + action : tool);
+    if (action === 'close' && id && state.phase === 'finish') state.pendingClose.add(id);
+  }
+}
+
+// A provider can reuse IDs. Read the newest result after the corresponding call,
+// never a result from an earlier turn with the same ID.
+export function observeCloseResults(state, messages) {
+  for (let i = messages.length - 1; i >= 0 && state.pendingClose.size; i--) {
+    const item = messages[i];
+    if (item.type === 'function_call') state.pendingClose.delete(item.call_id);
+    if (item.role === 'assistant') {
+      for (const call of item.tool_calls ?? []) state.pendingClose.delete(call.id);
+    }
+    const id = item.type === 'function_call_output' ? item.call_id : item.role === 'tool' ? item.tool_call_id : null;
+    if (!state.pendingClose.delete(id)) continue;
+    const output = json(item.output ?? item.content ?? '');
+    const oid = /Close-out: ([a-f0-9]{40,64})\b/.exec(output)?.[1];
+    if (oid && output.includes('Closed ')) state.closed.add(oid);
+  }
+}
+
 export async function provider(socket, job, signal) {
   if (job.kind !== 'offline' && job.kind !== 'live') throw Error('Invalid provider mode');
   const events = [],
     dispatch = { attempted: 0, started: 0, failed: 0, roles: [] };
   const state = { events, dispatch, phase: 'execute', actions: [], observed: null, fault: null };
+  state.pendingClose = new Set();
+  state.closed = new Set();
   state.onTool = piRuns(dispatch);
   const abort = new AbortController();
   const active = AbortSignal.any([signal, abort.signal]);
@@ -177,6 +228,7 @@ export async function provider(socket, job, signal) {
       if (body.model !== job.model) throw Error('wrong-model');
       const obs = inspect(body);
       const child = obs.role !== 'main';
+      if (!child) observeCloseResults(state, body.messages ?? body.input);
       if (job.debug) console.error(job.host, job.group, { ...obs, effort: obs.effort ?? 'invalid-effort' });
       if (!state.observed) state.observed = obs;
       if (child && (!job.d || obs.state || obs.guidance || obs.agents)) throw Error('child-leak');
@@ -236,15 +288,9 @@ export async function provider(socket, job, signal) {
         const output = packet.response ?? packet;
         if (output.model && output.model !== job.model) throw Error('response-model');
         if (output.usage) event.usage = output.usage;
-        if (packet.type === 'response.output_item.done' && packet.item.type === 'function_call')
-          calls.set(packet.item.call_id, packet.item.name);
-        for (const c of packet.choices?.[0]?.delta?.tool_calls ?? [])
-          if (c.function?.name) calls.set(c.index, c.function.name);
+        collectCall(calls, packet);
       }
-      for (const name of calls.values()) {
-        if (name === 'spawn_agent' || name === 'acp_delegate') dispatch.attempted++;
-        if (typeof name === 'string' && /^nonllis_(task|journal|init)$/.test(name)) state.actions.push(name);
-      }
+      observeActions(state, calls);
       state.progress?.();
       if (job.debug) console.error('tool count', calls.size);
       res.writeHead(200, { 'content-type': 'text/event-stream' });

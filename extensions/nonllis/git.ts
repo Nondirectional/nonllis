@@ -147,7 +147,7 @@ async function queryTaskCommits(
       ["log", ...refArgs, "--fixed-strings", `--grep=Task: ${task}`, `--format=%H${FIELD_SEP}%s${FIELD_SEP}%B${RECORD_SEP}`],
       { cwd: dir, timeout: TASK_GREP_TIMEOUT_MS },
     );
-    if (result.code !== 0) {
+    if (result.code !== 0 || result.killed) {
       return null;
     }
     return parseTaskCommitLog(result.stdout, task);

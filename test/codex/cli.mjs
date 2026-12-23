@@ -126,6 +126,8 @@ async function check() {
     assert.match(other.state, /Status: no_task/);
     assert.equal(other.messages.filter(m => m.includes("主会话调度")).length, 1);
     assert.match(other.state, /explicit handoff, verify the named task and PRD before start/);
+    assert.match(other.state, /限单仓单层、至多两文件，不改契约和核心不变量/);
+    assert.match(other.state, /提交须另获授权/);
     assert.doesNotMatch(other.state, /^Active task:/m);
     assert.notEqual(other.id, a.id);
     assert.equal((await turn([], { trusted: false })).state, undefined);
@@ -161,22 +163,41 @@ async function check() {
       const oid = git("rev-parse", "HEAD");
       git("commit", "--allow-empty", "-qm", `follow-up\n\nTask: ${name}`);
       const fix = git("rev-parse", "HEAD");
-      const last = await turn([task("archive"), ["nonllis_journal", { title: "CLI journal", task: name, summary: "CLI fixture complete", commits: [oid, fix].join(",") }]], { resume: a.id });
+      const review = { kind: "independent", outcome: "passed", source: "codex-fixture-review-thread",
+        conclusion: "逐行核对 CLI 归档、工作提交归属、journal 与索引，评审通过", commits: [oid, fix] };
+      const last = await turn([task("close", { name, summary: "CLI fixture complete", tests: ["npm run test:codex passed"], review })], { resume: a.id });
       assert.match(last.state, /Status: in_progress/);
-      const report = requests.at(-1).input.find((item) =>
-        item.type === "function_call_output" && JSON.stringify(item.output).includes("Work commits: 2"));
-      assert(report && JSON.stringify(report.output).includes(oid) && JSON.stringify(report.output).includes(fix));
       assert(!last.state.includes("acp_delegate"));
       assert(last.state.includes("Active task: .nonllis/tasks/" + name));
       assert.match(last.state, /Dispatch paths:/);
       assert.match(last.state, /acp_reviewer/);
+      const output = requests.at(-1).input.filter((item) => item.type === "function_call_output")
+        .map((item) => JSON.stringify(item.output)).join("\n");
+      assert.match(output, new RegExp(`Closed ${name}`));
+      assert.match(output, /Work commits: 2/);
+      assert(output.includes(oid) && output.includes(fix));
+      const closeOid = /Close-out: ([0-9a-f]{40})/.exec(output)?.[1];
+      assert(closeOid, output);
+      assert.match(output, /Session: 1/);
+      const month = git("log", "-1", "--format=%cd", "--date=short", closeOid).slice(0, 7);
+      const closeFiles = git("show", "--pretty=format:", "--name-only", closeOid).split("\n").filter(Boolean).sort();
+      assert.deepEqual(closeFiles, [
+        `.nonllis/tasks/archive/${month}/${name}/prd.md`,
+        `.nonllis/tasks/archive/${month}/${name}/task.json`,
+        ".nonllis/workspace/non/index.md",
+        ".nonllis/workspace/non/journal-1.md",
+      ].sort());
+      const closed = await turn([], { resume: a.id });
+      assert.match(closed.state, /Status: no_task/);
+      assert(!closed.state.includes("acp_delegate"));
+      assert.match(closed.state, /delegate even one lookup/);
+      assert.match(closed.state, /限单仓单层、至多两文件，不改契约和核心不变量/);
+      assert.match(closed.state, /提交须另获授权/);
       const journal = text(join(base, "workspace/non/journal-1.md"));
       assert.match(journal, /CLI fixture complete/);
       assert(journal.includes(oid) && journal.includes(fix));
       assert(!existsSync(join(base, "tasks", name)));
-      git("add", "--", ".nonllis");
-      git("commit", "-qm", "close-out");
-      assert.match((await turn([], { resume: a.id })).state, /Status: no_task/);
+      assert.match((await turn([], { resume: closed.id })).state, /Status: no_task/);
       const override = join(base, "workflow.local.md");
       writeFileSync(override, "Project-specific fixture instruction");
       assert.match((await turn([], { resume: a.id })).state, /Project-specific fixture instruction/);

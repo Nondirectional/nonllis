@@ -5,7 +5,9 @@ description: "Only in projects with a .nonllis/ directory. Runs requirements dis
 
 # nonllis-brainstorm：规划期需求澄清
 
-把用户的一句需求变成一份可批准的 `prd.md`（必要时加 `design.md`）。在 `Status: planning` 时使用；`Status: no_task` 时先检查是否要接续已有任务。接续时读取指定任务的原 PRD。只有新工作需要改文件时才调用 `nonllis_task create`。
+把用户的一句需求变成一份可批准的 `prd.md`（必要时加 `design.md`）。在 `Status: planning` 时使用；`Status: no_task` 时先检查是否要接续已有任务。接续时读取指定任务的原 PRD。只有新工作需要改文件且不符合小改条件时才调用 `nonllis_task create`。
+
+`no_task` 下范围明确、单仓单层、至多两个文件、无契约或不变量改动且项目未要求建任务的小改，可直接实现与验证，跳过本流程；提交须另有用户授权。中途超界时停下，保留改动并转正式任务。已有任务（含显式 `trivial`）按当前阶段继续。项目明确要求建任务时遵守项目规则。
 
 ## 不可协商的规划契约
 

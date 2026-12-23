@@ -1,5 +1,7 @@
 ---
 applies-to:
+  - extensions/nonllis/close.ts
+  - extensions/nonllis/close-evidence.ts
   - extensions/nonllis/index.ts
   - extensions/nonllis/runtime.ts
   - codex/session.ts

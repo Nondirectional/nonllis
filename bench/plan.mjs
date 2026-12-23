@@ -6,8 +6,8 @@ import { root, pi } from './box.mjs';
 import { getCase } from './cases.mjs';
 
 export const digest = (value) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
-// v3 measures request components and checks the seeded normal fix for required review.
-const protocol = 3;
+// v4 distinguishes a successful close from an attempted or premature tool call.
+const protocol = 4;
 export const pilot = [
   ['codex', 'execute', 'fix'],
   ['pi', 'execute', 'trace'],

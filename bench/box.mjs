@@ -90,6 +90,19 @@ export function box() {
       return null;
     }
   }
+  function commitInfo(since) {
+    if (!since) return null;
+    try {
+      const value = setup(
+        'bwrap', ...base, '--ro-bind', cwd, cwd,
+        'git', 'log', '-1', '--format=%H', '--name-only', '--no-renames', since + '..HEAD',
+      );
+      const [oid, ...files] = value.split('\n').filter(Boolean);
+      return oid ? { oid, files } : null;
+    } catch {
+      return null;
+    }
+  }
   function test(file) {
     try {
       execFileSync('bwrap', [...base, '--ro-bind', cwd, cwd, process.execPath, ...file], {
@@ -107,6 +120,7 @@ export function box() {
     env,
     setup,
     head,
+    commitInfo,
     socket,
     launch,
     test,

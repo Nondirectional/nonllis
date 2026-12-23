@@ -15,6 +15,7 @@
  */
 
 import { Type, type TUnsafe } from "typebox";
+import { runClose } from "./close.ts";
 import { describeLine, runLineAction, sessionView, toolWorkspace } from "./session-line.ts";
 import type { ExecFn } from "./git.ts";
 import { runInit, type InitOptions, type ReposManifestInput } from "./init.ts";
@@ -65,7 +66,18 @@ export const lineParameters = Type.Object({
 
 /** `nonllis_task` 的参数 schema。 */
 export const taskParameters = Type.Object({
-  action: stringEnum(["create", "start", "finish", "archive", "list", "current", "status"] as const),
+  action: stringEnum(["create", "start", "finish", "archive", "close", "list", "current", "status"] as const),
+  summary: Type.Optional(Type.String({ description: "close requires name, summary, tests and review" })),
+  tests: Type.Optional(Type.Array(Type.String({ description: "Check and explicit result, e.g. npm test passed" }))),
+  decisions: Type.Optional(Type.Array(Type.String())),
+  next: Type.Optional(Type.Array(Type.String())),
+  review: Type.Optional(Type.Object({
+    kind: stringEnum(["self", "independent"] as const),
+    outcome: Type.Literal("passed"),
+    source: Type.Optional(Type.String({ description: "Independent review thread or report" })),
+    conclusion: Type.String({ description: "Reviewed scope and explicit passing result" }),
+    commits: Type.Array(Type.String({ description: "Full reviewed work OID" })),
+  })),
   line: Type.Optional(Type.String({ description: "create only, task-local line" })),
   title: Type.Optional(Type.String({ description: "Required to create" })),
   name: Type.Optional(
@@ -134,7 +146,7 @@ export const toolDefinitions: ToolDefinition[] = [
   },
   {
     name: "nonllis_task",
-    description: "create(title) before edits. start(name) after PRD approval or to adopt. finish clears pointer. archive moves completed task in main. status diagnoses.",
+    description: "create for formal tasks. start after PRD approval or to adopt. close in main after work commits and review: archive, journal and commit close-out. finish clears pointer. archive only moves task.",
     inputSchema: taskParameters,
   },
   {
@@ -181,6 +193,10 @@ export async function executeTool(
   if (name === "nonllis_init") return executeBoundTool(name, params, ctx);
   if (!ctx.ws) return { ok: false, error: NOT_ACTIVE_ERROR };
   if (name === "nonllis_line") return runLineAction(ctx.ws, params);
+  if (name === "nonllis_task" && params.action !== "close" &&
+      ["summary", "tests", "review", "decisions", "next"].some(key => key in params)) {
+    return { ok: false, error: "Only nonllis_task close accepts close-out evidence." };
+  }
   if (params.line !== undefined && (name !== "nonllis_task" || params.action !== "create")) {
     return { ok: false, error: "Only nonllis_task create accepts line." };
   }
@@ -247,6 +263,9 @@ async function executeBoundTool(name: string, params: Record<string, unknown>, c
       if (ctx.ws === null) {
         return { ok: false, error: NOT_ACTIVE_ERROR };
       }
+      if (params.action === "close") {
+        return runClose(params, ctx.ws, ctx.exec, ctx.startView?.delegation, ctx.signal);
+      }
       const result = await runTaskAction(
         params as unknown as TaskActionParams,
         ctx.ws,
@@ -264,7 +283,7 @@ async function executeBoundTool(name: string, params: Record<string, unknown>, c
         params as unknown as JournalParams,
         ctx.ws,
         ctx.exec,
-      );
+      ).catch(error => ({ ok: false as const, error: String(error) }));
       return result.ok ? { ok: true, text: result.text } : { ok: false, error: result.error };
     }
     case "nonllis_worktree": {

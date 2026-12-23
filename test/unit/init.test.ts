@@ -120,6 +120,7 @@ describe("runInit", () => {
     expect(agents).toContain("<!-- NONLLIS:START -->");
     expect(agents).toContain("<!-- NONLLIS:END -->");
     expect(agents).toContain("create via nonllis_task before modifying files");
+    expect(agents).toContain("when no small-edit exception applies; formal close via nonllis_task close");
     expect(agents.trim().startsWith("<!-- NONLLIS:START -->")).toBe(true);
   });
 
@@ -283,6 +284,30 @@ describe("runInit", () => {
     expect(again.ok).toBe(true);
     const stable = readFileSync(join(root, "AGENTS.md"), "utf8");
     expect(stable).toBe(updated);
+  });
+
+  it("旧受管块刷新为小改免任务与 close 说明，保留块外内容与任务数据", async () => {
+    const { root, packageRoot } = makeRoots();
+    cleanedDirs.push(root, packageRoot);
+    const outsideBefore = "# Project rules\n\nKeep this.\n\n";
+    const outsideAfter = "\n\nTail stays.\n";
+    mkdirSync(root, { recursive: true });
+    writeFileSync(
+      join(root, "AGENTS.md"),
+      `${outsideBefore}<!-- NONLLIS:START -->\n## nonllis\n- Tasks: \`.nonllis/tasks/<name>/\` — create via nonllis_task before modifying files.\n<!-- NONLLIS:END -->${outsideAfter}`,
+      "utf8",
+    );
+    mkdirSync(join(root, ".nonllis", "tasks", "12-10-mine"), { recursive: true });
+    writeFileSync(join(root, ".nonllis", "tasks", "12-10-mine", "task.json"), "{\"keep\":true}", "utf8");
+
+    const result = await runInit(root, packageRoot);
+    expect(result.ok).toBe(true);
+    const after = readFileSync(join(root, "AGENTS.md"), "utf8");
+    expect(after.startsWith(outsideBefore)).toBe(true);
+    expect(after.endsWith(outsideAfter)).toBe(true);
+    expect(after).toContain("when no small-edit exception applies; formal close via nonllis_task close");
+    expect(after).not.toContain("- Tasks: `.nonllis/tasks/<name>/` — create via nonllis_task before modifying files.\n");
+    expect(readFileSync(join(root, ".nonllis", "tasks", "12-10-mine", "task.json"), "utf8")).toBe("{\"keep\":true}");
   });
 });
 

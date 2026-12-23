@@ -7,6 +7,8 @@ description: "Only in projects with a .nonllis/ directory. Before the work commi
 
 实现完成、校验通过且（`Delegation: off` 时逐行自检完成全量验证，开启时 `large` 和命中阈值的 `normal` 已通过独立只读评审）之后、**工作提交之前**执行。主会话只写文件、不 commit。此时写的沉淀随工作提交，只有提交后保底补写的才随收尾提交（见 `.nonllis/spec/commit-workflow.md` 与 `/nonllis-finish`）。用户暂缓收尾时，做完规范判断即交付，不提交、归档或写日志。
 
+无活动任务的小改免任务时也先读 `.nonllis/spec/index.md` 命中规范并做规范判断；无需更新则不写 spec，也不归档或记日志。正式任务完成工作提交与合并后，主会话用 `nonllis_task` 的 `action: "close"` 一次收尾；分步 `archive` / `nonllis_journal` 仅用于异常手动恢复。
+
 ## 触发与判断（任一命中即走一遍，结论「无需更新」也要走）
 
 - 触发项包括新模式/约定/惯例、修了本可由规范预防的 bug、**同一 bug 反复修**（做五维分析）、技术决策、代码契约变化（接口签名、数据格式、错误行为）。

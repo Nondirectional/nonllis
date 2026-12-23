@@ -1,6 +1,9 @@
 ---
 applies-to:
   - extensions/nonllis/atomic.ts
+  - extensions/nonllis/close.ts
+  - extensions/nonllis/close-evidence.ts
+  - extensions/nonllis/close-files.ts
   - extensions/nonllis/context.ts
   - extensions/nonllis/git.ts
   - extensions/nonllis/journal.ts
@@ -23,8 +26,7 @@ max-lines: 150
 > 参考 biohub-platform 的 `comment-guidelines.md`，按本仓库（TypeScript、agent 主导开发）的形态重写。
 > 本仓库注释密度高（`extensions/nonllis/*.ts` 约 1/4 的行是注释），规范的目标不是"多写"，是"写对"。
 
-**总原则**：注释是写给"第一次接触这段代码的工程师"看的。
-假设读者懂 TypeScript、懂 pi 扩展，但不了解 nonllis——你需要用简单易懂的话把背景交代清楚。
+**总原则**：注释是写给"第一次接触这段代码的工程师"看的。假设读者懂 TypeScript、懂 pi 扩展，但不了解 nonllis——你需要用简单易懂的话把背景交代清楚。
 项目注释使用中文。
 
 ---

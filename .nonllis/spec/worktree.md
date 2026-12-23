@@ -1,5 +1,6 @@
 ---
 applies-to:
+  - extensions/nonllis/close.ts
   - extensions/nonllis/pointers.ts
   - extensions/nonllis/worktree.ts
   - .nonllis/worktree.json
@@ -68,6 +69,7 @@ pi 的会话 cwd 在构造时定死、没有 setter（`newSession` / `fork` 也�
 | 场景 | 结果 |
 |---|---|
 | worktree 里 `archive` / `journal` | `ok:false` + 主 checkout 绝对路径 + 下一步；**零写盘** |
+| worktree 里 `close` | 写入前拒绝，先合入再到主检出执行。参见 [自动收尾](./commit-workflow.md#自动收尾)。 |
 | `archive` 时任务目录只在某个 linked worktree | `ok:false`，要求 `git merge --no-ff <branch>` 后重试；不自动搬副本 |
 | `start` 遇到已 `in_progress` 但本会话无指针 | **收养**：写指针，返回 `Adopted <name>`，不覆写 `task.json.branch`；任务根在别的 checkout 时文本带 `Code root:` 与绝对路径纪律 |
 | 主仓会话持有 worktree 任务（`up` 后常态） | 指针 `checkout` 指向 worktree，注入 `Task: (in worktree <rel>)` + `Code root: <绝对路径>`；`start` 幂等返回也带 `Code root:` |
