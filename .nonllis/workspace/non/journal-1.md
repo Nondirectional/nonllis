@@ -1658,3 +1658,40 @@ Pi 与 Codex 支持在项目根目录直接建线任务和切换会话默认线�
 ### Next Steps
 
 - P0 已完成。父任务与 P1–P4 保留，后续按相应 PRD 分别确认。
+
+
+## Session 42: P1 精简每轮上下文，按需加载工作流规则和工具
+<!-- nonllis:session 42 -->
+
+**Date**: 2026-12-24
+**Task**: 12-24-p1-context-on-demand
+**Branch**: `main`
+
+### Summary
+
+精简 Pi 与 Codex 的每轮工作流摘要及五项工具说明，统一只读状态，增加含技能读取的离线多轮对照。
+
+### Decisions
+
+- independent review (acp_reviewer 01a2a549-c650-7020-82e2-3382f025a191，前轮 01a2a547-eb00-7362-b3b4-c0b59f35ee45、01a2a545-582c-7f30-9775-c213c82f8b8b): 独立只读复审核对两端三模式、审批与评审门禁、用户延后收尾要求、工作树与客户线、只读指针、工具契约及多轮计量。合并前检查点规则和历史快照判定均已修正，复验与独立复审通过。
+- dispatch: worker=0 reviewer=3(~3m)
+- 首轮评审要求恢复合并前整理 wip 和拒绝最新快照告警。补测修正后复审通过，又补上整轮缺少快照时拒绝旧状态的验证，最终独立复审通过。
+- 两端当前配置均无可靠同轮工具发现，保留五个入口与参数。完整开发组含接续及一次读取技能，Pi 请求字节减少 3.41%，Codex 减少 2.34%。离线字节不可折算线上费用。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `33b4e61968fb099610fda64e00918d6d4312d865` | feat: 精简常驻上下文并按需加载阶段规则 |
+
+### Testing
+
+- [OK] npm run build、npm run typecheck、npm test（959 项）与 git diff --check 通过
+- [OK] node --test bench/test/*.test.mjs（126 项）通过
+- [OK] npm run test:pi、npm run test:codex -- install、npm run test:codex、npm run test:install、npm run test:delegate 通过
+- [OK] node bench/probe.mjs（9 组）、node bench/review-modes.mjs（24 组）、node bench/run.mjs --offline --matrix（16 组）通过
+- [OK] node bench/context-probe.mjs 新旧版本各 20 次请求，复跑逐字节一致，验证通过
+
+### Status
+
+[OK] **Completed**
