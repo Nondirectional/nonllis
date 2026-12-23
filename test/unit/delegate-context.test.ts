@@ -90,7 +90,7 @@ it("Pi 和 Codex 只读快照同源，规划只读，执行需补充证据，设
   expect(text).not.toMatch(/stays on disk|\/fake/);
   const hook = await runHook({
     hook_event_name: "UserPromptSubmit", cwd: root, session_id: "thread", turn_id: "one",
-  }, { cwd: root, env: {}, packageRoot: process.cwd(), dataDir: join(tmp, "turns") });
+  }, { cwd: root, env: { CODEX_HOME: join(tmp, "codex") }, packageRoot: process.cwd(), dataDir: join(tmp, "turns") });
   expect(hook.hookSpecificOutput?.additionalContext).toContain(text);
   expect(hook.hookSpecificOutput?.additionalContext?.length).toBeLessThan(5000);
 });

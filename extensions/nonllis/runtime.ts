@@ -13,6 +13,7 @@
 
 import { existsSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import type { DelegateMode } from "../../delegate/toggle.ts";
 import { readDelegateContext, renderDelegateContext, type DelegateContext } from "../../delegate/context.ts";
 import {
   buildStartupSection,
@@ -132,26 +133,33 @@ export async function renderState(
   ws: Workspace,
   exec: ExecFn,
   packageRoot: string,
-  options: { readOnly?: boolean } = {},
+  options: { readOnly?: boolean; delegation?: DelegateMode } = {},
 ): Promise<string> {
   const view = sessionView(ws);
   if (view && !view.ok) return `[nonllis-warning] ${view.error}`;
   if (view) ws = view.ws;
   // 项目覆盖的 workflow.md 优先，回退 package 内置；缺块由 context 可见报错
-  const workflow = resolveWorkflow(ws.checkoutRoot, packageRoot, WORKFLOW_STATUSES);
+  const { delegation = "on", readOnly } = options;
+  const workflow = resolveWorkflow(ws.checkoutRoot, packageRoot, WORKFLOW_STATUSES, delegation !== "on");
+  // 异常时暂停派发，但不能借用明确关闭时的自检授权。
+  if (typeof delegation === "object" && workflow.source === "package") {
+    const blocked = workflow.blocks.get("review_pending");
+    if (blocked) workflow.blocks.set("in_progress", blocked);
+    else workflow.blocks.delete("in_progress");
+  }
   // worktree 装配状态与 spec 路由要读盘 / 跑 git，异步采集后交给纯函数构造
   const before = readDelegateContext(ws);
   const extras = before && "task" in before ? await collectExtras(ws, exec, before) : {};
   // git 查询期间可能发生切换或归档。按最新指针渲染，丢弃旧任务的环境与规范。
   const current = before && "task" in before ? readDelegateContext(ws) : before;
   if (current && "warning" in current) return `[nonllis-warning]\n${current.warning}\n`;
-  if (current) {
+  if (current && delegation === "on") {
     const summary = renderDelegateContext(current);
     workflow.local = workflow.local ? `${summary}\n\n${workflow.local}` : summary;
   }
   const unchanged = before && "task" in before && before.dir === current?.dir &&
     before.worktreePath === current.worktreePath && before.line === current.line;
-  return buildStateSection({ ws, workflow, ...(unchanged ? extras : {}), ...options });
+  return buildStateSection({ ws, workflow, ...(unchanged ? extras : {}), readOnly });
 }
 
 /**

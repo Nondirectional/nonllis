@@ -3,7 +3,7 @@ description: 收尾当前任务：校验工作提交、沉淀 spec、归档、�
 ---
 仅主会话收尾 nonllis 当前任务。
 
-**前置**：实现完成、校验通过。`large` 和命中阈值的 `normal` 必须有独立只读 `reviewer` 的通过结论（实现者修复、复验后交回复审）。缺失、失败、取消均保持待独立评审，停止收尾。`trivial` 和未命中阈值的 `normal` 备好逐行自检结论供第 3 步记录。**`prd` 批准授权的是需求范围内的本地提交**，不再询问或约定提交笔数，也不向 `nonllis_task` 传 `commits`。范围外变更先停下回报并取得重新审批。
+**前置**：实现完成、校验通过。明确 `Delegation: off` 时，所有档位均凭主模型逐行自检和完整验证通过的结论收尾，日志记录自检。开启时，`large` 和命中阈值的 `normal` 必须有独立只读 `reviewer` 的通过结论（实现者修复、复验后交回复审）。缺失、失败、取消均保持待独立评审，停止收尾。`trivial` 和未命中阈值的 `normal` 备好逐行自检结论供第 3 步记录。**`prd` 批准授权的是需求范围内的本地提交**，不再询问或约定提交笔数，也不向 `nonllis_task` 传 `commits`。范围外变更先停下回报并取得重新审批。
 
 **默认一次工作提交 + 一次独立收尾提交**：工作提交（实现 + 规划产物 + spec 沉淀）已完成，默认一次，可按逻辑拆分，也可为补修追加；finish 只执行收尾提交（归档移动 + journal + workspace index），**不再重复征求范围内的确认**。不要为凑数量机械重写历史，也不要误删其他改动。
 
@@ -44,6 +44,7 @@ git status --porcelain
   如 `task: 12-10-add-login`）。任务已归档后，省略 `task` 会让 Task 行退回用 title、Branch 行退回当前分支；
   显式传 `task` 才能让条目取到 start 时记录的任务名与分支。
 - `title`：任务标题；`summary`：一句话摘要；`commits`：逗号分隔的 oid；`decisions` / `tests` / `next`：可选清单。
+- `Delegation: off` 时按实际情况记录主模型自检，不得写成独立评审。
 - 在 `tests` 记录校验命令与结果，在 `decisions` 记录自检或独立评审结论和修复复验情况，分清失败、取消和缺失的派发。
 - **记下派发成本**：本任务派了几次 `worker` / `reviewer`，以及各耗了多久（没有派就写 `0`），这是校准 `skills/nonllis-check/SKILL.md` 阈值表的唯一数据来源。统一写进 `decisions`，形如 `dispatch: worker=1(~3m) reviewer=1(~8m)`（可 `grep 'dispatch:'` 聚合）；不要塞进 `summary`——模板里它是「一句话摘要」，塞进去既撑破模板也不好聚合。
 - 每个 oid 必须能解析出真实 commit subject，解析失败工具会整条报错不写文件——这时停下报错，不写占位。

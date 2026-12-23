@@ -107,6 +107,16 @@ async function check() {
   for (const skill of readdirSync(join(market, "plugins/nonllis/skills"))) assert(JSON.stringify(empty.first).includes(skill), skill);
   console.log("✓ detached plugin, skills, five MCP tools, silent empty project");
   if (mode !== "install") {
+    const marker = join(env.CODEX_HOME, "nonllis-delegate.disabled");
+    writeFileSync(marker, "nonllis delegate off\n");
+    run(process.execPath, fileURLToPath(new URL("../../codex/delegate/cli.mjs", import.meta.url)), "install");
+    const disabled = await turn([], { message: "$acp-delegate" });
+    assert(JSON.stringify(disabled.first.input).includes("停止派发"));
+    assert.equal(requests.length, 1);
+    assert(disabled.messages.some(m => m.includes("Delegation: off")));
+    rmSync(marker);
+    const enabled = await turn([], { resume: disabled.id, message: "$acp-delegate" });
+    assert(enabled.messages.filter(m => m.includes("Delegation: ")).at(-1)?.includes("Delegation: on"));
     const base = join(cwd, ".nonllis");
     const task = (action, params = {}) => ["nonllis_task", { action, ...params }];
     const a = await turn([["nonllis_init", {}], task("create", { title: "CLI fixture", slug: "cli-fixture", tier: "normal" })]);
@@ -134,6 +144,18 @@ async function check() {
     assert(fork.messages.some((m) => m.includes("Status: in_progress")));
     console.log("✓ initialization, same-turn MCP, untrusted hooks, resume, compact, fork and latest state");
     if (mode === "all") {
+      writeFileSync(marker, "nonllis delegate off\n");
+      const solo = await turn([task("current")], { resume: a.id, forceCompact: true });
+      assert.match(solo.state, /Delegation: off/);
+      assert.match(solo.state, /review every diff line/);
+      assert.doesNotMatch(solo.state, /Dispatch paths:|acp_reviewer|主会话调度/);
+      assert(requests.length >= 3);
+      const latest = requests.at(-1).input.filter(m => m.role === "developer")
+        .flatMap(m => m.content.map(c => c.text)).filter(s => s.includes("Current nonllis snapshot")).at(-1);
+      assert.match(latest, /Delegation: off/);
+      assert.doesNotMatch(latest, /Dispatch paths:|acp_reviewer|主会话调度/);
+      rmSync(marker);
+      console.log("✓ single-model resume and compaction");
       git("add", "--", ".nonllis", "AGENTS.md");
       git("commit", "-qm", `work\n\nTask: ${name}`);
       const oid = git("rev-parse", "HEAD");

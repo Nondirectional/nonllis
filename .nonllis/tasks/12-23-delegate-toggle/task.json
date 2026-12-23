@@ -1,0 +1,12 @@
+{
+  "name": "12-23-delegate-toggle",
+  "title": "为 acp-delegate 增加可逆的派发开关",
+  "status": "in_progress",
+  "created_at": "2026-12-23",
+  "completed_at": null,
+  "branch": "main",
+  "parent": null,
+  "notes": "",
+  "tier": "large",
+  "tier_base": "large"
+}

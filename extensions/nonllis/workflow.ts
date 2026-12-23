@@ -2,9 +2,9 @@
  * workflow.ts — workflow.md 的定位与 [workflow-state:*] 块解析。
  *
  * 设计（design.md §3.4）：
- * - 定位顺序：项目覆盖 `.nonllis/workflow.md` 优先；否则回退 package 内置 `<packageRoot>/workflow.md`。
+ * - 定位顺序：项目覆盖 `.nonllis/workflow.md` 优先；否则按派发模式选择包内 workflow.md 或 workflow-solo.md。
  *   `workflow.local.md` 只在项目根找（它是"项目特例追加"，package 级没有意义）。
- * - workflow.md 是唯一事实源：缺块就是缺块，代码不内置任何兜底文案，
+ * - 工作流文件是唯一事实源：缺块就是缺块，代码不内置任何兜底文案，
  *   由上层（context.ts）在注入文本里写明 `[missing workflow-state:<status> block in <file>]`。
  *
  * 本模块是纯函数（只做字符串处理 + 文件读取），不做写操作；单测直接喂字符串。
@@ -72,9 +72,10 @@ export function resolveWorkflow(
   root: string,
   packageRoot: string,
   statuses: readonly string[],
+  solo = false,
 ): ResolvedWorkflow {
   const projectFile = join(root, ".nonllis", "workflow.md");
-  const packageFile = join(packageRoot, "workflow.md");
+  const packageFile = join(packageRoot, solo ? "workflow-solo.md" : "workflow.md");
 
   let source: WorkflowSource;
   let file: string;

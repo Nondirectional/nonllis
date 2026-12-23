@@ -16,6 +16,8 @@ applies-to:
   - test/pi
   - test/install.mjs
   - test/codex/delegate-smoke.py
+  - workflow-solo.md
+  - test/unit/delegate-toggle.test.ts
   - test/unit/delegate-context.test.ts
   - test/unit/delegate-install.test.ts
   - test/unit/delegate-models.test.ts
@@ -35,7 +37,13 @@ max-lines: 100
 - 只有主会话派发、管理任务、落盘调研报告和提交。worker 按指定文件写入。其他四个角色只读。工具清单和角色指令无法隔离任意 shell 操作。
 - `delegate/context.ts` 只读当轮工作区与会话指针。未初始化可独立派发。没有本会话任务时不从其他窗口的镜像接管。客户线、任务或检出位置变化后重取上下文。
 - `Code root:` 只标记工作树重定向，普通派发路径使用 `Dispatch paths:`。提供实际 PRD、可选设计、规范入口、客户线、代码根和验收证据。主会话按任务补齐目标与允许写入的文件。
-- trivial 自检，normal 依 `skills/nonllis-check/SKILL.md` 的阈值，large 始终独立评审。评审者只报告问题，实现者修复并复测后再次交审。不能用 worker 的续跑上下文评审自己的改动。
+- 开启派发时 trivial 自检，normal 依 `skills/nonllis-check/SKILL.md` 的阈值，large 始终独立评审。评审者只报告问题，实现者修复并复测后再次交审。不能用 worker 的续跑上下文评审自己的改动。
+
+## 宿主与工作流
+
+- `nonllis delegate <on|off|status> [codex|pi|all]` 默认作用于两端当前用户。各宿主用户目录内的 `nonllis-delegate.disabled` 必须是内容匹配的独立普通文件。缺失默认开启，未知内容、链接或读错须告警，不得覆盖或视为授权单模型自检。
+- 暂停派发时使用 `workflow-solo.md`。仅明确关闭允许全档位自检，配置异常用 `review_pending` 保留评审门禁。保留审批、任务根、代码根和规范路由，跳过调度与派发摘要。Pi 两个入口共用 `nonllis_delegation` 段，Codex 还须核对项目外、首次初始化、恢复和压缩。用户自定义工作流及宿主原生能力不归开关管理。
+- 只创建临时目录无法隔离隐式读取进程环境的写入。偏好测试显式传入 `setDelegation("off", "all", packageRoot, { CODEX_HOME: tempCodex, PI_CODING_AGENT_DIR: tempPi })`，子进程同时隔离 HOME。测试前检查所有写入路径。
 
 ## 模型与作用域
 

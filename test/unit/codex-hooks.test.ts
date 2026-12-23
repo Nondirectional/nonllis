@@ -14,7 +14,7 @@ function fixture() {
   const cwd = join(root, "project");
   const dot = join(cwd, ".nonllis");
   mkdirSync(cwd);
-  const host = { cwd, env: {}, packageRoot: process.cwd(), dataDir: join(root, "turns") };
+  const host = { cwd, env: { CODEX_HOME: join(root, "codex") }, packageRoot: process.cwd(), dataDir: join(root, "turns") };
   const hook = (event = "UserPromptSubmit", extra = {}) => runHook({
     hook_event_name: event, cwd, session_id: "thread", turn_id: "t", ...extra,
   }, host);

@@ -12,9 +12,10 @@ const read = file => readFileSync(file, "utf8");
 const { version } = JSON.parse(read(join(root, "package.json")));
 const archive = join(root, "dist/nonllis-" + version + ".tgz");
 
-it("发布清单包含 CLI 和独立初始化资源", () => {
+it("发布清单包含 CLI、派发开关和独立初始化资源", () => {
   expect(releaseFiles).toEqual(expect.arrayContaining(["dist/cli.mjs", "templates/spec-index.md",
-    "dist/codex/.agents/plugins/marketplace.json", "dist/codex/plugins/nonllis/.mcp.json"]));
+    "dist/codex/.agents/plugins/marketplace.json", "dist/codex/plugins/nonllis/.mcp.json",
+    "workflow-solo.md", "delegate/toggle.ts", "cli/home.ts"]));
 });
 
 it.skipIf(!existsSync(archive))("离线全局安装，从项目目录调用，升级后仍能读取全局值", ({ onTestFinished }) => {
@@ -56,6 +57,7 @@ it.skipIf(!existsSync(archive))("离线全局安装，从项目目录调用，�
     for (const dir of [pkg, join(cwd, "." + host), join(cwd, "tools"), join(cwd, "nested/tools")]) {
       env[key] = dir;
       run(bin, set, 1);
+      run(bin, ["delegate", "off", host], 1);
     }
     delete env[key];
     run(bin, [...set, "--dry-run"]);
@@ -65,7 +67,16 @@ it.skipIf(!existsSync(archive))("离线全局安装，从项目目录调用，�
     expect(run(bin, cmd)).not.toContain((host === "pi" ? "codex" : "pi") + "/local");
     run(bin, [...cmd, "reset", "reviewer", "thinking"]);
   }
+  expect(run(bin, ["--help"])).toContain("nonllis delegate <on|off|status> [codex|pi|all]");
+  const delegation = (...args) => run(bin, ["delegate", ...args]).trim();
+  expect(delegation("status")).toBe("codex on\npi on");
+  delegation("off", "codex");
+  expect(delegation("status")).toBe("codex off\npi on");
+  delegation("off");
   install();
+  expect(delegation("status")).toBe("codex off\npi off");
+  delegation("on", "all");
+  expect(delegation("status")).toBe("codex on\npi on");
   for (const host of ["pi", "codex"]) expect(run(bin, ["submodel", host, "list"])).toContain(host + "/local");
   for (const file of files) expect(read(join(cwd, file))).toBe("invalid project data");
 }, 45000);

@@ -243,7 +243,7 @@ Artifacts: prd.md, design.md, research   ← 任务目录实际存在的产物�
 Next: <一行下一步>               ← 来自 workflow.md 面包屑块首行
 
 <面包屑块正文（[workflow-state:STATUS] 内容）>
-<本会话派发摘要，只有 planning / in_progress 自有任务才提供>
+<本会话派发摘要，只有开启派发且 planning / in_progress 自有任务才提供>
 <workflow.local.md 内容，若存在>
 ```
 
@@ -279,6 +279,7 @@ Workflow: package default
 - state 段的**档位行**：`Tier: <tier>` 紧跟在 `Task:` 行之后，**只在 `task.json` 带 `tier` 字段时出现**（旧任务不迁移，缺省按 normal）。它让每回合的面包屑块能按档位分支（`workflow.md` 的 `[workflow-state:*]` 块）。
 - state 段的 polyrepo 增量：`configError`（manifest 非法）→ 整段替换为 `[nonllis-warning]`（见下）；`lineWarning`（env 指向不存在的线目录）→ 只在段**首行**加 `Line ignored: …`；`Others:` 行的线标签（`12-10-x (in_progress, main, hy)`）来自该任务自己的 `task.json.line`，不是本会话的线，任务无 `line` 字段时不加标签。
 - 读取失败（文件缺失/JSON 损坏）→ section 文本为 `<nonllis-warning>` 段，说明哪个文件、什么问题、建议命令。
+- 关闭派发时使用 workflow-solo.md 的三个状态块，保留项目覆盖、任务和规范信息，省略派发摘要。
 - workflow.md 缺当前 status 的块 → `Next:` 行写 `[missing workflow-state:<status> block in <file>]`，其余照常。
 
 两端通过 `runtime.ts` 的 `renderState` 读取 `delegate/context.ts` 的只读快照。派发摘要从 `Active task:` 开始，带绝对 PRD、可选设计、规范入口、客户线和独立的 `Dispatch paths:` 代码根列表。该列表不改变原有 `Code root:` 行的出现条件。单仓使用实际任务所在 checkout。多仓的任务和规范留在纪律根，代码优先取任务树，否则按有效客户线解析成员仓，与规范路由共用路径。路径超长时提示核实，禁止截断后使用。仅主会话补充目标、独占写入文件、验收标准和证据。镜像不产生派发摘要，其他会话持有的镜像不能授权接管。
@@ -487,7 +488,7 @@ parameters: Type.Object({
 ## Phase Index
 
 Plan     → create task → write prd.md (+ design.md if needed) → user approves → start
-Execute  → implement and validate → self-check (trivial or below threshold) or independent read-only review (normal threshold hit or large) → implementer fixes and retests → repeat required review until clean → spec deposits (nonllis-update-spec)
+Execute  → implement and validate → self-check (delegation off, trivial or below threshold) or independent read-only review (delegation on and normal threshold hit or large) → implementer fixes and retests → repeat required review until clean → spec deposits (nonllis-update-spec)
 Finish   → commit the work → merge in the main checkout (`nonllis_worktree merge` when worktree.json exists, else `git merge --no-ff`) → archive + journal there → commit the close-out → `nonllis_worktree down` once the worktree is retired
 
 ### Gates
@@ -503,7 +504,7 @@ Finish   → commit the work → merge in the main checkout (`nonllis_worktree m
 
 `task.json` 的 `tier` 决定这套流程走多重的仪式。`start` 时写入，之后**只能升不能降**（降档等于任务尾段自己省掉该有的 review）：
 
-| tier | 判据 | `design.md` | 独立 reviewer | 切片 |
+| tier | 判据 | `design.md` | 开启派发时的独立 reviewer | 切片 |
 |---|---|---|---|---|
 | `trivial` | 单层、≤2 文件、无契约变更、无注入/指针改动 | 不写 | 不派：主模型逐行复核 diff + 跑全量校验，结论进 journal | — |
 | `normal` | 默认；推断不确定也落这里 | 按既有触发条件 | 命中阈值才派（见 `### Sub-agent dispatch`） | 建议 |
@@ -519,7 +520,7 @@ Finish   → commit the work → merge in the main checkout (`nonllis_worktree m
 For new work that modifies project files, call `nonllis_task create` first. For questions, read-only exploration, or when the user says no task, skip it.
 
 ### Sub-agent dispatch
-
+- With explicit Delegation: off, use workflow-solo.md instead of the dispatch rules and state blocks below. Work directly at every tier, review every change, run full checks, fix and retest, then record self-check results. Unavailable agents do not switch the mode.
 - The main session alone manages tasks, worktrees, journal and git writes. No nested dispatch. Never adopt another window’s task from a mirror. With no project, delegation needs no initialization.
 - Count handoff and verification costs. When a capable configured role lowers expected total cost, proactively delegate even one self-contained task via acp_delegate. Handle simple questions and inexpensive edits directly. Verify evidence and take over only unresolved work. Read-only roles return findings without writing files. `researcher` traces facts with file:line, `planner` proposes steps and verification, `oracle` advises on trade-offs and `reviewer` checks evidence and reports defects. The main session saves useful findings under the task’s `research/`.
 - Only `worker` may implement as a sub-agent after approval. Parallelize independent work with one writer per file. No sub-agent may commit, push, merge or amend.
@@ -541,7 +542,7 @@ Show the PRD and get approval before nonllis_task start. Approval covers necessa
 [/workflow-state:planning]
 
 [workflow-state:in_progress]
-Implementation allowed. Only the main session handles lifecycle and git writes.
+Implementation allowed. With delegation enabled, follow these review rules. Only the main session handles lifecycle and git writes.
 Load nonllis-before-dev first. When it saves total cost, delegate even one approved implementation or test to `worker` via acp_delegate with current task paths, exclusive files, goal and checks. No nested dispatch. Implementers run lint/typecheck/tests. Load nonllis-check.
 - `trivial`: no design or independent review. Run full checks, review every diff line and record the conclusion at journal time.
 - `normal` (default if Tier is missing): require independent read-only `reviewer` for ≥2 top-level directories, invariants, new public interfaces/tool signatures, diff > 300 lines or no added test coverage. Otherwise self-check as above.
@@ -556,6 +557,8 @@ After checks pass, run nonllis-update-spec. Default to one work commit, split by
 
 ## 7. Skills
 
+单模型模式下由主会话直接调研、规划、实现与验证。下文的派发和独立评审要求只在开启派发时适用。
+
 所有 description 以 "Only in projects with a `.nonllis/` directory." 开头（PRD 验收 9）。
 
 ### nonllis-brainstorm
@@ -565,7 +568,7 @@ After checks pass, run nonllis-update-spec. Default to one work commit, split by
 读 `prd.md` → `design.md`（若有）→ 按将要改动的文件路由 `.nonllis/spec/*`（各 spec front matter 的 `applies-to`；`index.md` 是路由表，**不全量读**）。非平凡任务（跨多文件/跨层/改公共接口）先写下变更边界：行为差距、改动文件及理由、明确不做什么。预计能降低总成本时，主会话主动派 `worker` 完成已获批的实现或验证，单项也适用。指定独占的可写文件，要求返回验证命令和结果。
 
 ### nonllis-check
-对 diff 做五类检查：正确性、测试、spec 同步（代码契约变了要写回 spec）、scope 纪律（只动任务范围内文件）、跨层影响。实现者跑 lint / typecheck / test。`trivial` 与未命中阈值的 `normal` 由主会话逐行自检。命中任一阈值的 `normal` 和全部 `large` 交独立只读 `reviewer` 核验文件、边界与证据并报告缺陷。实现者修复、复验后交回复审。独立评审缺失、失败或取消时保持待独立评审，阻止提交和收尾。
+对 diff 做五类检查：正确性、测试、spec 同步（代码契约变了要写回 spec）、scope 纪律（只动任务范围内文件）、跨层影响。实现者跑 lint / typecheck / test。用户关闭派发时所有档位逐行自检并完整验证。开启时 `trivial` 与未命中阈值的 `normal` 由主会话逐行自检。命中任一阈值的 `normal` 和全部 `large` 交独立只读 `reviewer` 核验文件、边界与证据并报告缺陷。实现者修复、复验后交回复审。独立评审缺失、失败或取消时保持待独立评审，阻止提交和收尾。
 
 
 ### nonllis-update-spec
@@ -576,9 +579,9 @@ After checks pass, run nonllis-update-spec. Default to one work commit, split by
 | 文件 | 作用 | 正文要点 |
 |---|---|---|
 | `nonllis-init.md` | 初始化 | 调用 `nonllis_init` 工具（模型可自主调用）；列出生成文件；提示下一步用 `/nonllis-status` 确认 |
-| `nonllis-start.md` | 手动恢复上下文 | 核实本会话指针和实际任务目录 → task.json → prd/design → spec/index.md；汇报 Status / Task / Artifacts / Next；按 workflow.md 当前状态块行动 |
+| `nonllis-start.md` | 手动恢复上下文 | 核实本会话指针和实际任务目录 → task.json → prd/design → spec/index.md；汇报 Status / Task / Artifacts / Next；按当前模式的工作流状态块行动 |
 | `nonllis-status.md` | 查看状态 | 调 `nonllis_task current` + `list`；读 journal 最新一条；数 `.nonllis/spec/` 下除 `index.md` 外的文件数（只报数量）；汇报 |
-| `nonllis-finish.md` | 收尾 | ① 前置校验：自检或必需的独立评审已通过，工作提交已落地（本任务文件未提交时返回实现阶段）+ spec 兜底（仅工作提交后才补写的归入收尾提交）② `nonllis_task archive` ③ `nonllis_journal`（title / commits = 工作提交 oid / summary / decisions，含派发、自检或评审结论与复验结果）④ 收尾提交（archive 移动 + journal + workspace index + 本轮兜底 spec，消息 `chore(task): <name> 归档与 journal`）⑤ 汇报归档路径与 journal 条目位置 |
+| `nonllis-finish.md` | 收尾 | ① 前置校验：自检（关闭派发时覆盖全部档位）或必需的独立评审已通过，工作提交已落地（本任务文件未提交时返回实现阶段）+ spec 兜底（仅工作提交后才补写的归入收尾提交）② `nonllis_task archive` ③ `nonllis_journal`（title / commits = 工作提交 oid / summary / decisions，含派发、自检或评审结论与复验结果）④ 收尾提交（archive 移动 + journal + workspace index + 本轮兜底 spec，消息 `chore(task): <name> 归档与 journal`）⑤ 汇报归档路径与 journal 条目位置 |
 
 `nonllis-finish.md` 只执行收尾提交。PRD 批准后，范围内的工作默认一次提交，允许按逻辑拆合和追加修复。相关 spec 随工作提交，仅事后补写的内容随收尾提交。
 
@@ -586,7 +589,7 @@ After checks pass, run nonllis-update-spec. Default to one work commit, split by
 
 | 场景 | 行为 |
 |---|---|
-| cwd 下无 `.nonllis/` | 不注入任务状态，派发和模型管理可单独使用，不自动初始化 |
+| cwd 下无 `.nonllis/` | 不注入任务状态，开启派发时可单独使用，模型管理始终保留，不自动初始化 |
 | `.nonllis/` 存在但 `tasks/`、`workspace/` 缺失 | 注入 warning 段，建议 `/nonllis-init` |
 | task.json 损坏 | 该任务在 `list` 中标 `broken`；active 指向它时注入 warning |
 | active-task 指向不存在目录 | 视为 `no_task`，并在 section 中加一行 `Stale pointer cleared: <name>`，同时删除指针 |

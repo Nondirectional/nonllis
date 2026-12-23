@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseCommand } from "./args.ts";
+import { setDelegation } from "./delegate.ts";
 import { modelHome } from "./home.ts";
 import { initialize } from "./init.ts";
 import { menu } from "./menu.ts";
@@ -18,6 +19,7 @@ async function main(cmd) {
     case "help": return console.log(cmd.usage);
     case "version": return console.log(JSON.parse(readFileSync(join(root, "package.json"), "utf8")).version);
     case "init": return initialize(process.cwd(), root);
+    case "delegate": return console.log(setDelegation(cmd.action, cmd.host, root, process.env));
     case "manage":
       return execFileSync(process.execPath, [join(root, "install.mjs"), ...cmd.params], {
         cwd: process.cwd(), stdio: "inherit",

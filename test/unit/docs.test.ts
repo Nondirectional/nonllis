@@ -362,6 +362,14 @@ describe("派发手册与收尾门禁", () => {
     expect(skill(name)).toMatch(/researcher.*planner.*oracle.*只读.*主会话.*research\//);
   });
 
+  it("关闭模式适用于规划、执行、检查、规范、接续与收尾", () => {
+    const prompts = ["start", "finish"].map(name => readFileSync(join(REPO_ROOT, "prompts/nonllis-" + name + ".md"), "utf8"));
+    for (const text of [...["brainstorm", "before-dev", "check", "update-spec"].map(skill), ...prompts]) {
+      expect(text).toContain("Delegation: off");
+    }
+    expect(skill("check")).toMatch(/所有档位.*逐行复核.*复验.*提交和收尾.*自检/);
+  });
+
   it("评审只读，强制评审未完成时不允许按自检收尾", () => {
     const check = skill("check");
     expect(check).toContain("`reviewer` 只读");

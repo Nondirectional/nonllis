@@ -7,7 +7,7 @@ import { execFile, spawn } from "node:child_process";
 import { createServer } from "node:http";
 import { promisify } from "node:util";
 import { setTimeout as delay } from "node:timers/promises";
-import { existsSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -69,8 +69,12 @@ function mockProvider(requests) {
       ["nonllis_task", { action: "create", title: "SF task", slug: "sf-task" }],
     ];
     const count = messages.filter(m => m.role === "tool").length;
-    if (model === "lines" && count < lineCalls.length) {
-      const [name, params] = lineCalls[count];
+    const actions = model === "lines" ? lineCalls : model === "solo-init" ? [["nonllis_init", {}]] : [];
+    if (model === "solo" && last.role === "user" && count < 2) {
+      actions[count] = ["nonllis_task", count ? { action: "start" } : { action: "create", title: "solo", tier: "large" }];
+    }
+    if (actions[count]) {
+      const [name, params] = actions[count];
       emit({ tool_calls: [{ index: 0, id: "line-" + count, type: "function", function: {
         name, arguments: JSON.stringify(params),
       } }] });
@@ -107,7 +111,7 @@ async function smoke(jiti) {
   const provider = {
     baseUrl: "http://127.0.0.1:" + server.address().port + "/v1",
     api: "openai-completions", apiKey: "offline",
-    models: ["lines", "ok", "cli-global", "denied", "retry", "pause", "parent", "rpc-abort", "rpc-success", "length"].map(id => ({ id, reasoning: id === "cli-global" })),
+    models: ["lines", "solo-init", "solo", "ok", "cli-global", "denied", "retry", "pause", "parent", "rpc-abort", "rpc-success", "length"].map(id => ({ id, reasoning: id === "cli-global" })),
   };
   writeFileSync(join(cwd, "marker.txt"), "RESUME_MARKER");
   writeFileSync(join(agentDir, "models.json"), JSON.stringify({ providers: { local: provider } }));
@@ -291,6 +295,44 @@ async function smoke(jiti) {
     const fx = makePolyrepo(join(temp, "poly"), { lines: ["sf", "hy"] });
     mkdirSync(join(fx.platform, ".nonllis/spec/lines/sf"), { recursive: true });
     await realRpc(args, requests, "lines", fx.platform);
+
+    // 使用新进程验证开关，避免同一实例仍保留此前注册的工具。
+    const marker = join(agentDir, "nonllis-delegate.disabled");
+    const checkMode = async (workspace, expected) => {
+      const first = requests.length;
+      const child = promisify(execFile)(process.execPath, [
+        cli, ...args, "--mode", "json", "-p", "--no-session", "--model", "local/ok", "检查设置",
+      ], { cwd: workspace, timeout: 15000 });
+      child.child.stdin.end();
+      await child;
+      assert.equal(requests.length, first + 1);
+      const tools = names(requests[first]);
+      assert(!tools.some(name => name.startsWith("acp_delegate")));
+      assert(tools.includes("subagent_models") && tools.includes("nonllis_init"));
+      assert.equal(tools.includes("nonllis_task"), workspace === cwd);
+      const text = JSON.stringify(requests[first].messages);
+      assert.doesNotMatch(text, /主会话调度/);
+      assert.equal(text.split(expected).length, 2);
+      return text;
+    };
+    writeFileSync(marker, "nonllis delegate off\n");
+    const outside = join(temp, "empty");
+    mkdirSync(outside);
+    await checkMode(outside, "Delegation: off.");
+    const init = promisify(execFile)(process.execPath, [
+      cli, ...args, "--mode", "json", "-p", "--no-session", "--model", "local/solo-init", "初始化",
+    ], { cwd: outside, timeout: 15000 });
+    init.child.stdin.end();
+    await init;
+    assert(existsSync(join(outside, ".nonllis/tasks")));
+    await realRpc(args, requests, "solo", outside);
+    const solo = await checkMode(cwd, "Delegation: off.");
+    assert.match(solo, /investigate directly/);
+    assert.doesNotMatch(solo, /delegate even one/);
+    writeFileSync(marker, "tampered\n");
+    const warning = await checkMode(cwd, "暂停派发，保留原有独立评审要求");
+    assert.doesNotMatch(warning, /Delegation: off\.|delegate even one/);
+    console.log("Pi 关闭派发时保留模型管理、工作流和项目外入口，损坏配置不授权自检");
   } finally {
     hooks.get("session_shutdown")?.();
     server.closeAllConnections();
@@ -326,7 +368,24 @@ async function realRpc(args, requests, model, workspace = cwd) {
   const settled = () => events.find(e => e.type === "agent_settled");
   try {
     child.stdin.write(JSON.stringify({ type: "prompt", id: "start", message: "RPC delegate" }) + "\n");
-    if (model === "lines") {
+    if (model === "solo") {
+      await until("单模型创建任务", settled, 15000);
+      const tasks = join(workspace, ".nonllis/tasks");
+      const name = readdirSync(tasks).find(f => f.endsWith("-solo"));
+      assert(name);
+      writeFileSync(join(tasks, name, "prd.md"), "## Requirements\n- Example requirement\n## Acceptance Criteria\n- [ ] Example criterion\n");
+      for (const [index, phase] of ["planning", "in_progress"].entries()) {
+        const start = requests.length;
+        child.stdin.write(JSON.stringify({ type: "prompt", id: phase, message: phase }) + "\n");
+        await until(phase, () => events.filter(e => e.type === "agent_settled").length === index + 2, 10000);
+        const prompt = JSON.stringify(requests[start].messages);
+        assert(prompt.includes("Status: " + phase));
+        assert.match(prompt, /Delegation: off/);
+        assert.doesNotMatch(prompt, /Dispatch paths:|delegate even one|主会话调度/);
+        if (index) assert.match(prompt, /review every diff line/);
+      }
+      console.log("真实 Pi 单模型初始化、规划与开发通过");
+    } else if (model === "lines") {
       await until("同轮选线和创建任务", settled, 18000);
       const calls = requests.slice(first);
       assert.equal(calls.length, 4);

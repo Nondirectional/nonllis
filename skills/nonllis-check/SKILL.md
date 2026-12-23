@@ -9,7 +9,9 @@ description: "Only in projects with a .nonllis/ directory. After implementation 
 
 ## 决定派不派 reviewer
 
-**先看档位**（注入的 `Tier:` 行，缺失即 `normal`）：
+先核对当前模式。仅在明确 `Delegation: off` 时，所有档位由主模型逐行复核 diff 和新增文件，完成下方全部检查，修复后复验。通过后可提交和收尾，在 journal 如实记录自检结论和风险。保留档位与切片要求，跳过独立评审。额度耗尽、评审失败或设置异常均不能代替用户关闭派发。
+
+开启派发时**先看档位**（注入的 `Tier:` 行，缺失即 `normal`）：
 
 - `trivial`：**不派**。主模型逐行复核 diff + 跑全量校验，复核结论（改了什么、风险点、验证结果）写进 journal。
 - `normal`：按下面阈值表判断，**命中任一条就派**。
@@ -29,7 +31,7 @@ description: "Only in projects with a .nonllis/ directory. After implementation 
 
 > 阈值（300 行）是**初值**，靠 journal 的 `dispatch:` 记录校准；没有数据之前不要反复调（45 分钟是 `large` 的切片预算，不是派发门槛）。`12-14-decision-model-advice` 若将来用 classifier 替这套规则，是替换而不是并存。
 
-## 主会话派发独立评审
+## 主会话派发独立评审（仅开启且命中时）
 
 - 用 `acp_delegate` 的 `reviewer`，独立上下文、只读，不复用实现线程。首行复制本轮 `Active task:` 实际路径，线任务保留 `lines/<line>/`。
 - 附 `prd.md`、`design.md`（若有）、`.nonllis/spec/index.md` 和实际代码根的绝对路径、客户线、目标、验收标准、原可写范围和变更边界。评审期间无可写文件。
@@ -90,7 +92,7 @@ git diff --name-only HEAD
 
 ## Step 5：实现者修复与上报
 
-`reviewer` 在此之前返回报告。以下操作仅由实现者执行。
+需要独立评审时，`reviewer` 在此之前返回报告。以下操作仅由实现者执行。
 
 - 机械、局部的问题（lint 提示、缺失类型、错误 import、死分支、失败断言）→ **修复并复跑 Step 3**，直到全绿。需独立评审时重新提交证据复审。
 - 设计或判断类问题（命名共享概念、移动模块边界、改公共接口）→ 记录证据与建议，停下来交给用户，不要悄悄重写。

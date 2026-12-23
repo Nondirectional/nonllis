@@ -5,7 +5,7 @@ description: "Only in projects with a .nonllis/ directory. Captures lessons, con
 
 # nonllis-update-spec：把学到的东西沉淀进 spec
 
-任务收尾前（实现完成、校验通过之后——`large` 和命中阈值的 `normal` 已通过独立只读评审，其余已逐行自检并备好 journal 结论；**工作提交之前**）执行。目的：让未来会话不必重新踩坑——会话会被压缩，spec 文件不会。这次学到的，未来每个会话都受益。主会话执行本 skill，只写文件、不 commit：工作提交之前写的沉淀随工作提交；只有提交后才保底补写的才随收尾提交（见 `.nonllis/spec/commit-workflow.md` 与 `/nonllis-finish`）。
+任务收尾前（实现完成、校验通过之后——`Delegation: off` 时所有档位已逐行自检并完成全量验证；开启时 `large` 和命中阈值的 `normal` 已通过独立只读评审，其余已逐行自检并备好 journal 结论；**工作提交之前**）执行。目的：让未来会话不必重新踩坑——会话会被压缩，spec 文件不会。这次学到的，未来每个会话都受益。主会话执行本 skill，只写文件、不 commit：工作提交之前写的沉淀随工作提交；只有提交后才保底补写的才随收尾提交（见 `.nonllis/spec/commit-workflow.md` 与 `/nonllis-finish`）。
 
 ## 触发时机（任一命中就进入判断流程）
 

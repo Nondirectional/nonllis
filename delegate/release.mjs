@@ -10,9 +10,9 @@ const plugin = "dist/codex/plugins/nonllis";
 export const templates = files("templates", "prd spec-index workspace-index workspace-journal", ".md");
 
 export const releaseFiles = [
-  "dist/cli.mjs", "install.mjs", "package.json", "LICENSE", "README.md", "workflow.md",
+  "dist/cli.mjs", "install.mjs", "package.json", "LICENSE", "README.md", "workflow.md", "workflow-solo.md",
   "agents/_shared/subagent-conduct.md", ...roleNames.map(name => "agents/" + name + ".md"),
-  "delegate/models.mjs", "delegate/context.ts", "delegate/guidance.ts",
+  "delegate/models.mjs", "delegate/context.ts", "delegate/guidance.ts", "delegate/toggle.ts", "cli/home.ts",
   "extensions/delegate/LICENSE",
   ...files("extensions/delegate", "agents config events fleet index model-edit notify runner submodel", ".ts"),
   ...files("extensions/nonllis", "atomic context git index init journal pointers provision repos-config " +
@@ -23,7 +23,7 @@ export const releaseFiles = [
   ...files("codex/delegate", "cli installer source", ".mjs"), "codex/delegate/conduct.md",
   ...files("codex/delegate/skills", "acp-delegate submodel", "/SKILL.md"),
   "dist/codex/.agents/plugins/marketplace.json",
-  ...[".codex-plugin/plugin.json", ".mcp.json", "hook.cjs", "hooks/hooks.json", "mcp.cjs", "workflow.md",
+  ...[".codex-plugin/plugin.json", ".mcp.json", "hook.cjs", "hooks/hooks.json", "mcp.cjs", "workflow.md", "workflow-solo.md",
     "skills/nonllis-brainstorm/references/interaction.md", ...templates,
     ...[skills, commands, "journal"].join(" ").split(" ").map(name => "skills/nonllis-" + name + "/SKILL.md"),
   ].map(path => plugin + "/" + path),

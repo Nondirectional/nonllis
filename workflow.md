@@ -13,7 +13,7 @@
 ## Phase Index
 
 Plan     → create task → write prd.md (+ design.md if needed) → user approves → start
-Execute  → implement and validate → self-check (trivial or below threshold) or independent read-only review (normal threshold hit or large) → implementer fixes and retests → repeat required review until clean → spec deposits (nonllis-update-spec)
+Execute  → implement and validate → self-check (delegation off, trivial or below threshold) or independent read-only review (delegation on and normal threshold hit or large) → implementer fixes and retests → repeat required review until clean → spec deposits (nonllis-update-spec)
 Finish   → commit the work → merge in the main checkout (`nonllis_worktree merge` when worktree.json exists, else `git merge --no-ff`) → archive + journal there → commit the close-out → `nonllis_worktree down` once the worktree is retired
 
 ### Gates
@@ -29,7 +29,7 @@ Finish   → commit the work → merge in the main checkout (`nonllis_worktree m
 
 `task.json` 的 `tier` 决定这套流程走多重的仪式。`start` 时写入，之后**只能升不能降**（降档等于任务尾段自己省掉该有的 review）：
 
-| tier | 判据 | `design.md` | 独立 reviewer | 切片 |
+| tier | 判据 | `design.md` | 开启派发时的独立 reviewer | 切片 |
 |---|---|---|---|---|
 | `trivial` | 单层、≤2 文件、无契约变更、无注入/指针改动 | 不写 | 不派：主模型逐行复核 diff + 跑全量校验，结论进 journal | — |
 | `normal` | 默认；推断不确定也落这里 | 按既有触发条件 | 命中阈值才派（见 `### Sub-agent dispatch`） | 建议 |
@@ -45,7 +45,7 @@ Finish   → commit the work → merge in the main checkout (`nonllis_worktree m
 For new work that modifies project files, call `nonllis_task create` first. For questions, read-only exploration, or when the user says no task, skip it.
 
 ### Sub-agent dispatch
-
+- With explicit Delegation: off, use workflow-solo.md instead of the dispatch rules and state blocks below. Work directly at every tier, review every change, run full checks, fix and retest, then record self-check results. Unavailable agents do not switch the mode.
 - The main session alone manages tasks, worktrees, journal and git writes. No nested dispatch. Never adopt another window’s task from a mirror. With no project, delegation needs no initialization.
 - Count handoff and verification costs. When a capable configured role lowers expected total cost, proactively delegate even one self-contained task via acp_delegate. Handle simple questions and inexpensive edits directly. Verify evidence and take over only unresolved work. Read-only roles return findings without writing files. `researcher` traces facts with file:line, `planner` proposes steps and verification, `oracle` advises on trade-offs and `reviewer` checks evidence and reports defects. The main session saves useful findings under the task’s `research/`.
 - Only `worker` may implement as a sub-agent after approval. Parallelize independent work with one writer per file. No sub-agent may commit, push, merge or amend.
@@ -67,7 +67,7 @@ Show the PRD and get approval before nonllis_task start. Approval covers necessa
 [/workflow-state:planning]
 
 [workflow-state:in_progress]
-Implementation allowed. Only the main session handles lifecycle and git writes.
+Implementation allowed. With delegation enabled, follow these review rules. Only the main session handles lifecycle and git writes.
 Load nonllis-before-dev first. When it saves total cost, delegate even one approved implementation or test to `worker` via acp_delegate with current task paths, exclusive files, goal and checks. No nested dispatch. Implementers run lint/typecheck/tests. Load nonllis-check.
 - `trivial`: no design or independent review. Run full checks, review every diff line and record the conclusion at journal time.
 - `normal` (default if Tier is missing): require independent read-only `reviewer` for ≥2 top-level directories, invariants, new public interfaces/tool signatures, diff > 300 lines or no added test coverage. Otherwise self-check as above.

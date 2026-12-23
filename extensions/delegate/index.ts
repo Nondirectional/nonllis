@@ -2,6 +2,10 @@
  * Pi 主会话的异步派发、等待、取消、Fleet 与模型配置。
  * 移植自 pi-acp-delegate f3ac6b2（MIT，见同目录 LICENSE）。
  * 子进程仍加载扩展以使用其他宿主能力，在注册入口前按深度退出。
+ *
+ * 用户级派发开关由 delegate/toggle.ts 读取：
+ * 关闭或设置异常时跳过派发入口，只保留模型配置；提示用 before_agent_start 注入，
+ * 让主模型知道本次运行的调度规则，同时不占用工具清单。
  */
 
 import { existsSync, statSync } from "node:fs";
@@ -12,6 +16,7 @@ import type { Component } from "@earendil-works/pi-tui";
 import type { ExtensionAPI, ExtensionContext, ExtensionUIContext } from "@earendil-works/pi-coding-agent";
 
 import { roleGuidelines } from "../../delegate/guidance.ts";
+import { delegateMode, modeNotice } from "../../delegate/toggle.ts";
 import { discoverAgents, findAgent, formatAgentList, roleFiles } from "./agents.ts";
 import {
   currentDepth,
@@ -122,6 +127,15 @@ const RAW_ESC = "\x1b";
 
 export default function (pi: ExtensionAPI) {
   if (currentDepth() > 0) return;
+  const mode = delegateMode("pi");
+  if (mode !== "on") {
+    // 也可在项目外单独加载。两端入口共用同一键，避免重复提示。
+    pi.on("before_agent_start", (event) => {
+      event.systemPromptOptions.sections.nonllis_delegation = modeNotice(mode);
+    });
+    registerSubmodel(pi);
+    return;
+  }
   const policy: Policy = resolvePolicy();
 
   // 通知管理器需要 runner，runner 的 onDone 又要通知——先用一个可变引用把它们接起来。

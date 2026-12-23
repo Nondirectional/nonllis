@@ -24,7 +24,7 @@ description: "Only in projects with a .nonllis/ directory. Loads task context an
 5. polyrepo 按本轮 `Customer line:` 读共享层和对应线层的规范（无客户线只读共享层，目录不存在就跳过）——`lines/<line>/index.md` 是本线业务契约，`shared/index.md` 是通用规范（编码规范、思维 guide、平台脚本手册）。两层是**分工**：无先后要求、无优先级，`lines/<line>/` 里没有的契约就是本线没有，不要用别的线的 spec 推断本线行为。平铺的 `spec/*.md` 是 legacy，仍按路由表读，只是新内容不再往那里写。任务目录以本轮实际路径为准。
 6. 任务目录有 `research/*.md` 时一并读，里面常有前置调研的 file:line 结论。
 
-**纯文档改动的落档**：只碰 `skills/` / `prompts/` / `docs/` / `.nonllis/spec/` 的改动没有可执行面，按 `workflow.md` 的 Task tiers 落 `normal`——`large` 要求跨**可执行**层（含 `extensions/`）。但跨层文档改动**仍然命中 reviewer 阈值**（文档接缝真会漏：T1 漏过 `design.md` §6）。
+**纯文档改动的落档**：只碰 `skills/` / `prompts/` / `docs/` / `.nonllis/spec/` 的改动没有可执行面，按 `workflow.md` 的 Task tiers 落 `normal`——`large` 要求跨**可执行**层（含 `extensions/`）。但开启派发时跨层文档改动**仍然命中 reviewer 阈值**（文档接缝真会漏：T1 漏过 `design.md` §6）。
 
 ## 非平凡任务：先声明变更边界
 
@@ -48,6 +48,8 @@ description: "Only in projects with a .nonllis/ directory. Loads task context an
 > 不做：多任务级联归档、指针文件格式变更。
 
 ## 主会话派发
+
+`Delegation: off` 时跳过本节，主模型自行实现和验证。所有档位按单模型模式自检。
 
 - 计入交接和复核开销后预计能降低总成本时，即使只有一项工作也要主动用 `acp_delegate` 派发。由 `researcher` 查事实，按需派 `planner` 拆步骤、`oracle` 分析取舍。三者只读，返回带 file:line 的证据或建议。主会话按需将报告写入当前任务的 `research/`。
 - 将边界明确且已获批的实现、测试或验证交给 `worker`。独立工作可并行，每个文件只交给一个写入者，保留其他窗口的改动。

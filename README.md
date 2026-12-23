@@ -24,6 +24,22 @@ nonllis init
 
 该命令在**当前目录**创建 `.nonllis/`，列出新建和跳过的文件，并更新 `AGENTS.md` 中的受管块。再次执行会补齐缺失内容，保留已有任务、规范、日志和多仓清单。新建多仓清单继续使用 `nonllis_init` 的 `repos` 参数，见 [多仓接入](docs/polyrepo-rollout.md)。
 
+## 只用主模型工作
+
+派发默认开启。安装支持开关的 CLI 和宿主集成后，在任意目录运行以下命令。省略宿主或指定 `all` 会同时操作 Codex 和 Pi。
+
+```sh
+nonllis delegate status
+nonllis delegate off
+nonllis delegate on pi
+nonllis delegate status codex
+nonllis delegate on
+```
+
+切换后重新启动宿主并新开会话。切换不会取消已启动的任务。关闭时，主模型独立调研、实现和验证，所有档位都要逐行复核改动并运行完整检查。通过后可正常提交和收尾，日志记录自检。任务审批、模型管理和模型偏好保留。重新开启后恢复下文的角色分工和独立评审要求。临时额度不足不会自动切换模式。
+
+设置按用户保存，升级后保留。关闭标记 `nonllis-delegate.disabled` 位于 `$CODEX_HOME`（默认 `~/.codex`）或 `$PI_CODING_AGENT_DIR`（默认 `~/.pi/agent`）。开关仅控制 nonllis。Pi 关闭派发工具、通知与 Fleet，Codex 的受管技能和提示停止派发，宿主原生子代理能力仍可用。若仍有派发提示，检查自定义 `AGENTS.md`、项目工作流和其他插件，这些文件不会被自动改写。
+
 ## 配置全局子代理模型
 
 ```sh
@@ -74,7 +90,7 @@ nonllis submodel pi reset worker
 - **Codex**　安装前运行 `nonllis install codex --dry-run`。可接管校验通过的 `codex-acp-delegate` v0.2 生成物并保留偏好。手改文件需先移到受管目录之外，核实差异后再装。若 `nonllis-local` 指向其他路径，先从原目录管理或按下文的手动卸载步骤移除旧来源。
 - **回退**　先按项目、后按宿主卸载集成版。卸载保留项目任务、非托管文件和模型偏好。需要回到独立版时，在原位置重新安装原版 nonllis 和对应的旧 delegate 包。不要混用两个版本的卸载脚本。
 
-## 子代理协作
+## 子代理协作（派发开启时）
 
 | 分工 | Pi | Codex |
 |---|---|---|

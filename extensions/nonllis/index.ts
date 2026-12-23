@@ -20,6 +20,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ExecFn } from "./git.ts";
 import { parseJournalArgs } from "./journal.ts";
+import { delegateMode, modeNotice } from "../../delegate/toggle.ts";
 import { collectInjectionExtras, findRoot, renderStartup, renderState } from "./runtime.ts";
 import { executeTool, toolDefinitions, toolParameters } from "./tools.ts";
 import { resolvePolyWorkspace, sanitizeSessionKey } from "./workspace.ts";
@@ -63,6 +64,7 @@ export default function nonllisExtension(pi: ExtensionAPI): void {
   // 子进程会重新加载同一包。任务指针和生命周期工具只属于派发它的主会话。
   if (Number(process.env.PI_ACP_DELEGATE_DEPTH) > 0) return;
   // 一个进程可承载多个 Pi 实例，宿主绑定只在各自的扩展实例内复用。
+  const delegation = delegateMode("pi");
   let root: string | null = null;
   let sessionKey = "default";
   // 清单可能在同一轮内增删客户线配置，不能复用旧的成员仓或宿主线。
@@ -271,7 +273,9 @@ export default function nonllisExtension(pi: ExtensionAPI): void {
     // 每轮状态段（sections 每轮从空开始，必须每轮重新赋值）；
     // workflow / worktree 装配状态 / spec 路由的采集都在共享 runtime 里。
     const sections = event.systemPromptOptions.sections;
-    sections.nonllis_state = await renderState(ws, exec, PACKAGE_ROOT);
+    const state = await renderState(ws, exec, PACKAGE_ROOT, { delegation });
+    if (delegation !== "on") sections.nonllis_delegation = modeNotice(delegation);
+    sections.nonllis_state = state;
 
     // 多仓会话可中途切线，刷新成员仓 Git 视图和规范层。
     if (firstTurn || ws.repos) {

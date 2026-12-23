@@ -183,3 +183,13 @@ describe("默认工作流的实际注入", () => {
     expect(progress).toContain("stay pending and block commits");
   });
 });
+
+it("单模型内置状态块覆盖三个阶段，保留审批、切片和验证门禁", () => {
+  const blocks = parseWorkflowBlocks(readFileSync(join(process.cwd(), "workflow-solo.md"), "utf8"));
+  expect([...blocks.keys()]).toEqual(["no_task", "planning", "in_progress", "review_pending"]);
+  expect([...blocks.values()].join("")).not.toMatch(/acp_|reviewer|delegate|dispatch/);
+  expect(blocks.get("planning")).toContain("get approval before nonllis_task start");
+  expect(blocks.get("in_progress")).toMatch(/large.*45-minute/);
+  expect(blocks.get("in_progress")).toMatch(/every tier.*review every diff line.*full checks.*retest.*journal/);
+  expect(blocks.get("in_progress")).toContain("Task: <name>");
+});

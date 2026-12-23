@@ -63,6 +63,7 @@ it("Pi 与 Codex 从同一文件生成相同角色正文，各自保留交付规
   const skill = readFileSync(join(dir, ".agents/skills/acp-delegate/SKILL.md"), "utf8");
   const { frontmatter, body: instructions } = parseFrontmatter(skill);
   expect(frontmatter.description).toMatch(/降低总成本.*单项只读调研.*acp_researcher.*获批.*acp_worker/);
+  expect(instructions).toMatch(/Delegation: off.*停止派发.*nonllis delegate status codex.*nonllis-delegate.disabled/);
   expect(instructions).toMatch(/主动派发.*单项任务.*简单问答.*直接完成/);
   expect(skill).not.toMatch(/至少两项|必须并行/);
   expect(skill).toMatch(/原样复制.*Active task:.*lines\/<line>\//);

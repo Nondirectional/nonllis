@@ -3,6 +3,8 @@ import { parseArgs } from "node:util";
 import { roleNames } from "../delegate/models.mjs";
 
 const manage = ["install", "doctor", "update", "uninstall"];
+const delegateActions = ["on", "off", "status"];
+const delegateHosts = ["codex", "pi", "all"];
 const usage = `nonllis install|doctor|update|uninstall <codex|pi|all> [--dry-run]
 nonllis init                                 初始化当前目录
 nonllis submodel <codex|pi>                  交互配置全局偏好，非终端只列出
@@ -10,9 +12,11 @@ nonllis submodel <codex|pi> list
 nonllis submodel <codex|pi> set <角色> <模型 ID> [等级] [--dry-run]
 nonllis submodel <codex|pi> thinking <角色|all> <等级> [--dry-run]
 nonllis submodel <codex|pi> reset <角色> [model|thinking] [--dry-run]
+nonllis delegate <on|off|status> [codex|pi|all] 切换或查询当前用户的派发开关，省略宿主为 all
 
 角色为 ${roleNames.join("、")}。Pi 模型使用 provider/id 格式。
 submodel 只管理当前用户的全局设置，已有项目覆盖仍可能影响派发。
+delegate 仅影响 nonllis 管理的派发，切换后新开会话生效。
 update 刷新已安装的宿主集成。升级 CLI 请先全局安装新版 tgz。
 nonllis --help | --version`;
 
@@ -34,6 +38,11 @@ export function parseCommand(argv: string[]) {
     const params = command === "install" ? [host] : [command, host];
     if (dryRun) params.push("--dry-run");
     return { kind: "manage", params } as const;
+  }
+  if (!values.version && command === "delegate" && delegateActions.includes(host)
+      && (args.length === 0 || (args.length === 1 && delegateHosts.includes(args[0])))
+      && !dryRun) {
+    return { kind: "delegate", action: host, host: args[0] ?? "all" } as const;
   }
   if (!values.version && command === "submodel" && (host === "codex" || host === "pi")) {
     const [action, role, field] = args;

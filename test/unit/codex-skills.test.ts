@@ -67,6 +67,7 @@ function copySourceFixture(): string {
   const root = makeTemp("source");
   cpSync(join(REPO_ROOT, "skills"), join(root, "skills"), { recursive: true });
   cpSync(join(REPO_ROOT, "prompts"), join(root, "prompts"), { recursive: true });
+  cpSync(join(REPO_ROOT, "workflow-solo.md"), join(root, "workflow-solo.md"));
   cpSync(join(REPO_ROOT, "workflow.md"), join(root, "workflow.md"));
   mkdirSync(join(root, ".nonllis", "spec"), { recursive: true });
   cpSync(
@@ -369,6 +370,9 @@ describe("Codex skills 构建：宿主适配", () => {
 
   it("生成的默认工作流仍可被 parseWorkflowBlocks 解析出三个状态块", () => {
     const blocks = parseWorkflowBlocks(read(pluginRoot, "workflow.md"));
+    const solo = parseWorkflowBlocks(read(pluginRoot, "workflow-solo.md"));
+    expect(solo.get("in_progress")).toContain("$nonllis:nonllis-check");
+    expect(solo.get("in_progress")).not.toMatch(/acp_|reviewer/);
     expect([...blocks.keys()].sort()).toEqual(["in_progress", "no_task", "planning"]);
     for (const body of blocks.values()) {
       expect(body.trim().length).toBeGreaterThan(20);

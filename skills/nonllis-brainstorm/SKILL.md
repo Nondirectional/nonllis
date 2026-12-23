@@ -18,7 +18,7 @@ description: "Only in projects with a .nonllis/ directory. Runs requirements dis
 向用户提问之前，先检查答案是否已经在仓库里：
 
 - 代码、测试、配置、文档、`.nonllis/spec/`、历史任务的 prd / Decisions
-- 计入交接和复核开销后预计能降低总成本时，主会话用 `acp_delegate` 主动派 `researcher` 查证据，单项调研也适用。按需派 `planner` 拆解步骤、`oracle` 比较取舍。三者只读，禁止写文件、再派发和操作任务生命周期。主会话按需把报告写入当前任务的 `research/`。
+- `Delegation: off` 时主会话自行调研和规划。仅开启派发时，计入交接和复核开销后预计能降低总成本时，主会话用 `acp_delegate` 主动派 `researcher` 查证据，单项调研也适用。按需派 `planner` 拆解步骤、`oracle` 比较取舍。三者只读，禁止写文件、再派发和操作任务生命周期。主会话按需把报告写入当前任务的 `research/`。
 - 派发首行用本轮 `Active task:` 路径，并附 PRD、已有设计、规范索引、实际代码根的绝对路径及客户线，写明目标、只读范围和验收证据。
 
 只有产品意图、偏好、范围边界、风险取舍才问用户。仓库能回答的事实（现状行为、技术约束）自己查。已有的代码模式只是选项与建议证据，不等于用户已经做过决策。

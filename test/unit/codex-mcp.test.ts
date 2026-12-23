@@ -18,7 +18,7 @@ function fixture() {
   cleanup.push(() => rmSync(root, { recursive: true, force: true }));
   const cwd = join(root, "project");
   mkdirSync(cwd);
-  return { root, host: { cwd, env: {}, packageRoot: process.cwd(), dataDir: join(root, "private") } as Host };
+  return { root, host: { cwd, env: { CODEX_HOME: join(root, "codex") }, packageRoot: process.cwd(), dataDir: join(root, "private") } as Host };
 }
 function meta(thread = "abc", turn = "t") {
   return { threadId: thread, sessionId: thread, "x-codex-turn-metadata": { thread_id: thread, session_id: thread, turn_id: turn } };
@@ -429,4 +429,66 @@ it("平铺任务不覆盖活动线，启动与收养均不在指针中固化临�
     expect(await prompt(host)).toContain("Task: " + name);
     await call("task", { action: "finish" });
   }
+});
+
+it("关闭时从项目外首次初始化到任务开发均只注入单模型工作流，重开恢复原策略", async () => {
+  const { host } = fixture();
+  const home = host.env.CODEX_HOME!;
+  mkdirSync(home);
+  const file = join(home, "nonllis-delegate.disabled");
+  writeFileSync(file, "nonllis delegate off\n");
+  expect(await prompt(host)).toContain("Delegation: off");
+  const call = await connect(host);
+  const init = await call("init");
+  expect(init).toContain("Delegation: off");
+  expect(init).not.toContain("主会话调度");
+  expect(await prompt(host)).toContain("Status: no_task");
+  await call("task", { action: "create", title: "solo", tier: "large" });
+  const planning = await prompt(host);
+  expect(planning).toContain("Status: planning");
+  expect(planning).toContain("get approval");
+  expect(planning).not.toMatch(/acp_|Dispatch paths:/);
+  const tasks = join(host.cwd, ".nonllis/tasks");
+  const name = readdirSync(tasks).find(n => n.endsWith("-solo"))!;
+  writeFileSync(join(tasks, name, "prd.md"), "## Requirements\n- Example requirement\n## Acceptance Criteria\n- [ ] Example criterion\n");
+  await call("task", { action: "start", name });
+  for (const source of ["startup", "resume", "compact"]) {
+    const result = await runHook({ hook_event_name: "SessionStart", source, session_id: "abc", cwd: host.cwd }, host);
+    const text = result.hookSpecificOutput?.additionalContext;
+    expect(text).toContain("Delegation: off");
+    expect(text).not.toMatch(/主会话调度|acp_|Dispatch paths:/);
+    if (source === "compact") expect(text).toContain("Tier: large");
+  }
+  const state = await prompt(host);
+  expect(state).toContain("Tier: large");
+  expect(state).toContain("review every diff line");
+  expect(state).not.toMatch(/acp_|Dispatch paths:|independent review/);
+  rmSync(file);
+  expect(await prompt(host)).toContain("Dispatch paths:");
+  expect(await prompt(host, "abc", "t", "SessionStart")).toContain("主会话调度");
+});
+
+it("设置损坏时三个阶段都暂停派发，保留独立评审门禁", async () => {
+  const { host } = fixture();
+  const home = host.env.CODEX_HOME!;
+  mkdirSync(home);
+  writeFileSync(join(home, "nonllis-delegate.disabled"), "tampered");
+  const state = async (stage: string) => {
+    const text = await prompt(host);
+    expect(text).toContain("Status: " + stage);
+    expect(text).toContain("暂停派发");
+    expect(text).not.toMatch(/Delegation: off|delegate even one|acp_|Dispatch paths:|review every diff line/);
+    return text;
+  };
+  await prompt(host);
+  const call = await connect(host);
+  await call("init");
+  await state("no_task");
+  await call("task", { action: "create", title: "invalid", tier: "large" });
+  await state("planning");
+  const tasks = join(host.cwd, ".nonllis/tasks");
+  const name = readdirSync(tasks).find(n => n.endsWith("-invalid"))!;
+  writeFileSync(join(tasks, name, "prd.md"), "## Requirements\n- Example requirement\n## Acceptance Criteria\n- [ ] Example criterion\n");
+  await call("task", { action: "start", name });
+  expect(await state("in_progress")).toContain("Missing required reviews block commits");
 });

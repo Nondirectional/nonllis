@@ -12,11 +12,11 @@ const skillRef = new RegExp(`(?<![\\w$:.\\/-])(?:\\/)?(${names.join("|")})(?![\\
 const footer = `## Codex 宿主约束
 
 - 使用 MCP 工具 \`nonllis_init\`、\`nonllis_line\`、\`nonllis_task\`、\`nonllis_journal\` 和 \`nonllis_worktree\`。仅根线程执行任务操作，子代理不得代行生命周期写入。
-- 使用 Codex 原生子线程，按名选择 \`acp_\` 角色，支持时关闭历史复制（\`fork_context=false\`）。仅主线程派发，子线程简报证据与未验证项。无法委派时可在主线程调研和实现。若项目要求独立评审却没有可用的独立上下文，标记为「待独立评审」，说明原因，保持评审门禁，不得伪称通过。
+- 当前设置为 \`Delegation: off\` 时，主模型直接完成工作，所有档位逐行自检并完整验证，通过后可提交收尾，记录自检。仅开启时使用 Codex 原生子线程，按名选择 \`acp_\` 角色，支持时关闭历史复制（\`fork_context=false\`）。仅主线程派发，子线程简报证据与未验证项。无法委派时可在主线程调研和实现。若项目要求独立评审却没有可用的独立上下文，标记为「待独立评审」，说明原因，保持评审门禁，不得伪称通过。
 - 新线程先检查当前任务。用户指定已有任务时先读原 PRD，规划获批后或接管进行中任务时使用 \`nonllis_task\` 的 \`start\` 和明确的 \`name\`。避免同时在两个窗口编辑。`;
 
 const dispatch = `### Sub-agent dispatch
-- **Codex host constraints**. Use native Codex threads and named roles, with fork_context=false when supported. If required independent review is unavailable, keep the review pending and never claim an independent reviewer ran.
+- **Codex host constraints**. When delegation is enabled, use native Codex threads and named roles, with fork_context=false when supported. If required independent review is unavailable, keep the review pending and never claim an independent reviewer ran.
 - **Sub-agents never own lifecycle writes**. Only the root thread may manage tasks, worktrees, and the journal.`;
 
 /** 原文件采用单行 description，允许 YAML 普通文本和 JSON 双引号字符串。格式变更时让构建立刻失败。 */
@@ -81,5 +81,6 @@ export function buildSkills(sourceRoot, pluginRoot) {
   const interaction = read(".nonllis/spec/interaction.md").replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, "");
   write("skills/nonllis-brainstorm/references/interaction.md", adapt(interaction).replaceAll("test/unit/docs.test.ts", "文档契约测试"));
   write("workflow.md", adapt(read("workflow.md")).replace("### Sub-agent dispatch", dispatch));
+  write("workflow-solo.md", adapt(read("workflow-solo.md")));
   return written;
 }
