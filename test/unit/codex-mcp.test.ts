@@ -91,7 +91,16 @@ it("close 在 MCP 层校验必填证据与额外字段，拒绝时不写盘", as
   };
   const review = { ...evidence, review: undefined };
   expect(await call("task", { action: "close", ...review }, meta(), true)).toMatch(/review must be an object/);
-  expect(await call("task", { action: "close", ...evidence, cwd: "/tmp" }, meta(), true)).toMatch(/invalid arguments/);
+  expect(await call("task", { action: "close", ...evidence, cwd: "/tmp" }, meta(), true)).toMatch(/invalid arguments.*No top-level commits/);
+  const combined = await call("task", {
+    action: "close", tests: ["npm test passed", "npm test failed"],
+    review: { kind: "independent", outcome: "passed", conclusion: "DONE", commits: ["private"] },
+  }, meta(), true);
+  for (const key of ["name must", "summary must", "tests indices 1", "review.conclusion", "review.source", "review.commits"]) {
+    expect(combined).toContain(key);
+  }
+  expect(combined).toContain("git show -s --format=%H <OID>");
+  expect(combined).not.toContain("private");
   const emptyTests = { ...evidence, tests: [], review: { ...evidence.review, kind: "independent", source: "thread-1" } };
   expect(await call("task", { action: "close", ...emptyTests }, meta(), true)).toMatch(/tests must not be empty/);
   const absentSource = { ...evidence, review: { ...evidence.review, kind: "independent", conclusion: "逐项核对 diff 与回归" } };

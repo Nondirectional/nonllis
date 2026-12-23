@@ -20,6 +20,7 @@ const cwd = join(temp, "workspace");
 const agentDir = join(temp, "agent");
 const orig = process.cwd();
 let soloClose;
+let independentClose;
 try {
   for (const key of Object.keys(process.env)) {
     if (!["PATH", "SystemRoot", "LANG"].includes(key)) delete process.env[key];
@@ -71,10 +72,16 @@ function mockProvider(requests) {
     ];
     const count = messages.filter(m => m.role === "tool").length;
     const actions = model === "lines" ? lineCalls : model === "solo-init" ? [["nonllis_init", {}]] : [];
-    if (model === "solo" && last.role === "user" && count < 2) {
-      actions[count] = ["nonllis_task", count ? { action: "start" } : { action: "create", title: "solo", tier: "large" }];
+    if ((model === "solo" || model === "independent") && last.role === "user" && count < 2) {
+      const create = model === "solo"
+        ? { action: "create", title: "solo", tier: "large" }
+        : { action: "create", title: "independent review", slug: "independent-review", tier: "large" };
+      actions[count] = ["nonllis_task", count ? { action: "start" } : create];
     }
     if (model === "solo" && count === 2 && soloClose) actions[count] = ["nonllis_task", soloClose];
+    if (model === "independent" && last.role === "user" && count === 2 && independentClose) {
+      actions[count] = ["nonllis_task", independentClose];
+    }
     if (actions[count]) {
       const [name, params] = actions[count];
       emit({ tool_calls: [{ index: 0, id: "line-" + count, type: "function", function: {
@@ -113,7 +120,7 @@ async function smoke(jiti) {
   const provider = {
     baseUrl: "http://127.0.0.1:" + server.address().port + "/v1",
     api: "openai-completions", apiKey: "offline",
-    models: ["lines", "solo-init", "solo", "ok", "cli-global", "denied", "retry", "pause", "parent", "rpc-abort", "rpc-success", "length"].map(id => ({ id, reasoning: id === "cli-global" })),
+    models: ["lines", "solo-init", "solo", "independent", "ok", "cli-global", "denied", "retry", "pause", "parent", "rpc-abort", "rpc-success", "length"].map(id => ({ id, reasoning: id === "cli-global" })),
   };
   writeFileSync(join(cwd, "marker.txt"), "RESUME_MARKER");
   writeFileSync(join(agentDir, "models.json"), JSON.stringify({ providers: { local: provider } }));
@@ -298,6 +305,17 @@ async function smoke(jiti) {
     mkdirSync(join(fx.platform, ".nonllis/spec/lines/sf"), { recursive: true });
     await realRpc(args, requests, "lines", fx.platform);
 
+    // 独立评审样例只模拟合规证据，不证明真实评审者或真人身份；本地回环夹具不调用网关。
+    const reviewed = join(temp, "reviewed");
+    mkdirSync(reviewed);
+    const reviewedInit = promisify(execFile)(process.execPath, [
+      cli, ...args, "--mode", "json", "-p", "--no-session", "--model", "local/solo-init", "初始化",
+    ], { cwd: reviewed, timeout: 15000 });
+    reviewedInit.child.stdin.end();
+    await reviewedInit;
+    assert(existsSync(join(reviewed, ".nonllis/tasks")));
+    await realRpc(args, requests, "independent", reviewed);
+
     // 使用新进程验证开关，避免同一实例仍保留此前注册的工具。
     const marker = join(agentDir, "nonllis-delegate.disabled");
     const checkMode = async (workspace, expected) => {
@@ -373,10 +391,11 @@ async function realRpc(args, requests, model, workspace = cwd) {
   const settled = () => events.find(e => e.type === "agent_settled");
   try {
     child.stdin.write(JSON.stringify({ type: "prompt", id: "start", message: "RPC delegate" }) + "\n");
-    if (model === "solo") {
-      await until("单模型创建任务", settled, 15000);
+    if (model === "solo" || model === "independent") {
+      const independent = model === "independent";
+      await until(independent ? "独立评审任务创建" : "单模型创建任务", settled, 15000);
       const tasks = join(workspace, ".nonllis/tasks");
-      const name = readdirSync(tasks).find(f => f.endsWith("-solo"));
+      const name = readdirSync(tasks).find(f => f.endsWith(independent ? "-independent-review" : "-solo"));
       assert(name);
       writeFileSync(join(tasks, name, "prd.md"), "## Requirements\n- Example requirement\n## Acceptance Criteria\n- [ ] Example criterion\n");
       for (const [index, phase] of ["planning", "in_progress"].entries()) {
@@ -385,9 +404,14 @@ async function realRpc(args, requests, model, workspace = cwd) {
         await until(phase, () => events.filter(e => e.type === "agent_settled").length === index + 2, 10000);
         const prompt = JSON.stringify(requests[start].messages);
         assert(prompt.includes("Status: " + phase));
-        assert.match(prompt, /Delegation: off/);
-        assert.doesNotMatch(prompt, /Dispatch paths:|delegate even one|主会话调度/);
-        if (index) assert.match(prompt, /review every diff line/);
+        if (independent) {
+          assert.match(prompt, /主会话调度/);
+          assert.doesNotMatch(prompt, /Delegation: off/);
+        } else {
+          assert.match(prompt, /Delegation: off/);
+          assert.doesNotMatch(prompt, /Dispatch paths:|delegate even one|主会话调度/);
+          if (index) assert.match(prompt, /review every diff line/);
+        }
       }
       const git = (...args) => execFileSync("git", args, { cwd: workspace, encoding: "utf8" }).trim();
       git("init", "-q", "-b", "main");
@@ -396,24 +420,43 @@ async function realRpc(args, requests, model, workspace = cwd) {
       git("add", "--", ".nonllis", "AGENTS.md");
       git("commit", "-qm", "work\n\nTask: " + name);
       const work = git("rev-parse", "HEAD");
-      soloClose = {
-        action: "close", name, summary: "Pi 单模型收尾", tests: ["Pi 隔离回归通过"],
-        review: { kind: "self", outcome: "passed", conclusion: "已逐行核对本次改动，全量验证通过", commits: [work] },
-      };
+      if (independent) {
+        independentClose = {
+          action: "close", name, summary: "Pi 模拟独立评审收尾", tests: ["Pi 隔离回归通过"],
+          review: {
+            kind: "independent", outcome: "passed",
+            source: "fixture: simulated independent review (not a real reviewer identity)",
+            conclusion: "逐行核对临时仓归档、journal 与提交归属，模拟独立评审通过",
+            commits: [work],
+          },
+        };
+      } else {
+        soloClose = {
+          action: "close", name, summary: "Pi 单模型收尾", tests: ["Pi 隔离回归通过"],
+          review: { kind: "self", outcome: "passed", conclusion: "已逐行核对本次改动，全量验证通过", commits: [work] },
+        };
+      }
       const start = requests.length;
       child.stdin.write(JSON.stringify({ type: "prompt", id: "close", message: "close" }) + "\n");
-      await until("单模型收尾", () => events.filter(e => e.type === "agent_settled").length === 4, 15000);
+      await until(independent ? "独立评审收尾" : "单模型收尾", () => events.filter(e => e.type === "agent_settled").length === 4, 15000);
       assert.equal(requests.length - start, 2);
       const output = JSON.stringify(requests.at(-1).messages.at(-1));
       assert(output.includes("Closed " + name) && output.includes(work), output);
       assert(output.includes("Close-out: " + git("rev-parse", "HEAD")) && output.includes("Session: 1"), output);
       const journal = ".nonllis/workspace/non/journal-1.md";
-      assert(git("show", "HEAD:" + journal).includes(work));
+      const journalText = git("show", "HEAD:" + journal);
+      assert(journalText.includes(work));
+      if (independent) {
+        assert(journalText.includes("fixture: simulated independent review (not a real reviewer identity)"));
+        assert(journalText.includes("模拟独立评审通过"));
+      }
       const changed = git("diff", "--no-renames", "--name-only", work, "HEAD").split("\n");
       assert(changed.includes(journal) && changed.includes(".nonllis/workspace/non/index.md"));
       assert(changed.every(file => file.startsWith(".nonllis/tasks/") || file.startsWith(".nonllis/workspace/non/")));
       assert(!existsSync(join(tasks, name)));
-      console.log("真实 Pi 单模型初始化、规划、开发与一次 close 收尾通过");
+      console.log(independent
+        ? "真实 Pi 独立评审样例一次 close 收尾通过（仅模拟合规证据，不证明真人身份）"
+        : "真实 Pi 单模型初始化、规划、开发与一次 close 收尾通过");
     } else if (model === "lines") {
       await until("同轮选线和创建任务", settled, 18000);
       const calls = requests.slice(first);

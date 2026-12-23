@@ -6,8 +6,8 @@ import { root, pi } from './box.mjs';
 import { getCase } from './cases.mjs';
 
 export const digest = (value) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
-// v4 distinguishes a successful close from an attempted or premature tool call.
-const protocol = 4;
+// v5 records ordered close attempts and first-call success without raw payloads.
+const protocol = 5;
 export const pilot = [
   ['codex', 'execute', 'fix'],
   ['pi', 'execute', 'trace'],
@@ -22,6 +22,8 @@ export function comparisonHash(config, judgeAnswer) {
     rounds: undefined,
     hosts: { node: config.hosts?.node, [config.host]: config.hosts?.[config.host] },
     judge: judgeAnswer.toString(),
+    // Exclude the early v5 collector that lacked replay and output-order guards.
+    closeCollector: 2,
     protocol,
   }).slice(0, 16);
 }

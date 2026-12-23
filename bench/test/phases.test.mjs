@@ -146,7 +146,7 @@ if (!process.env.VITEST)
               return c.answer;
             },
           },
-          { events: [], actions: [], dispatch: { roles: [] } },
+          { events: [], actions: [], closeAttempts: [], dispatch: { roles: [] } },
           row,
         );
         assert.equal(passed, true);
@@ -246,7 +246,7 @@ if (!process.env.VITEST)
       git('commit', '-qm', 'fixture');
       const row = { phases: [], interactions: 0 };
       const job = { task: 'fix', mode: 'full', kind: 'live', model: 'ollama/test', w: false, d: false };
-      const p = { events: [], actions: [], dispatch: { started: 0, roles: [] } };
+      const p = { events: [], actions: [], closeAttempts: [], dispatch: { started: 0, roles: [] } };
       const client = {
         turn: async () => {
           if (p.phase === 'plan') return 'READY';
@@ -275,7 +275,7 @@ if (!process.env.VITEST)
       const c = getCase('fix');
       const row = { phases: [], interactions: 0 };
       const job = { task: 'fix', mode: 'full', kind: 'live', w: true, d: false };
-      const p = { events: [], actions: [], dispatch: { started: 0, roles: [] } };
+      const p = { events: [], actions: [], closeAttempts: [], dispatch: { started: 0, roles: [] } };
       const transient = join(b.cwd, '.nonllis', 'temp-link');
       try {
         const git = (...args) => b.setup('git', ...args);

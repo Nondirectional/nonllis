@@ -3,6 +3,7 @@ import { once } from 'node:events';
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { roleNames } from '../delegate/models.mjs';
+import { recordClose, observePiClose, observeCloseResults } from './close-observer.mjs';
 import { payloadBytes } from './payload.mjs';
 
 const signature = roleNames.map((role) => [
@@ -159,10 +160,15 @@ function observePiChild(messages, role, onTool) {
 export function collectCall(calls, packet) {
   if (packet.type === 'response.output_item.done' && packet.item.type === 'function_call') {
     const { call_id: id, name, arguments: args } = packet.item;
-    calls.set(id, { id, name, args });
+    // Duplicate stream events refer to the same output item. Distinct items
+    // reusing a call ID are separate attempts with ambiguous results.
+    const itemId = packet.item.id;
+    const index = packet.output_index;
+    const key = Number.isSafeInteger(index) ? index : itemId || id;
+    calls.set(key, { id, name, args, itemId, index, namespace: packet.item.namespace });
   }
   for (const part of packet.choices?.[0]?.delta?.tool_calls ?? []) {
-    const call = calls.get(part.index) ?? { args: '' };
+    const call = calls.get(part.index) ?? { args: '', index: part.index };
     if (!call.id && part.id) call.id = part.id;
     if (!call.name && part.function?.name) call.name = part.function.name;
     call.args += part.function?.arguments ?? '';
@@ -171,8 +177,16 @@ export function collectCall(calls, packet) {
 }
 
 export function observeActions(state, calls) {
-  for (const { id, name, args } of calls.values()) {
+  // Stream completion order can differ from the model's tool order.
+  const ordered = [...calls.values()].sort((a, b) => (a.index ?? Infinity) - (b.index ?? Infinity));
+  const ids = new Set(), ambiguous = new Set();
+  for (const { id } of ordered) {
+    if (ids.has(id)) ambiguous.add(id);
+    ids.add(id);
+  }
+  for (const { id, name, args, itemId, namespace } of ordered) {
     if (name === 'spawn_agent' || name === 'acp_delegate') state.dispatch.attempted++;
+    if (namespace && namespace !== 'mcp__nonllis') continue;
     const tool = name?.replace(/^mcp__nonllis__/, '');
     if (!/^nonllis_(task|journal|init)$/.test(tool)) continue;
     let action;
@@ -182,24 +196,7 @@ export function observeActions(state, calls) {
       } catch { /* Malformed arguments are still a tool request. */ }
     }
     state.actions.push(action === 'close' || action === 'archive' ? tool + ':' + action : tool);
-    if (action === 'close' && id && state.phase === 'finish') state.pendingClose.add(id);
-  }
-}
-
-// A provider can reuse IDs. Read the newest result after the corresponding call,
-// never a result from an earlier turn with the same ID.
-export function observeCloseResults(state, messages) {
-  for (let i = messages.length - 1; i >= 0 && state.pendingClose.size; i--) {
-    const item = messages[i];
-    if (item.type === 'function_call') state.pendingClose.delete(item.call_id);
-    if (item.role === 'assistant') {
-      for (const call of item.tool_calls ?? []) state.pendingClose.delete(call.id);
-    }
-    const id = item.type === 'function_call_output' ? item.call_id : item.role === 'tool' ? item.tool_call_id : null;
-    if (!state.pendingClose.delete(id)) continue;
-    const output = json(item.output ?? item.content ?? '');
-    const oid = /Close-out: ([a-f0-9]{40,64})\b/.exec(output)?.[1];
-    if (oid && output.includes('Closed ')) state.closed.add(oid);
+    if (action === 'close') recordClose(state, id, itemId, ambiguous.has(id));
   }
 }
 
@@ -208,9 +205,13 @@ export async function provider(socket, job, signal) {
   const events = [],
     dispatch = { attempted: 0, started: 0, failed: 0, roles: [] };
   const state = { events, dispatch, phase: 'execute', actions: [], observed: null, fault: null };
-  state.pendingClose = new Set();
-  state.closed = new Set();
-  state.onTool = piRuns(dispatch);
+  state.pendingClose = new Map();
+  state.closeAttempts = [];
+  const observeDispatch = piRuns(dispatch);
+  state.onTool = event => {
+    observeDispatch(event);
+    observePiClose(state, event);
+  };
   const abort = new AbortController();
   const active = AbortSignal.any([signal, abort.signal]);
   const server = createServer(async (req, res) => {
@@ -290,7 +291,7 @@ export async function provider(socket, job, signal) {
         if (output.usage) event.usage = output.usage;
         collectCall(calls, packet);
       }
-      observeActions(state, calls);
+      if (!child) observeActions(state, calls);
       state.progress?.();
       if (job.debug) console.error('tool count', calls.size);
       res.writeHead(200, { 'content-type': 'text/event-stream' });

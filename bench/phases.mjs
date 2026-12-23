@@ -1,3 +1,4 @@
+import { closeSummary } from './close-observer.mjs';
 import { box, snapshot, write } from './box.mjs';
 import { checkScope } from './cases.mjs';
 import { join } from 'node:path';
@@ -93,12 +94,14 @@ export function closeEvidence(p, actionCount, earlyArchive, files, commit) {
   const requested = finish.includes('nonllis_task:close');
   const changed = (pattern) => commit.files.some((path) => pattern.test(path) && Object.hasOwn(files, path));
   // 交付时元数据不可读只影响提前收尾判断。已核实的最终回执和提交仍然有效。
-  const closed = requested && earlyClose !== true && !!commit && p.closed.has(commit.oid) &&
+  const closed = requested && earlyClose !== true && !!commit?.oid &&
+    p.closeAttempts.some(a => a.phase === 'finish' && a.result === 'success' && a.oid === commit.oid) &&
     changed(/^\.nonllis\/tasks\/archive\/.+\/task\.json$/) &&
     changed(/^\.nonllis\/workspace\/non\/journal-\d+\.md$/) &&
     changed(/^\.nonllis\/workspace\/non\/index\.md$/);
   return {
     earlyClose, closeCalls,
+    ...closeSummary(p, closed ? commit.oid : null),
     closeSucceeded: requested ? closed : null,
     finishJournal: finish.includes('nonllis_journal') || closed,
   };

@@ -67,8 +67,8 @@ export const lineParameters = Type.Object({
 /** `nonllis_task` 的参数 schema。 */
 export const taskParameters = Type.Object({
   action: stringEnum(["create", "start", "finish", "archive", "close", "list", "current", "status"] as const),
-  summary: Type.Optional(Type.String({ description: "close requires name, summary, tests and review" })),
-  tests: Type.Optional(Type.Array(Type.String({ description: "Check and explicit result, e.g. npm test passed" }))),
+  summary: Type.Optional(Type.String({ description: "close: one sentence" })),
+  tests: Type.Optional(Type.Array(Type.String({ description: "Command + verified pass, e.g. npm test passed" }))),
   decisions: Type.Optional(Type.Array(Type.String())),
   next: Type.Optional(Type.Array(Type.String())),
   review: Type.Optional(Type.Object({
@@ -76,12 +76,12 @@ export const taskParameters = Type.Object({
     outcome: Type.Literal("passed"),
     source: Type.Optional(Type.String({ description: "Independent review thread or report" })),
     conclusion: Type.String({ description: "Reviewed scope and explicit passing result" }),
-    commits: Type.Array(Type.String({ description: "Full reviewed work OID" })),
+    commits: Type.Array(Type.String({ description: "Full reviewed work OID (%H), including task files" })),
   })),
   line: Type.Optional(Type.String({ description: "create only, task-local line" })),
   title: Type.Optional(Type.String({ description: "Required to create" })),
   name: Type.Optional(
-    Type.String({ description: "Task dir, default active" }),
+    Type.String({ description: "Task dir, required for close" }),
   ),
   slug: Type.Optional(
     Type.String({ description: "create 不含日期，MM-DD- 前缀由工具自动加。默认取 title" }),
@@ -146,7 +146,9 @@ export const toolDefinitions: ToolDefinition[] = [
   },
   {
     name: "nonllis_task",
-    description: "create for formal tasks. start after PRD approval or to adopt. close in main after work commits and review: archive, journal and commit close-out. finish clears pointer. archive only moves task.",
+    description: "create formal task. start after approval or to adopt. close in main once after committing work + task files. " +
+      "Required: name, summary, tests[], review {kind, outcome:'passed', conclusion, commits:[all full work OIDs], source if independent}. " +
+      "Archives, journals and commits close-out. finish clears pointer. archive only moves task.",
     inputSchema: taskParameters,
   },
   {

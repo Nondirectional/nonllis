@@ -8,7 +8,7 @@ import { join } from 'node:path';
 
 test('a round filter never changes the manifest protocol or allows a different endpoint', async () => {
   const opts = options(['--offline', '--pilot', '--rounds', '3']);
-  assert.ok(plan(pilot, opts.config).every((job) => job.protocol === 4));
+  assert.ok(plan(pilot, opts.config).every((job) => job.protocol === 5));
   await assert.rejects(runSuite(opts, 4), /Invalid round/);
   await assert.rejects(runSuite({ ...opts, endpoint: 'http://localhost:1' }, 1), /loopback/);
 });
@@ -94,6 +94,14 @@ test('pilot orders whole four-arm blocks deterministically', () => {
     assert.equal(new Set(block.map((j) => j.configHash)).size, 1);
   }
   assert.equal(plan(pilot, { ...config, rounds: 3 }).length, 36);
+});
+test('protocol 5 supports a two-task measurement while keeping trace available for three-task comparisons', () => {
+  const { config } = options(['--live', '--pilot']);
+  const two = plan([pilot[0], pilot[2]], config);
+  assert.equal(two.length, 8);
+  assert.deepEqual([...new Set(two.map((job) => job.task))], ['fix', 'feature']);
+  assert.ok(two.every((job) => job.protocol === 5));
+  assert.equal(plan(pilot, config).length, 12);
 });
 test('no accidental live run or invalid limit', () => {
   for (const flags of [[], ['--offline', '--live'], ['--live', '--limit', '0'], ['--live', '--block', '?']])

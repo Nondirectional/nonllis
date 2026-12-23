@@ -18,6 +18,12 @@ const REASON_CODES = new Set([
 ]);
 const BOOL3 = new Set([true, false, null]);
 const DIAGNOSTIC_FIELDS = ['business', 'format', 'process'];
+const CLOSE_PHASES = new Set(['plan', 'clarify', 'execute', 'finish']);
+const CLOSE_RESULTS = new Set(['success', 'rejected', 'error', 'unknown']);
+const CLOSE_REASONS = new Set([
+  'none', 'arguments', 'tests', 'review', 'commits', 'workspace', 'recovery', 'other', 'unknown',
+]);
+const CLOSE_FIELDS = ['phase', 'result', 'reason'];
 const METRICS = [
   { key: 'passRate', label: '通过率', unit: 'pp', higher: true },
   { key: 'wallMs', label: '耗时中位数(ms)', unit: 'ms', higher: false },
@@ -54,6 +60,7 @@ const configKeyOf = (row) =>
     .map((key) => cell(row[key]))
     .join('|');
 const pairKeyOf = (row) => [configKeyOf(row), cell(row.round), cell(row.seed)].join('|');
+const protocolPairKeyOf = (row) => [cell(row.protocol), pairKeyOf(row)].join('|');
 
 const sampleKeyOf = (row) => [layerOf(row), cell(row.round), cell(row.seed), cell(row.group)].join('|');
 
@@ -80,6 +87,7 @@ function attempts(input, seen) {
       }
       seen.set(key, row);
     }
+    if (row.protocol === 5) closeEvidenceOf(row);
     if (row.protocol === 3 && diag && row.group === '11') {
       const job = { ...row, w: true, d: true };
       result.push({ ...row, diagnostics: withReviewEvidence(job, row.workflow, diag) });
@@ -100,6 +108,79 @@ function diagnosticsOf(row) {
   )
     throw Error('Unsupported benchmark diagnostics');
   return diag;
+}
+
+function closeAttemptsOf(row) {
+  const workflow = row?.workflow;
+  if (!workflow || typeof workflow !== 'object' || Array.isArray(workflow)) return null;
+  if (workflow.closeAttempts === undefined || workflow.closeAttempts === null) return null;
+  if (!Array.isArray(workflow.closeAttempts)) throw Error('Unsupported benchmark close attempts');
+  return workflow.closeAttempts.map((attempt) => {
+    if (
+      !attempt ||
+      typeof attempt !== 'object' ||
+      Array.isArray(attempt) ||
+      Object.keys(attempt).some((key) => !CLOSE_FIELDS.includes(key)) ||
+      CLOSE_FIELDS.some((key) => !Object.hasOwn(attempt, key)) ||
+      !CLOSE_PHASES.has(attempt.phase) ||
+      !CLOSE_RESULTS.has(attempt.result) ||
+      !CLOSE_REASONS.has(attempt.reason) ||
+      (attempt.result === 'success') !== (attempt.reason === 'none') ||
+      (attempt.result === 'unknown') !== (attempt.reason === 'unknown')
+    )
+      throw Error('Unsupported benchmark close attempts');
+    return attempt;
+  });
+}
+
+function closeEvidenceOf(row) {
+  const workflow = row?.workflow;
+  if (!workflow || typeof workflow !== 'object' || Array.isArray(workflow))
+    return { attempts: null, calls: null, succeeded: null, first: null };
+  const attempts = closeAttemptsOf(row);
+  const rawCalls = workflow.closeCalls;
+  if (rawCalls !== undefined && rawCalls !== null && (!Number.isSafeInteger(rawCalls) || rawCalls < 0))
+    throw Error('Unsupported benchmark close evidence');
+  const calls = Number.isSafeInteger(rawCalls) ? rawCalls : null;
+  const succeeded = workflow.closeSucceeded === undefined ? null : workflow.closeSucceeded;
+  if (!BOOL3.has(succeeded))
+    throw Error('Unsupported benchmark close evidence');
+  const first = workflow.firstCloseSucceeded === undefined ? null : workflow.firstCloseSucceeded;
+  if (!BOOL3.has(first))
+    throw Error('Unsupported benchmark close evidence');
+  if (row.protocol === 5) {
+    const count = calls ?? attempts?.length;
+    const initial = attempts?.[0];
+    const finish = attempts?.filter(a => a.phase === 'finish');
+    // A missing transcript stays unknown. It cannot justify contradictory
+    // counts or a first success when the overall close was not verified.
+    if ((attempts && count !== attempts.length) ||
+        (count === 0 && (first !== null || succeeded !== null)) ||
+        (first === true && succeeded !== true) ||
+        (count === 1 && succeeded === true && first === false) ||
+        (succeeded !== null && finish?.length === 0) ||
+        (succeeded === true && (
+          workflow.earlyClose === true || workflow.finishJournal === false ||
+          workflow.archived === false || workflow.finishCommit === false ||
+          attempts?.some(a => a.phase !== 'finish') ||
+          (finish && !finish.some(a => a.result === 'success'))
+        )))
+      throw Error('Unsupported benchmark close evidence');
+    if (initial && (
+      (initial.result === 'unknown' && first !== null) ||
+      (['rejected', 'error'].includes(initial.result) && workflow.firstCloseSucceeded !== undefined && first !== false) ||
+      (first === true && (initial.phase !== 'finish' || initial.result !== 'success')) ||
+      (first === false && succeeded === true && initial.result === 'success' &&
+        !finish.slice(1).some(a => a.result === 'success'))
+    ))
+      throw Error('Unsupported benchmark close evidence');
+  }
+  return {
+    attempts,
+    calls,
+    succeeded,
+    first,
+  };
 }
 
 function rateCell(passed, known) {
@@ -151,9 +232,9 @@ function requestTable(rows) {
   const lines = [
     '### 请求体积与评审证据',
     '',
-    '首请求逐项统计 UTF-8 JSON 字节，后续列为其余主子请求的平均字节。体积不等于计费 Token。评审启动不能证明通过。',
+    '模型请求的首请求逐项统计 UTF-8 JSON 字节，后续列为其余主子请求的平均字节。体积不等于计费 Token。评审启动不能证明通过。',
     '',
-    '| 组 | 轮 | 请求数 | 首次总计 | 工具定义 | 指令 | 用户 | 助手 | 工具结果 | 其余 | 后续均值 | 评审触发 | 执行时启动 | 评审结论 |',
+    '| 组 | 轮 | 模型请求数 | 首次总计 | 工具定义 | 指令 | 用户 | 助手 | 工具结果 | 其余 | 后续均值 | 评审触发 | 执行时启动 | 评审结论 |',
     '|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|---|---|',
   ];
   for (const row of rows) {
@@ -177,6 +258,126 @@ function requestTable(rows) {
           ' | ',
         ) +
         ' |',
+    );
+  }
+  return [...lines, ''];
+}
+
+const hasCloseEvidence = (row) => {
+  const workflow = row?.workflow;
+  return (
+    !!workflow &&
+    typeof workflow === 'object' &&
+    !Array.isArray(workflow) &&
+    ['closeCalls', 'closeSucceeded', 'firstCloseSucceeded', 'closeAttempts'].some((key) =>
+      Object.hasOwn(workflow, key),
+    )
+  );
+};
+
+function finishRequestsOf(row) {
+  if (!Array.isArray(row.phases)) return null;
+  const finish = row.phases.filter((phase) => phase?.phase === 'finish');
+  if (!finish.length) return null;
+  if (finish.some((phase) => !isNum(phase?.usage?.requests))) return null;
+  return finish.reduce((sum, phase) => sum + phase.usage.requests, 0);
+}
+
+function sumKnown(rows, valueOf) {
+  const values = rows.map(valueOf);
+  return values.every(isNum) ? values.reduce((sum, value) => sum + value, 0) : null;
+}
+
+function repeatRequestsOf(row) {
+  const calls = closeEvidenceOf(row).calls;
+  return calls === null ? null : Math.max(0, calls - 1);
+}
+
+function booleanCounts(rows, field) {
+  let yes = 0;
+  let no = 0;
+  let unknown = 0;
+  for (const row of rows) {
+    const value = closeEvidenceOf(row)[field];
+    if (value === true) yes++;
+    else if (value === false) no++;
+    else unknown++;
+  }
+  return yes || no ? `是${yes}/否${no}/未知${unknown}` : '未知';
+}
+
+function closeAttemptText(row) {
+  const attempts = closeEvidenceOf(row).attempts;
+  if (!attempts || !attempts.length) return null;
+  return attempts
+    .map((attempt, index) => `${index + 1}:${attempt.phase}/${attempt.result}/${attempt.reason}`)
+    .join(' → ');
+}
+
+function closeFailureReasons(rows) {
+  const attempts = rows.flatMap((row) => closeEvidenceOf(row).attempts ?? []);
+  if (!rows.some((row) => (closeEvidenceOf(row).attempts?.length ?? 0) > 0)) return '未知';
+  const counts = new Map();
+  for (const attempt of attempts) {
+    if (attempt.result === 'success' || attempt.result === 'unknown') continue;
+    counts.set(attempt.reason, (counts.get(attempt.reason) ?? 0) + 1);
+  }
+  return (
+    [...counts]
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+      .map(([reason, count]) => `${reason}×${count}`)
+      .join('、') || '—'
+  );
+}
+
+function closeTable(rows) {
+  if (!rows.some(hasCloseEvidence)) return [];
+  const meaningful = rows.some((row) => {
+    const evidence = closeEvidenceOf(row);
+    return (evidence.attempts?.length ?? 0) > 0 || (evidence.calls !== null && evidence.calls > 0);
+  });
+  if (!meaningful) return [];
+  const sorted = [...rows].sort(
+    (a, b) =>
+      sampleKeyOf(a).localeCompare(sampleKeyOf(b)) ||
+      String(a.attemptId ?? '').localeCompare(String(b.attemptId ?? '')),
+  );
+  const byGroup = emptyGroups();
+  for (const row of sorted) byGroup[row.group]?.push(row);
+  const lines = [
+    '### 收尾调用与请求计量',
+    '',
+    '模型请求取 `usage.requests`，收尾模型请求取 `finish` 阶段。close 工具请求取 `workflow.closeCalls`。重复请求按每个样本 max(0, closeCalls−1) 求和。成功列按 是/否/未知 计数，缺少逐次明细时保留未知。',
+    '',
+    '| 组 | 样本 | 模型请求 | 收尾模型请求 | close 工具请求(closeCalls) | 重复请求 | closeSucceeded | firstCloseSucceeded | 失败原因 | 逐次明细(阶段/结果/原因) |',
+    '|---|---:|---:|---:|---:|---:|---|---|---|---|',
+  ];
+  for (const group of GROUPS) {
+    const groupRows = byGroup[group];
+    if (!groupRows.length) {
+      lines.push(`| ${group} | 0 | — | — | — | — | — | — | — | — |`);
+      continue;
+    }
+    const modelRequests = sumKnown(groupRows, (row) => row.usage?.requests);
+    const finishRequests = sumKnown(groupRows, finishRequestsOf);
+    const closeCalls = sumKnown(groupRows, (row) => closeEvidenceOf(row).calls);
+    const repeats = sumKnown(groupRows, repeatRequestsOf);
+    const details = groupRows.some((row) => (closeEvidenceOf(row).attempts?.length ?? 0) > 0)
+      ? groupRows
+          .map((row, index) => {
+            const text = closeAttemptText(row) ?? '未知';
+            return groupRows.length > 1 ? `样本${index + 1}：${text}` : text;
+          })
+          .join('；')
+      : '未知';
+    lines.push(
+      `| ${group} | ${groupRows.length} | ${fmt(modelRequests)} | ${fmt(finishRequests)} | ${fmt(
+        closeCalls,
+      )} | ${fmt(
+        repeats,
+      )} | ${booleanCounts(groupRows, 'succeeded')} | ${booleanCounts(groupRows, 'first')} | ${closeFailureReasons(
+        groupRows,
+      )} | ${cell(details)} |`,
     );
   }
   return [...lines, ''];
@@ -444,12 +645,18 @@ function pairTable(pairs) {
 
 function baselineSection(rows, baselineRows) {
   const lines = ['## 跨版本复测', ''];
+  const currentProtocols = new Set(rows.map((row) => row.protocol));
+  const baseProtocols = new Set(baselineRows.map((row) => row.protocol));
+  if (new Set([...currentProtocols, ...baseProtocols]).size !== 1) {
+    lines.push('- 当前与基线协议不同或混用，不计算跨协议差值。');
+    return lines;
+  }
   const versionOf = (rowsOfKey) =>
     [...new Set(rowsOfKey.map((row) => `${row.revision ?? '?'}/${row.buildHash ?? '?'}`))].sort().join('、');
   const indexByKey = (input) => {
     const map = new Map();
     for (const row of input) {
-      const key = pairKeyOf(row);
+      const key = protocolPairKeyOf(row);
       if (!map.has(key)) map.set(key, []);
       map.get(key).push(row);
     }
@@ -457,6 +664,10 @@ function baselineSection(rows, baselineRows) {
   };
   const currentByKey = indexByKey(rows);
   const baseByKey = indexByKey(baselineRows);
+  const displayKey = (key) => {
+    const sample = currentByKey.get(key)?.[0] ?? baseByKey.get(key)?.[0];
+    return sample ? pairKeyOf(sample) : key;
+  };
   const currentKeys = new Set(currentByKey.keys());
   const baseKeys = new Set(baseByKey.keys());
   const common = [...currentKeys].filter((key) => baseKeys.has(key));
@@ -466,8 +677,11 @@ function baselineSection(rows, baselineRows) {
     `- 跨版本配对键（configHash+host+mode+task+round+seed，允许 revision/buildHash 变化）：共同 ${common.length}，仅当前 ${missingBase.length}，仅基线 ${missingCurrent.length}。`,
   );
   if (missingCurrent.length)
-    lines.push(`- 基线有而当前缺失：${missingCurrent.sort().join('、')}；不计算差值。`);
-  if (missingBase.length) lines.push(`- 当前有而基线缺失：${missingBase.sort().join('、')}；不计算差值。`);
+    lines.push(
+      `- 基线有而当前缺失：${missingCurrent.map(displayKey).sort().join('、')}；不计算差值。`,
+    );
+  if (missingBase.length)
+    lines.push(`- 当前有而基线缺失：${missingBase.map(displayKey).sort().join('、')}；不计算差值。`);
   if (!common.length) {
     lines.push('- 无相同 configHash 的共同配对，不计算跨版本差值。');
     return lines;
@@ -487,20 +701,21 @@ function baselineSection(rows, baselineRows) {
     '|---|---|---|---:|---:|---:|',
   ];
 
-  for (const key of common.sort()) {
+  for (const key of common.sort((a, b) => displayKey(a).localeCompare(displayKey(b)))) {
     const currentRows = currentByKey.get(key);
     const baseRows = baseByKey.get(key);
+    const label = displayKey(key);
     if (!comparable(currentRows) || !comparable(baseRows) ||
         new Set([...currentRows, ...baseRows].map((r) => r.protocol)).size !== 1) {
-      regressions.push(`- ${cell(key)} 运行、协议或配置身份不完整或混用，跨版本差值不可比。`);
+      regressions.push(`- ${cell(label)} 运行、协议或配置身份不完整或混用，跨版本差值不可比。`);
       continue;
     }
     if ([currentRows, baseRows].some((rs) => new Set(rs.map(layerOf)).size > 1)) {
-      regressions.push(`- ${key} 含多个版本，跳过不明确的比较。`);
+      regressions.push(`- ${cell(label)} 含多个版本，跳过不明确的比较。`);
       continue;
     }
     if ([currentRows, baseRows].some((rs) => new Set(rs.map((r) => r.group)).size !== rs.length)) {
-      regressions.push(`- ${cell(key)} 同组重复，跨版本差值不可比。`);
+      regressions.push(`- ${cell(label)} 同组重复，跨版本差值不可比。`);
       continue;
     }
     const currentSums = groupSummaries(currentRows);
@@ -521,7 +736,7 @@ function baselineSection(rows, baselineRows) {
           const prior = delta(base, baseSums['00'], metric.key);
           const change = now === null || prior === null ? '不可比' : fmtSigned(now - prior, metric.unit);
           relative.push(
-            `| ${cell(key)} | ${group} | ${metric.label} | ${fmtSigned(now, metric.unit)} | ${fmtSigned(
+            `| ${cell(label)} | ${group} | ${metric.label} | ${fmtSigned(now, metric.unit)} | ${fmtSigned(
               prior,
               metric.unit,
             )} | ${change} |`,
@@ -538,14 +753,14 @@ function baselineSection(rows, baselineRows) {
           );
       }
       if (!missing.length && flags.length)
-        regressions.push(`- ${versions} ${key} 组 ${group}：${flags.join('、')}`);
+        regressions.push(`- ${versions} ${cell(label)} 组 ${group}：${flags.join('、')}`);
       const cells = COMPARE_METRICS.flatMap((metric) => [
         fmt(cur[metric.key]),
         fmt(base[metric.key]),
         missing.length ? '不可比' : fmtSigned(delta(cur, base, metric.key), metric.unit),
       ]);
       lines.push(
-        `| ${cell(key)} | ${versions.split(' → ')[0]} | ${versions.split(' → ')[1]} | ${group} | ${cells.join(
+        `| ${cell(label)} | ${versions.split(' → ')[0]} | ${versions.split(' → ')[1]} | ${group} | ${cells.join(
           ' | ',
         )} | ${flags.join('、') || '—'} |`,
       );
@@ -560,12 +775,12 @@ function baselineSection(rows, baselineRows) {
   return lines;
 }
 
-// A pilot combines three different scenarios. Compare matched round budgets only,
-// never infer a host effect or credit a missing close-out as zero cost.
+// A pilot combines three scenarios for the legacy three-task comparison. A
+// two-task protocol 5 run remains per-task and never invents the missing block.
 function pilotBudget(current, base) {
   const blocks = pilot.map((b) => b.join('/'));
   const block = (r) => [r.host, r.mode, r.task].join('/');
-  const select = (rows) => rows.filter((r) => [3, 4].includes(r.protocol) && blocks.includes(block(r)));
+  const select = (rows) => rows.filter((r) => [3, 4, 5].includes(r.protocol) && blocks.includes(block(r)));
   const samples = [select(base), select(current)];
   if (
     samples.some((rows) => !rows.length) ||
@@ -575,8 +790,9 @@ function pilotBudget(current, base) {
   const rounds = [...new Set(samples.flat().map((r) => r.round))].sort((a, b) => a - b);
   const signature = (r) => [r.runId, r.buildHash, r.revision, r.seed, r.model, r.rounds].join('|');
   const lines = ['', '## 三题配对预算', ''];
-  if (new Set(samples.flat().map((r) => r.protocol)).size !== 1 ||
-      samples.some((rows) => !comparable(rows) || new Set(rows.map(signature)).size !== 1))
+  if (new Set(samples.flat().map((r) => r.protocol)).size !== 1)
+    return [...lines, '协议不同或混用，不计算跨版本预算。'];
+  if (samples.some((rows) => !comparable(rows) || new Set(rows.map(signature)).size !== 1))
     return [...lines, '运行或配置身份不完整或混用，不计算跨版本预算。'];
   // Missing the same round on both sides is invisible to a pairwise key comparison.
   if (
@@ -653,13 +869,15 @@ export function report(input, baseline = []) {
   const baseLive = usableRows(attempts(baseline, seen));
   const excluded = (rows ?? []).filter((row) => row && row.kind === 'live' && !VALID_STATUS.has(row.status));
   const offlineCount = (rows ?? []).filter((row) => row?.kind === 'offline').length;
+  const protocols = [...new Set(live.map((row) => row.protocol))];
+  const mixedProtocols = protocols.length > 1;
   const layers = new Map();
   const pairMap = new Map();
   for (const row of live) {
-    const layer = layerOf(row);
+    const layer = mixedProtocols ? `${layerOf(row)} @ 协议${cell(row.protocol)}` : layerOf(row);
     if (!layers.has(layer)) layers.set(layer, []);
     layers.get(layer).push(row);
-    const key = pairKeyOf(row);
+    const key = protocolPairKeyOf(row);
     if (!pairMap.has(key)) pairMap.set(key, new Map());
     const byVersion = pairMap.get(key);
     const version = row.revision + '/' + row.buildHash;
@@ -673,6 +891,10 @@ export function report(input, baseline = []) {
     `- 有效尝试 ${live.length} 条，分层 ${layers.size} 个，配对键 ${pairMap.size} 个；同一分层内汇总多轮，不跨宿主、模式、题目、配置或版本做因果差值。`,
     '- 每成功任务 Token 为有效尝试总 Token 除以成功数；实付与估算分列，已知零调用费可同时为 0，缺失价格或子用量标未知/不完整。',
   ];
+  if (protocols.some((protocol) => protocol !== undefined))
+    headlines.push(
+      `- 测量协议：${protocols.map((protocol) => cell(protocol ?? '未知')).join('、')}；不同协议不计算差值。`,
+    );
   if (offlineCount) headlines.push(`- 已排除离线自测 ${offlineCount} 条。`);
   if (excluded.length)
     headlines.push(
@@ -684,21 +906,24 @@ export function report(input, baseline = []) {
   const incompletePairs = [];
   const mixedPairs = [];
   const repeatedPairs = [];
-  for (const [key, byVersion] of pairMap) {
-    if (!comparable([...byVersion.values()].flat())) {
-      headlines.push(`- ${cell(key)} 运行或配置身份不完整或混用，不做配对差值。`);
+  for (const byVersion of pairMap.values()) {
+    const pairRows = [...byVersion.values()].flat();
+    const key = pairKeyOf(pairRows[0]);
+    const label = mixedProtocols ? `${key} @ 协议${cell(pairRows[0]?.protocol)}` : key;
+    if (!comparable(pairRows)) {
+      headlines.push(`- ${cell(label)} 运行或配置身份不完整或混用，不做配对差值。`);
       continue;
     }
     if (byVersion.size > 1) {
-      mixedPairs.push({ key });
+      mixedPairs.push({ key: label });
       continue;
     }
-    for (const [version, pairRows] of byVersion) {
-      const groupsInPair = new Set(pairRows.map((row) => row.group));
+    for (const [version, versionRows] of byVersion) {
+      const groupsInPair = new Set(versionRows.map((row) => row.group));
       const missing = GROUPS.filter((group) => !groupsInPair.has(group));
-      if (groupsInPair.size !== pairRows.length) repeatedPairs.push(key);
-      else if (missing.length) incompletePairs.push({ key: `${key} @ ${version}`, missing });
-      else completePairs.push({ key: `${key} @ ${version}`, rows: pairRows });
+      if (groupsInPair.size !== versionRows.length) repeatedPairs.push(label);
+      else if (missing.length) incompletePairs.push({ key: `${label} @ ${version}`, missing });
+      else completePairs.push({ key: `${label} @ ${version}`, rows: versionRows });
     }
   }
   const matched = new Set(completePairs.flatMap((pair) => pair.rows));
@@ -713,6 +938,7 @@ export function report(input, baseline = []) {
       '',
       ...groupTable(sums),
       '',
+      ...closeTable(layerRows),
       ...diagnosticTable(layerRows),
       ...(layerRows.some((row) => diagnosticsOf(row)) ? [''] : []),
       ...(layerRows.some((row) => matched.has(row))
@@ -730,7 +956,7 @@ export function report(input, baseline = []) {
       lines.push(
         '### 阶段与角色',
         '',
-        '| 组 | 轮次 | 阶段 | 毫秒 | 请求 | 输入 | 其中缓存 | 未缓存 | 输出 | 总 Token | 估算美元 | 角色用量 |',
+        '| 组 | 轮次 | 阶段 | 毫秒 | 模型请求 | 输入 | 其中缓存 | 未缓存 | 输出 | 总 Token | 估算美元 | 角色用量 |',
         '|---|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---|',
       );
       for (const row of layerRows)

@@ -18,8 +18,8 @@ Show the PRD and get approval before nonllis_task start. Approval covers necessa
 [workflow-state:in_progress]
 Implementation allowed. Load nonllis-before-dev and nonllis-check. Work directly. Only raise tiers. For `large` verify each ≤45-minute Plan slice.
 For every tier, review every diff line and new file yourself, run full checks, fix defects and retest. Record the self-check in the journal after archive. Block commits until checks pass.
-Squash `wip:` checkpoints before merge. Never amend or push. After checks pass run nonllis-update-spec. Default to one work commit, split by logical change or add fixes as needed. Include `Task: <name>` in each body. Get approval for scope changes. Use absolute code roots. If asked to defer, stop before commit, archive and journal. Otherwise merge worktrees in main (nonllis_worktree merge or git merge --no-ff).
-Then call `nonllis_task` `action: "close"` once in main with `name`, `summary`, `tests` and `review` (see `/nonllis-finish`). It archives, logs and commits only close-out files. Retry on interruption; on conflict stop and report completed steps.
+Squash `wip:` checkpoints before merge. Never amend or push. After checks pass run nonllis-update-spec. Include task files in one work commit by default, split by logical change or add fixes as needed. Include `Task: <name>` in each body. Get approval for scope changes. Use absolute code roots. If asked to defer, stop before commit, archive and journal. Otherwise merge worktrees in main (nonllis_worktree merge or git merge --no-ff).
+Check clean task paths and full work OIDs (%H). Then call `nonllis_task` `action: "close"` once in main with `name`, `summary`, `tests` and `review` (see `/nonllis-finish`). It archives, logs and commits only close-out files. Retry on interruption; on conflict stop and report completed steps.
 [/workflow-state:in_progress]
 
 [workflow-state:review_pending]

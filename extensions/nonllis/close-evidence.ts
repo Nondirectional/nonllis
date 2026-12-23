@@ -48,54 +48,68 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function text(value: unknown, label: string): string {
-  if (typeof value !== "string" || value.trim() === "") fail(`${label} must be a non-empty string.`);
-  return value.trim();
-}
-
-function strings(value: unknown, label: string, nonEmpty: boolean): string[] {
-  if (!Array.isArray(value)) fail(`${label} must be an array of strings.`);
-  const items = value.map((entry, index) => text(entry, `${label}[${index}]`));
-  if (nonEmpty && items.length === 0) fail(`${label} must not be empty.`);
-  return items;
-}
-
 /** 测试文件判据；`.nonllis/spec/` 是项目规范文档，不算测试覆盖。 */
 function isTestFile(file: string): boolean {
   if (file.startsWith(".nonllis/")) return false;
   return /(^|\/)(test|tests|spec|specs)\//.test(file) || /\.(test|spec)\.[^/]+$/.test(file);
 }
 
-/** 校验 close 入参并返回规范化副本；允许透传 `action: "close"`，独立评审必须有 source。 */
+/** 收集互不依赖的字段错误。未通过校验的值只用于诊断，绝不补默认通过结论。 */
 export function validateCloseInput(params: Record<string, unknown>): CloseInput {
   if (!isRecord(params)) fail("close params must be an object.");
+  const errors: string[] = [];
   const allowed = new Set(["action", "name", "summary", "tests", "review", "decisions", "next"]);
-  if (Object.keys(params).some(key => !allowed.has(key))) fail("Unexpected close parameter.");
-  if (params.action !== undefined && params.action !== "close") fail(`unexpected action for close: ${String(params.action)}`);
+  if (Object.keys(params).some(key => !allowed.has(key))) errors.push("Unexpected close parameter.");
+  if (params.action !== undefined && params.action !== "close") errors.push("Unexpected action for close.");
+
+  function text(value: unknown, label: string) {
+    if (typeof value === "string" && value.trim()) return value.trim();
+    errors.push(`${label} must be a non-empty string.`);
+    return "";
+  }
+  function strings(value: unknown, label: string, required = false) {
+    if (!Array.isArray(value)) {
+      errors.push(`${label} must be an array of strings.`);
+      return [];
+    }
+    if (required && !value.length) errors.push(`${label} must not be empty.`);
+    return Array.from(value, (entry, index) => text(entry, `${label}[${index}]`));
+  }
+
   const name = text(params.name, "name");
   const summary = text(params.summary, "summary");
   const tests = strings(params.tests, "tests", true);
-  if (tests.some(value => !hasDetail(value) || !passed(value))) {
-    fail('Each test must include a check and a passing result, e.g. "npm test passed".');
+  const invalid = tests.flatMap((value, index) => !hasDetail(value) || !passed(value) ? [index] : []);
+  if (invalid.length) errors.push(`Each test must name a check and its passing result. Check tests indices ${invalid.join(", ")} (e.g. "npm test passed").`);
+  const decisions = params.decisions === undefined ? undefined : strings(params.decisions, "decisions");
+  const next = params.next === undefined ? undefined : strings(params.next, "next");
+  if (!isRecord(params.review)) {
+    fail([...errors, "review must be an object with kind, outcome, conclusion, commits and (if independent) source."].join("\n"));
   }
-  const decisions = params.decisions === undefined ? undefined : strings(params.decisions, "decisions", false);
-  const next = params.next === undefined ? undefined : strings(params.next, "next", false);
-  if (!isRecord(params.review)) fail("review must be an object.");
-  const review = params.review;
-  if (review.kind !== "independent" && review.kind !== "self") fail("review.kind must be \"independent\" or \"self\".");
-  if (review.outcome !== "passed") fail("review.outcome must be \"passed\".");
-  const conclusion = text(review.conclusion, "review.conclusion");
-  const source = review.source === undefined ? undefined : text(review.source, "review.source");
-  if (review.kind === "independent" && (!source || EMPTY_SOURCE.test(source))) fail("independent review requires review.source.");
-  const commits = strings(review.commits, "review.commits", true);
-  for (const oid of commits) {
-    if (!FULL_OID_RE.test(oid)) fail(`review.commits contains an incomplete OID: ${oid}`);
+  const { kind, outcome } = params.review;
+  if (kind !== "independent" && kind !== "self") errors.push('review.kind must be "independent" or "self".');
+  if (outcome !== "passed") errors.push('review.outcome must be "passed". Stop until the review passes.');
+  const conclusion = text(params.review.conclusion, "review.conclusion");
+  const problem = conclusion && conclusionProblem(conclusion);
+  if (problem) errors.push(problem);
+  const source = params.review.source === undefined ? undefined : text(params.review.source, "review.source");
+  if (kind === "independent" && (!source || EMPTY_SOURCE.test(source))) errors.push("independent review requires review.source (thread or report ID).");
+  const commits = strings(params.review.commits, "review.commits", true);
+  if (commits.some(oid => !FULL_OID_RE.test(oid))) {
+    errors.push("review.commits contains an incomplete OID. Use git show -s --format=%H <OID> for each reviewed work commit.");
   }
-  if (new Set(commits.map((oid) => oid.toLowerCase())).size !== commits.length) {
-    fail("review.commits contains a duplicate OID.");
+  if (new Set(commits.map(oid => oid.toLowerCase())).size !== commits.length) {
+    errors.push("review.commits contains a duplicate OID.");
   }
+  if (errors.length || (kind !== "independent" && kind !== "self") || outcome !== "passed") fail(errors.join("\n"));
   return { name, summary, tests, ...(decisions ? { decisions } : {}), ...(next ? { next } : {}),
-    review: { kind: review.kind, outcome: "passed", ...(source ? { source } : {}), conclusion, commits } };
+    review: { kind, outcome, ...(source ? { source } : {}), conclusion, commits } };
+}
+
+function conclusionProblem(conclusion: string): string | undefined {
+  if (!hasDetail(conclusion)) return "review.conclusion must be a substantive description, not just DONE or passed.";
+  if (LAUNCH.test(conclusion) || !passed(conclusion) || /\b(?:wip|todo)\b/i.test(conclusion))
+    return "review.conclusion must describe the verified scope and a passing result.";
 }
 
 /** 执行 git 命令，失败或异常一律抛 Error（close 的证据核实不降级）。 */
@@ -243,9 +257,8 @@ export async function verifyEvidence(
   }
   if (seen.size !== supplied.size) fail("review.commits must match the verified work commits exactly.");
 
-  const conclusion = input.review.conclusion.trim();
-  if (!hasDetail(conclusion)) fail("review.conclusion must be a substantive description, not just DONE or passed.");
-  if (LAUNCH.test(conclusion) || !passed(conclusion) || /\b(?:wip|todo)\b/i.test(conclusion)) fail("review.conclusion must describe the verified scope and a passing result.");
+  const problem = conclusionProblem(input.review.conclusion.trim());
+  if (problem) fail(problem);
   const source = input.review.source?.trim();
   if (input.review.kind === "independent" && !source) fail("independent review requires a traceable review.source.");
   if (mode === "off" && input.review.kind !== "self") fail("delegation is off; self-check evidence is required for every tier.");

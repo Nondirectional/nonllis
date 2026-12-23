@@ -14,6 +14,7 @@ import { pathToFileURL } from 'node:url';
 import { box, root } from './box.mjs';
 import { getCase } from './cases.mjs';
 import { prepare, session } from './hosts.mjs';
+import { closeSummary } from './close-observer.mjs';
 import { provider } from './provider.mjs';
 import { freeModel, jobUsage, requestSizes } from './meter.mjs';
 import { phases, seed } from './phases.mjs';
@@ -84,6 +85,10 @@ async function runAttempt(job, checkpoint) {
     row.dispatch = p.dispatch;
     row.observed = p.observed;
     row.actions = p.actions;
+    // Timeout and interruption still retain the sanitized calls. A completed
+    // phase owns the stronger verdict based on the actual commit.
+    if (p.closeAttempts.length && row.workflow?.closeSucceeded === undefined)
+      row.workflow = { closeCalls: p.closeAttempts.length, ...closeSummary(p) };
   };
   try {
     const args = prepare(b, job, c.files, seed(job, c));

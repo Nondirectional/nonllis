@@ -29,7 +29,10 @@ export function createServer(host: Host) {
       const { name, arguments: args = {} } = params;
       const tool = tools.find((item) => item.name === name);
       if (!tool || !Value.Check(tool.inputSchema as TSchema, args)) {
-        throw new Error(`Unknown tool or invalid arguments for ${name}. Check the input schema.`);
+        const hint = name === "nonllis_task" && args.action === "close"
+          ? " Use name, summary, tests[] and review {kind, outcome, conclusion, commits[], source if independent}. No top-level commits."
+          : " Check the input schema.";
+        throw new Error(`Unknown tool or invalid arguments for ${name}.${hint}`);
       }
       const turn = mcpTurn(params._meta);
       const bound = await bind(host.cwd, turn.key, host.env);

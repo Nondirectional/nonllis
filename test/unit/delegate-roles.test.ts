@@ -31,10 +31,16 @@ it("主会话指引覆盖两个宿主的全部角色，角色前缀之外使用�
     expect(codex).toContain("acp_" + role);
   }
   expect(codex.replaceAll("acp_", "")).toBe(pi);
+  expect(dispatchPolicy.match(/主会话调度/g)).toHaveLength(1);
   expect(dispatchPolicy).toMatch(/简单问答.*小改.*直接完成/);
   expect(dispatchPolicy).toMatch(/交接和复核开销.*降低总成本.*只有一项.*主动派发/);
   expect(dispatchPolicy).toContain("结论冲突");
   expect(dispatchPolicy).toContain("必需评审未通过");
+  expect(dispatchPolicy).toContain("同一已验证变更只交接一次范围、改动和结果");
+  expect(dispatchPolicy).toContain("主会话只补证据缺口");
+  expect(dispatchPolicy).toContain("仅范围、改动、依赖和证据均未变时复用通过结论");
+  expect(dispatchPolicy).toContain("变化或失效须复验并以新上下文复审");
+  expect(dispatchPolicy).toContain("验证后独立评审");
 });
 
 // 两端可能同时取到错误的角色正文，单测同源性无法发现角色互换。

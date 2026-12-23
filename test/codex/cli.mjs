@@ -163,8 +163,10 @@ async function check() {
       const oid = git("rev-parse", "HEAD");
       git("commit", "--allow-empty", "-qm", `follow-up\n\nTask: ${name}`);
       const fix = git("rev-parse", "HEAD");
-      const review = { kind: "independent", outcome: "passed", source: "codex-fixture-review-thread",
-        conclusion: "逐行核对 CLI 归档、工作提交归属、journal 与索引，评审通过", commits: [oid, fix] };
+      // 独立评审样例仅模拟合规证据，不证明真实评审者或真人身份；本地回环夹具不调用网关。
+      const review = { kind: "independent", outcome: "passed",
+        source: "fixture: simulated independent review (not a real reviewer identity)",
+        conclusion: "逐行核对 CLI 归档、工作提交归属、journal 与索引，模拟独立评审通过", commits: [oid, fix] };
       const last = await turn([task("close", { name, summary: "CLI fixture complete", tests: ["npm run test:codex passed"], review })], { resume: a.id });
       assert.match(last.state, /Status: in_progress/);
       assert(!last.state.includes("acp_delegate"));
@@ -196,6 +198,7 @@ async function check() {
       const journal = text(join(base, "workspace/non/journal-1.md"));
       assert.match(journal, /CLI fixture complete/);
       assert(journal.includes(oid) && journal.includes(fix));
+      assert(journal.includes("simulated independent review"));
       assert(!existsSync(join(base, "tasks", name)));
       assert.match((await turn([], { resume: closed.id })).state, /Status: no_task/);
       const override = join(base, "workflow.local.md");
@@ -203,6 +206,60 @@ async function check() {
       assert.match((await turn([], { resume: a.id })).state, /Project-specific fixture instruction/);
       rmSync(override);
       console.log("✓ real temporary Git commits, archive, journal, cleared session and project overrides");
+      // 自检样例：普通档位单层改动带新增测试，开启派发时证据齐备即可一次 close 成功。
+      const selfCreated = await turn([task("create", { title: "CLI self-check", slug: "cli-self-check", tier: "normal" })]);
+      const selfName = readdirSync(join(base, "tasks")).find((file) => file.endsWith("-cli-self-check"));
+      assert(selfName);
+      writeFileSync(join(base, "tasks", selfName, "prd.md"),
+        "## Goal\n\nVerify self-check close\n\n## Requirements\n\n- Run the fixture\n\n## Acceptance Criteria\n\n- [ ] Successful self-check close\n");
+      await turn([task("start", { name: selfName })], { resume: selfCreated.id });
+      mkdirSync(join(cwd, "src"), { recursive: true });
+      writeFileSync(join(cwd, "src/self-check.ts"), "export const selfCheck = true;\n");
+      writeFileSync(join(cwd, "src/self-check.test.ts"), "import { selfCheck } from \"./self-check.ts\";\nif (!selfCheck) throw new Error(\"self-check failed\");\n");
+      git("add", "--", `.nonllis/tasks/${selfName}`, "src/self-check.ts", "src/self-check.test.ts");
+      git("commit", "-qm", `feat: self-check fixture\n\nTask: ${selfName}`);
+      const selfOid = git("rev-parse", "HEAD");
+      const selfClose = await turn([task("close", {
+        name: selfName,
+        summary: "CLI self-check fixture complete",
+        tests: ["npm run test:codex passed"],
+        review: {
+          kind: "self",
+          outcome: "passed",
+          conclusion: "逐行自检 CLI 临时仓改动与测试覆盖，执行全量校验，逐项核对通过，无遗留问题",
+          commits: [selfOid],
+        },
+      })], { resume: selfCreated.id });
+      assert.match(selfClose.state, /Status: in_progress/);
+      assert(selfClose.state.includes("Active task: .nonllis/tasks/" + selfName));
+      assert.match(selfClose.state, /Dispatch paths:/);
+      assert.match(selfClose.state, /acp_reviewer/);
+      assert.equal(requests.length, 2);
+      const selfOutput = requests.at(-1).input.filter((item) => item.type === "function_call_output")
+        .map((item) => JSON.stringify(item.output)).join("\n");
+      assert.match(selfOutput, new RegExp(`Closed ${selfName}`));
+      assert.match(selfOutput, /Work commits: 1/);
+      assert(selfOutput.includes(selfOid), selfOutput);
+      const selfCloseOid = /Close-out: ([0-9a-f]{40})/.exec(selfOutput)?.[1];
+      assert(selfCloseOid, selfOutput);
+      const selfSession = Number(/Session: (\d+)/.exec(selfOutput)?.[1]);
+      assert.equal(selfSession, 2);
+      const selfMonth = git("log", "-1", "--format=%cd", "--date=short", selfCloseOid).slice(0, 7);
+      const selfCloseFiles = git("show", "--pretty=format:", "--name-only", selfCloseOid).split("\n").filter(Boolean).sort();
+      assert.deepEqual(selfCloseFiles, [
+        `.nonllis/tasks/archive/${selfMonth}/${selfName}/prd.md`,
+        `.nonllis/tasks/archive/${selfMonth}/${selfName}/task.json`,
+        ".nonllis/workspace/non/index.md",
+        ".nonllis/workspace/non/journal-1.md",
+      ].sort());
+      assert(!existsSync(join(base, "tasks", selfName)));
+      const selfJournal = text(join(base, "workspace/non/journal-1.md"));
+      assert.match(selfJournal, /CLI self-check fixture complete/);
+      assert.equal((selfJournal.match(/## Session 2:/g) ?? []).length, 1);
+      assert(selfJournal.includes(selfOid));
+      assert.match(selfJournal, /逐行自检/);
+      assert.match((await turn([], { resume: selfCreated.id })).state, /Status: no_task/);
+      console.log("✓ Codex 自检样例一次 close 成功，归档、journal、索引与提交归属一致");
       // 默认或显式构建的自定义变量都必须同时传到两个进程，不能仅观察 Hook 的摘要。
       const lineKey = transport.mcpServers.nonllis.env_vars.includes("CUSTOMER_LINE") ? "CUSTOMER_LINE" : "NONLLIS_LINE";
       env[lineKey] = "qa";

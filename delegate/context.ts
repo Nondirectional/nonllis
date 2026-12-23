@@ -60,7 +60,7 @@ export function readDelegateContext(ws: Workspace): DelegateContext | { warning:
   return { task, dir: active.dir, root, repos, line, worktreePath };
 }
 
-/** 只给路径与待补充的本次派发字段。长路径不能截断后当作可用的写入目标。 */
+/** 只给路径与任务特有约束；共享派发规则归 guidance，避免同轮重复。 */
 export function renderDelegateContext(ctx: DelegateContext): string {
   const { task, dir, root, repos, line } = ctx;
   const design = join(dir, "design.md");
@@ -80,9 +80,8 @@ export function renderDelegateContext(ctx: DelegateContext): string {
   if (lines.some(text => /[\x00-\x1f\u2028\u2029]/.test(text)) || lines.join("\n").length > 1800) {
     return "Dispatch paths unsafe or too long. Verify absolute paths before delegation.";
   }
-  lines.push(task.status === "planning"
-    ? "Planning: read-only delegation only. Main saves research/."
-    : "Default read-only. Worker: exclusive writable files. Review: boundaries, changed files and check commands/results.");
-  lines.push("Include goal and checks. No nested dispatch, lifecycle or git writes.");
+  if (task.status === "planning") {
+    lines.push("Planning: read-only delegation only. Main saves research/.");
+  }
   return lines.join("\n");
 }

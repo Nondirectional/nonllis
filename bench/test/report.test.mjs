@@ -736,3 +736,331 @@ test('missing usage and dispatch never read as zero or comparable, invalid cache
   assert.doesNotMatch(md, /未发现通过率、Token 或耗时退化/);
   assert.match(section(md, '## 单次运行明细'), /未知 \| 未知\/未知\/未知/);
 });
+
+test('protocol 5 close detail separates model and tool requests and preserves ordered enums', () => {
+  const base = makeRow();
+  const row = makeRow({
+    protocol: 5,
+    host: 'pi',
+    mode: 'full',
+    task: 'feature',
+    group: '11',
+    usage: { ...base.usage, requests: 6 },
+    phases: [
+      { phase: 'plan', usage: { requests: 2 } },
+      { phase: 'execute', usage: { requests: 4 } },
+    ],
+    workflow: {
+      closeCalls: 3,
+      closeSucceeded: true,
+      firstCloseSucceeded: false,
+      closeAttempts: [
+        { phase: 'finish', result: 'rejected', reason: 'arguments' },
+        { phase: 'finish', result: 'unknown', reason: 'unknown' },
+        { phase: 'finish', result: 'success', reason: 'none' },
+      ],
+    },
+  });
+  const md = report([row]);
+  const table = section(md, '### 收尾调用与请求计量');
+  assert.match(table, /模型请求取 `usage\.requests`，收尾模型请求取 `finish` 阶段/);
+  assert.match(table, /close 工具请求取 `workflow\.closeCalls`/);
+  assert.match(
+    table,
+    /\| 11 \| 1 \| 6 \| 未知 \| 3 \| 2 \| 是1\/否0\/未知0 \| 是0\/否1\/未知0 \| arguments×1 \| 1:finish\/rejected\/arguments → 2:finish\/unknown\/unknown → 3:finish\/success\/none \|/,
+  );
+  assert.doesNotMatch(table, /unknown×1/);
+  assert.match(
+    report([
+      {
+        ...row,
+        phases: [{ phase: 'finish', usage: { requests: 5 } }],
+      },
+    ]),
+    /\| 11 \| 1 \| 6 \| 5 \| 3 \| 2 \|/,
+  );
+});
+
+test('close table skips zero-close fix and read-only layers and keeps legacy details unknown', () => {
+  const zero = {
+    closeCalls: 0,
+    closeSucceeded: null,
+    firstCloseSucceeded: null,
+    closeAttempts: [],
+  };
+  for (const task of ['fix', 'trace'])
+    assert.doesNotMatch(
+      report([makeRow({ protocol: 5, task, workflow: zero })]),
+      /收尾调用与请求计量/,
+    );
+  assert.doesNotMatch(
+    report([makeRow({ protocol: 4, task: 'fix', workflow: { closeCalls: 0, closeSucceeded: null } })]),
+    /收尾调用与请求计量/,
+  );
+  for (const protocol of [3, 4]) {
+    const legacy = makeRow({
+      protocol,
+      workflow: { closeCalls: 2, closeSucceeded: true },
+    });
+    const legacyTable = section(report([legacy]), '### 收尾调用与请求计量');
+    assert.match(
+      legacyTable.split('\n').find((line) => line.startsWith('| 00 ')),
+      /\| 2 \| 1 \| 是1\/否0\/未知0 \| 未知 \| 未知 \| 未知 \|/,
+    );
+  }
+  const mixed = report([
+    makeRow({ protocol: 5, host: 'pi', mode: 'full', task: 'feature', group: '00', workflow: zero }),
+    makeRow({
+      protocol: 5,
+      host: 'pi',
+      mode: 'full',
+      task: 'feature',
+      group: '11',
+      workflow: {
+        closeCalls: 1,
+        closeSucceeded: true,
+        firstCloseSucceeded: true,
+        closeAttempts: [{ phase: 'finish', result: 'success', reason: 'none' }],
+      },
+    }),
+  ]);
+  assert.match(section(mixed, '### 收尾调用与请求计量'), /\| 00 \| 1 \|/);
+});
+
+test('repeat requests sum max(0, calls-1) per sample and stay unknown without calls', () => {
+  const attempts = (count) => [
+    ...Array.from({ length: count - 1 }, () => ({
+      phase: 'finish',
+      result: 'rejected',
+      reason: 'arguments',
+    })),
+    { phase: 'finish', result: 'success', reason: 'none' },
+  ];
+  const row = (closeCalls) =>
+    makeRow({
+      protocol: 5,
+      host: 'pi',
+      mode: 'full',
+      task: 'feature',
+      group: '11',
+      workflow: {
+        closeCalls,
+        closeSucceeded: true,
+        firstCloseSucceeded: false,
+        closeAttempts: attempts(closeCalls),
+      },
+    });
+  const table = section(report([row(4), row(2)]), '### 收尾调用与请求计量');
+  assert.match(table, /\| 11 \| 2 \| 4 \| 未知 \| 6 \| 4 \| 是2\/否0\/未知0 \|/);
+
+  const noCalls = makeRow({
+    protocol: 5,
+    host: 'pi',
+    mode: 'full',
+    task: 'feature',
+    workflow: {
+      closeSucceeded: true,
+      firstCloseSucceeded: true,
+      closeAttempts: [{ phase: 'finish', result: 'success', reason: 'none' }],
+    },
+  });
+  assert.match(
+    section(report([noCalls]), '### 收尾调用与请求计量'),
+    /\| 00 \| 1 \| 2 \| 未知 \| 未知 \| 未知 \| 是1\/否0\/未知0 \|/,
+  );
+});
+
+test('protocol 5 close details reject count, attempt and success receipt contradictions', () => {
+  const valid = () =>
+    makeRow({
+      protocol: 5,
+      host: 'pi',
+      mode: 'full',
+      task: 'feature',
+      group: '11',
+      workflow: {
+        closeCalls: 2,
+        closeSucceeded: true,
+        firstCloseSucceeded: false,
+        closeAttempts: [
+          { phase: 'finish', result: 'rejected', reason: 'arguments' },
+          { phase: 'finish', result: 'success', reason: 'none' },
+        ],
+      },
+    });
+  const contradictions = [
+    (row) => ({ ...row, workflow: { ...row.workflow, closeCalls: 3 } }),
+    (row) => ({
+      ...row,
+      workflow: {
+        ...row.workflow,
+        closeAttempts: [{ phase: 'finish', result: 'rejected', reason: 'arguments' }],
+      },
+    }),
+    (row) => ({
+      ...row,
+      workflow: {
+        ...row.workflow,
+        closeSucceeded: true,
+        closeAttempts: [
+          { phase: 'finish', result: 'rejected', reason: 'arguments' },
+          { phase: 'finish', result: 'rejected', reason: 'tests' },
+        ],
+      },
+    }),
+    (row) => ({ ...row, workflow: { ...row.workflow, firstCloseSucceeded: true } }),
+    (row) => ({ ...row, workflow: { ...row.workflow, firstCloseSucceeded: null } }),
+    (row) => ({
+      ...row,
+      workflow: {
+        ...row.workflow,
+        closeCalls: 1,
+        closeSucceeded: false,
+        firstCloseSucceeded: true,
+        closeAttempts: [{ phase: 'finish', result: 'success', reason: 'none' }],
+      },
+    }),
+    (row) => ({ ...row, workflow: { ...row.workflow, finishJournal: false } }),
+    (row) => ({ ...row, workflow: { ...row.workflow, earlyClose: true } }),
+  ];
+  for (const closeAttempts of [undefined, [{ phase: 'finish', result: 'success', reason: 'none' }]]) {
+    for (const firstCloseSucceeded of [true, false]) {
+      const workflow = { closeCalls: 1, closeAttempts, firstCloseSucceeded, closeSucceeded: !firstCloseSucceeded };
+      assert.throws(() => report([{ ...valid(), workflow }]), /Unsupported benchmark close evidence/);
+    }
+  }
+  for (const mutate of contradictions)
+    assert.throws(() => report([mutate(valid())]), /Unsupported benchmark close evidence/);
+
+  const interrupted = makeRow({
+    protocol: 5,
+    status: 'interrupted',
+    reason: 'unfinished-attempt',
+    workflow: {
+      closeCalls: 1,
+      closeSucceeded: null,
+      firstCloseSucceeded: null,
+      closeAttempts: [{ phase: 'finish', result: 'success', reason: 'none' }],
+    },
+  });
+  for (const status of ['invalid', 'error', 'interrupted'])
+    assert.match(report([{ ...interrupted, status }]), /已排除无效状态 1 条/);
+  const md = report([interrupted]);
+  assert.match(md, /已排除无效状态 1 条：interrupted/);
+  assert.doesNotMatch(md, /收尾调用与请求计量/);
+});
+
+test('protocol 5 reports strict status independently from close outcome', () => {
+  const failedWithClose = makeRow({
+    protocol: 5,
+    host: 'pi',
+    mode: 'full',
+    task: 'feature',
+    group: '11',
+    status: 'fail',
+    workflow: {
+      closeCalls: 1,
+      closeSucceeded: true,
+      firstCloseSucceeded: true,
+      closeAttempts: [{ phase: 'finish', result: 'success', reason: 'none' }],
+    },
+  });
+  const failedMd = report([failedWithClose]);
+  assert.match(failedMd, /^\| 11 \| 1 \| 0 \| 1\/0 \|/m);
+  assert.match(
+    section(failedMd, '### 收尾调用与请求计量'),
+    /\| 11 \| 1 \| 2 \| 未知 \| 1 \| 0 \| 是1\/否0\/未知0 \| 是1\/否0\/未知0 \| — \|/,
+  );
+
+  const passedWithoutClose = makeRow({
+    protocol: 5,
+    host: 'pi',
+    mode: 'full',
+    task: 'feature',
+    group: '11',
+    status: 'pass',
+    workflow: {
+      closeCalls: 1,
+      closeSucceeded: false,
+      firstCloseSucceeded: false,
+      closeAttempts: [{ phase: 'finish', result: 'rejected', reason: 'tests' }],
+    },
+  });
+  const passedMd = report([passedWithoutClose]);
+  assert.match(passedMd, /^\| 11 \| 1 \| 1 \| 0\/0 \| 100 \|/m);
+  assert.match(
+    section(passedMd, '### 收尾调用与请求计量'),
+    /\| 11 \| 1 \| 2 \| 未知 \| 1 \| 0 \| 是0\/否1\/未知0 \| 是0\/否1\/未知0 \| tests×1 \|/,
+  );
+});
+
+test('close detail rejects raw or non-enum values instead of rendering them', () => {
+  const base = makeRow({
+    protocol: 5,
+    workflow: {
+      closeCalls: 1,
+      closeSucceeded: true,
+      firstCloseSucceeded: true,
+      closeAttempts: [{ phase: 'finish', result: 'success', reason: 'none' }],
+    },
+  });
+  for (const workflow of [
+    { ...base.workflow, closeAttempts: [{ phase: 'finish', result: 'rejected', reason: 'SECRET ERROR' }] },
+    { ...base.workflow, closeAttempts: [{ phase: 'finish', result: 'rejected', reason: 'arguments', raw: 'SECRET' }] },
+    { ...base.workflow, closeAttempts: [{ phase: 'finish', result: 'rejected', reason: 'none' }] },
+    { ...base.workflow, closeCalls: 'SECRET' },
+    { ...base.workflow, closeSucceeded: 'SECRET' },
+    { ...base.workflow, firstCloseSucceeded: 'SECRET' },
+  ])
+    assert.throws(() => report([{ ...base, workflow }]), /Unsupported benchmark close/);
+});
+
+function protocolSuite(protocol, buildHash, tasks = ['fix', 'trace', 'feature']) {
+  return tasks.flatMap((task) => {
+    const host = task === 'fix' ? 'codex' : 'pi';
+    const mode = task === 'feature' ? 'full' : 'execute';
+    return fourGroups().map((row) => ({
+      ...row,
+      protocol,
+      buildHash,
+      task,
+      host,
+      mode,
+      rounds: 1,
+      usage: { ...row.usage, total: task === 'feature' ? 300 : 150 },
+      phases:
+        task === 'feature'
+          ? [{ phase: 'finish', usage: { requests: 6, total: 300 } }]
+          : [{ phase: 'execute', usage: { requests: 2, total: 150 } }],
+    }));
+  });
+}
+
+test('protocol 3 and 4 stay independently readable and never compare across protocols', () => {
+  const legacy = protocolSuite(4, 'old');
+  const current = protocolSuite(5, 'new');
+  assert.match(report(legacy), /测量协议：4/);
+  assert.match(report(legacy), /## 分层：codex\|execute\|fix\|/);
+  const md = report(current, legacy);
+  assert.match(section(md, '## 跨版本复测'), /协议不同或混用，不计算跨协议差值/);
+  assert.match(md, /协议不同或混用，不计算跨版本预算/);
+  assert.doesNotMatch(md, /Δ通过率|通过率退化|未发现通过率、Token 或耗时退化/);
+  assert.match(report(current), /测量协议：5/);
+  assert.match(report(protocolSuite(5, 'new'), protocolSuite(5, 'old')), /## 三题配对预算/);
+});
+
+test('two-task protocol 5 runs compare per task without inventing a three-task budget', () => {
+  const base = protocolSuite(5, 'old', ['fix', 'feature']);
+  const current = protocolSuite(5, 'new', ['fix', 'feature']).map((row) => ({
+    ...row,
+    revision: 'v2',
+  }));
+  const md = report(current, base);
+  assert.doesNotMatch(md, /三题配对预算/);
+  const baseline = section(md, '## 跨版本复测');
+  assert.match(baseline, /共同 2，仅当前 0，仅基线 0/);
+  assert.match(baseline, /codex\\\|execute\\\|fix\\\|cfg-a\\\|qwen-local/);
+  assert.match(baseline, /pi\\\|full\\\|feature\\\|cfg-a\\\|qwen-local/);
+  assert.match(md, /## 分层：codex\|execute\|fix\|/);
+  assert.match(md, /## 分层：pi\|full\|feature\|/);
+});

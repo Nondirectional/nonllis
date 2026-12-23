@@ -35,13 +35,13 @@ description: "Only in projects with a .nonllis/ directory. After implementation,
 
 - 用 `acp_delegate` 的 `reviewer`，独立上下文、只读，不复用实现线程。首行复制本轮 `Active task:` 实际路径，线任务保留 `lines/<line>/`。
 - 附 `prd.md`、`design.md`（若有）、`.nonllis/spec/index.md` 和实际代码根的绝对路径、客户线、目标、验收标准、原可写范围和变更边界。评审期间无可写文件。
-- 附改动文件清单（含未跟踪文件）、已跑过的校验命令与结果、失败或未验证项。先核验证据，再按清单找问题。
+- 合并为一次交接，列出改动文件（含未跟踪文件）、校验命令、结果和未验证项。给出定位依据，省略完整 diff 和过程日志。评审者独立读取实际改动，主会话核对证据后只补缺口。
 - `reviewer` 按严重性返回 file:line、影响和复现依据，明确未验证项。主会话核实后交实现者修复并复验，将新 diff 与证据交回独立评审，直到通过。
-- 缺少独立上下文、失败、取消或未返回分别记录，保持「待独立评审」，不可用自检替代，不得提交或收尾。变更和验证均未变时复用已核实的通过结论，不能凭启动记录或 DONE 放行。
+- 缺少独立上下文、失败、取消或未返回分别记录，保持「待独立评审」，不可用自检替代，不得提交或收尾。仅范围、依赖、变更和验证均未变时复用已核实的通过结论。发生变化或证据失效，复验后另开独立上下文复审。不能凭启动记录或 DONE 放行。
 
 ## 检查清单
 
-先 `git status --porcelain` 与 `git diff --name-only HEAD` 确认改动集合，读 `prd.md` → `design.md`（若有）→ `.nonllis/spec/index.md` 的 Quality Check 段及命中的规范正文。注入有 `Code root:` 行时单仓从 `<Code root>/.nonllis/tasks/<name>/` 和 `<Code root>/.nonllis/spec/...` 读，polyrepo 任务产物与 spec 恒在纪律根。实现者运行项目自身的 lint / typecheck / test（从 package.json scripts、Makefile、CI 找），有失败先修到过。项目没有某类命令就跳过并在报告注明。评审只读核验命令与输出，需写盘的补验交实现者。
+复用本轮已核实且未变化的材料。用 `git status --porcelain` 与 `git diff --name-only HEAD` 确认改动集合，按需补读 `prd.md` → `design.md`（若有）→ `.nonllis/spec/index.md` 的 Quality Check 段及命中的规范正文。注入有 `Code root:` 行时单仓从 `<Code root>/.nonllis/tasks/<name>/` 和 `<Code root>/.nonllis/spec/...` 读，polyrepo 任务产物与 spec 恒在纪律根。实现者运行项目自身的 lint / typecheck / test（从 package.json scripts、Makefile、CI 找），有失败先修到过。项目没有某类命令就跳过并在报告注明。评审只读核验命令与输出，需写盘的补验交实现者。
 
 - **正确性** 与 prd 需求和验收一致，无调试输出、死代码、压制警告或绕过类型检查，错误路径已处理。
 - **测试** 新函数/模块有测试，bug 修复带回归测试，行为变化同步更新既有测试。

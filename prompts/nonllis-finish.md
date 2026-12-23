@@ -5,14 +5,20 @@ description: 核对工作提交，归档、记录日志并单独提交收尾
 
 ## 常规收尾
 
-完成工作提交与按需合并后，主会话在主检出调用一次 `nonllis_task` `action: "close"`，调用前说明将归档及提交的范围。传入任务目录名 `name`、摘要 `summary`、校验命令与结果列表 `tests` 和 `review` 对象。每项校验和复核结论都要明确说明通过，如“npm test 通过”和“逐行复核排序逻辑及回归用例，评审通过”。用 `decisions` 记录修复、复验及派发次数和耗时，按需填 `next`。
+1. 在主检出确认工作已合入。工作提交含批准的实现、本任务目录（含 task.json、PRD、设计）和相关规范。逐仓核对 `git status --porcelain`，用 `git log --all --fixed-strings --grep="Task: <name>" --format=%H%n%B` 预筛，精确匹配归属行，用 `git merge-base --is-ancestor <OID> HEAD` 确认每个工作提交已合入。未提交的任务文件或冲突先处理。变更后重新验证，按原门槛复审。
+2. 核实测试和复核结论，说明归档与提交范围。一次调用 `nonllis_task`，参数如下。只使用已核实的结果，缺证据先停下。
 
-- `review.outcome` 必填 `"passed"`；`review.commits` 必须是本次全部工作提交的完整 OID 列表（不含收尾提交，与核实的工作提交逐一对应）；`review.conclusion` 写详细结论，关联核对过的独立评审原文与复验结果。
-- `review.kind` 为 `"independent"` 时 `review.source` 必填，填可追溯的线程或评审结果标识。主会话负责核对宿主中的真实评审身份和内容，工具不独立认证线程身份。明确关闭派发或无需独立评审时用 `kind: "self"`，在 `conclusion` 记录逐行自检与全量校验结论。不得为绕过评审退回手动流程。
-- 工具核实任务状态、客户线、主检出、工作提交与评审依据，归档、写一次日志和索引，再单独提交任务归档移动、实际日志和索引，返回工作提交清单、`Close-out` OID、归档路径、日志与 Session。不代做业务提交、合并、推送、改写历史或清理工作树。
-- 必需评审缺失、失败或过期，工作提交查不全、未合入或含 `wip:`，客户线不明、非主检出或收尾路径有未纳入改动时，在写入前拒绝并指明完成情况与恢复步骤。同一次收尾可同参重试，已完成步骤不重复；冲突或状态不明时停止。
+| 字段 | 填写内容 |
+|---|---|
+| `action`、`name`、`summary` | `"close"`、任务目录名、一句话摘要 |
+| `tests` | 非空列表，每项写命令和明确通过结果，如 `["npm test 通过"]` |
+| `review.kind`、`review.source` | 独立评审用 `"independent"`，`review.source` 必填可追溯的线程或报告标识。明确关闭派发或无需独立评审用 `"self"` |
+| `review.outcome`、`review.conclusion` | `review.outcome` 必填 `"passed"`。结论包含实际复核范围及明确通过结果，自检写逐行核对与全量验证结果 |
+| `review.commits` | `review.commits` 必须是本次全部工作提交的完整 OID 列表，不含收尾提交，不放在顶层 |
 
-成功后直接按第 5 节汇报。若中断，按报错阶段核对 `.nonllis/RUNTIME/close-pending.json` 与实际文件，修复冲突后优先用记录中的原参数重试。
+`review` 是一个对象。主会话负责核对宿主中的真实评审身份和内容，工具不独立认证线程身份。用 `decisions` 记录修复、复验与派发次数和耗时，按需填 `next`。
+
+3. 成功回执含 `Close-out`、归档路径和日志位置，直接按第 5 节汇报。预检拒绝时一次核对所有提示，补齐真实证据再试。中断时核对 `.nonllis/RUNTIME/close-pending.json` 与文件、Git 状态，消除冲突后用原参数恢复。状态不明或同错未解时停止，禁止降级绕过评审。
 
 以下分步入口仅用于异常手动恢复，不得绕过评审，也不重复执行 `close` 已完成的步骤。
 

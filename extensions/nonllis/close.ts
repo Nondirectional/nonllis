@@ -134,7 +134,7 @@ async function preflight(
   checkPaths(plan);
   const dirty = await git("status", "--porcelain", "-z", "--untracked-files=all", "--ignored", "--",
     src, dest, ...journal.writes.map(w => w.path));
-  if (dirty) throw Error(`Close path conflict. Inspect uncommitted changes: ${names(dirty).join(", ")}`);
+  if (dirty) throw Error(`Close path conflict. Inspect uncommitted changes: ${names(dirty).join(", ")}. Include only approved task files in work commits. Recheck review.commits after any change.`);
   const ignored = await exec("git", ["check-ignore", "--", ...pathList(plan)], { cwd: root, timeout: 10_000 });
   if (ignored.code !== 1 || ignored.killed) throw Error("Cannot stage ignored or invalid close-out paths.");
   const files = inspectFiles(root, plan);

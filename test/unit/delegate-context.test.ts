@@ -5,6 +5,10 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { sessionKey } from "../../codex/session.ts";
 import { runHook } from "../../codex/hooks.ts";
+import { codexDispatch, enabledNotice } from "../../codex/guidance.ts";
+import { renderDelegateContext, type DelegateContext } from "../../delegate/context.ts";
+import { dispatchPolicy, roleGuidelines } from "../../delegate/guidance.ts";
+import { DELEGATE_SYSTEM_NOTE } from "../../extensions/delegate/notify.ts";
 import type { ExecFn } from "../../extensions/nonllis/git.ts";
 import { renderState } from "../../extensions/nonllis/runtime.ts";
 import { resolvePolyWorkspace, type Workspace } from "../../extensions/nonllis/workspace.ts";
@@ -68,7 +72,7 @@ it("无指针、共享镜像、墓碑、坏任务和过期指针均不派发，�
   expect(JSON.parse(readFileSync(other, "utf8")).task).toBe(name);
 });
 
-it("Pi 和 Codex 只读快照同源，规划只读，执行需补充证据，设计可选", async () => {
+it("Pi 和 Codex 只读快照同源，规划只读，执行规则不重复，设计可选", async () => {
   const { root, tmp, dot, dir, ws, task, pointer } = fixture();
   task(dir, { status: "planning" });
   pointer();
@@ -87,8 +91,9 @@ it("Pi 和 Codex 只读快照同源，规划只读，执行需补充证据，设
   expect(text).toContain("Spec index: " + join(dot, "spec/index.md"));
   expect(text).toContain("Dispatch paths: " + root);
   expect(text).not.toMatch(/^Code root:/m);
-  expect(text).toContain("exclusive writable files");
-  expect(text).toContain("boundaries, changed files and check commands/results");
+  expect(text).not.toContain("Default read-only. Worker: exclusive writable files");
+  expect(text).not.toContain("Include goal and checks. No nested dispatch");
+  expect(text).not.toContain("Planning: read-only delegation only");
   expect(text).not.toMatch(/stays on disk|\/fake/);
   const hook = await runHook({
     hook_event_name: "UserPromptSubmit", cwd: root, session_id: "thread", turn_id: "one",
@@ -200,4 +205,94 @@ it("采集证据期间指针清空时丢弃旧任务路径和规范", async () =
   }, process.cwd());
   expect(text).toContain("Status: no_task");
   expect(text).not.toMatch(/Active task:|Specs to read:/);
+});
+
+it("固定交接样例：两端只传一次任务上下文，重复说明缩短", () => {
+  const tmp = realpathSync(mkdtempSync(join(tmpdir(), "nonllis-handoff-")));
+  dirs.push(tmp);
+  const root = join(tmp, "repo");
+  const dir = join(root, ".nonllis/tasks/lines/hy/sample");
+  mkdirSync(dir, { recursive: true });
+  put(join(dir, "prd.md"), "PRD body");
+  put(join(dir, "design.md"), "Design body");
+  const task: DelegateContext["task"] = {
+    name: "sample",
+    title: "sample",
+    status: "in_progress",
+    created_at: "2026-12-23",
+    completed_at: null,
+    branch: null,
+    parent: null,
+    notes: "",
+  };
+  const context = renderDelegateContext({
+    task,
+    dir,
+    root,
+    line: "hy",
+    repos: [
+      {
+        id: "backend",
+        label: "backend",
+        path: "lines/hy/backend",
+        root: join(root, "lines/hy/backend"),
+        rel: "lines/hy/backend",
+        fallback: false,
+      },
+      {
+        id: "frontend",
+        label: "frontend",
+        path: "lines/hy/frontend",
+        root: join(root, "lines/hy/frontend"),
+        rel: "lines/hy/frontend",
+        fallback: false,
+      },
+    ],
+    worktreePath: null,
+  }).replaceAll(root, "<root>");
+
+  const legacyContext = [
+    "Active task: .nonllis/tasks/lines/hy/sample",
+    "PRD: <root>/.nonllis/tasks/lines/hy/sample/prd.md",
+    "Design: <root>/.nonllis/tasks/lines/hy/sample/design.md",
+    "Spec index: <root>/.nonllis/spec/index.md",
+    "Customer line: hy",
+    "Dispatch paths: backend=<root>/lines/hy/backend, frontend=<root>/lines/hy/frontend",
+    "Default read-only. Worker: exclusive writable files. Review: boundaries, changed files and check commands/results.",
+    "Include goal and checks. No nested dispatch, lifecycle or git writes.",
+  ].join("\n");
+  const legacyPolicy = `主会话调度（子代理禁止再派发）
+遵守授权、权限和审批。简单问答和低开销小改直接完成。计入角色费用、交接和复核开销后能降低总成本且胜任，只有一项也主动派发。合并关联查找，独立项并行，单文件单写者。
+附当前任务与需求、设计、规范、客户线、代码根、目标、边界、验收和证据。默认只读，禁止再派发。仅主会话管理任务、工作树、提交和日志。
+DONE 核证，PARTIAL 补缺，BLOCKED 排障，NEEDS_DECISION 权衡。超时先查线程及改动，避免重做。结论冲突按版本复验。主会话集成验收。验证后独立评审，仅复用未变证据。修复须复验复审。必需评审未通过不得提交或收尾。`;
+
+  const piTail = DELEGATE_SYSTEM_NOTE.slice(dispatchPolicy.length);
+  const codexTail = codexDispatch.slice(codexDispatch.indexOf(dispatchPolicy) + dispatchPolicy.length);
+  const currentPi = [DELEGATE_SYSTEM_NOTE, ...roleGuidelines(""), context].join("\n");
+  const legacyPi = [`${legacyPolicy}${piTail}`, ...roleGuidelines(""), legacyContext].join("\n");
+  const currentCodex = [codexDispatch, context].join("\n");
+  const legacyCodex = [`${enabledNotice}\n${legacyPolicy}${codexTail}`, legacyContext].join("\n");
+  const bytes = (text: string) => Buffer.byteLength(text, "utf8");
+
+  expect(bytes(context)).toBeLessThan(bytes(legacyContext));
+  expect(bytes(legacyContext) - bytes(context)).toBeGreaterThan(150);
+  expect(bytes(currentPi)).toBeLessThan(bytes(legacyPi));
+  expect(bytes(currentCodex)).toBeLessThan(bytes(legacyCodex));
+  expect(dispatchPolicy.match(/禁止再派发/g)).toHaveLength(1);
+  expect(context).not.toContain("exclusive writable files");
+  expect(context).not.toContain("No nested dispatch");
+
+  for (const handoff of [currentPi, currentCodex]) {
+    expect(handoff.match(/主会话调度/g)).toHaveLength(1);
+    for (const field of [
+      "Active task: .nonllis/tasks/lines/hy/sample",
+      "PRD: <root>/.nonllis/tasks/lines/hy/sample/prd.md",
+      "Design: <root>/.nonllis/tasks/lines/hy/sample/design.md",
+      "Spec index: <root>/.nonllis/spec/index.md",
+      "Customer line: hy",
+      "Dispatch paths: backend=<root>/lines/hy/backend, frontend=<root>/lines/hy/frontend",
+    ]) {
+      expect(handoff.split(field)).toHaveLength(2);
+    }
+  }
 });

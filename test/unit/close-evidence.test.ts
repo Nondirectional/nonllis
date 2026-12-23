@@ -213,7 +213,10 @@ describe("verifyEvidence：评审门禁", () => {
       "DONE", "passed", "评审已启动", "review started", "DONE passed 通过", "独立评审通过", "独立评审发现缺陷，未通过，阻塞收尾",
       "用户暂缓收尾，等待补充验证后再归档", "review failed: found defects", "待评审",
     ]) {
-      await expect(verifyEvidence(selfInput(repo.oid, conclusion), base, ws, repo.exec, "off", list)).rejects.toThrow(/conclusion/);
+      expect(() => selfInput(repo.oid, conclusion)).toThrow(/conclusion/);
+      const unchecked = selfInput(repo.oid);
+      unchecked.review.conclusion = conclusion;
+      await expect(verifyEvidence(unchecked, base, ws, repo.exec, "off", list)).rejects.toThrow(/conclusion/);
     }
     const ok = selfInput(repo.oid, "逐行复核 diff，未发现问题，没有发现缺陷，无任何问题，无阻塞，0 failures，no unresolved issues，checked error handling，失败路径验证通过");
     await expect(verifyEvidence(ok, base, ws, repo.exec, "off", list)).resolves.toBeUndefined();

@@ -123,7 +123,7 @@ stream_max_retries = 0
             assert "交接和复核开销后能降低总成本且胜任，只有一项也主动派发" in inputs[0]
             assert "追踪调用链交给 acp_researcher" in inputs[0]
             assert "获批实现与验证交给 acp_worker，限指定文件" in inputs[0]
-            assert "修复须复验复审。必需评审未通过不得提交或收尾" in inputs[0]
+            assert "修复、变化或失效须复验并以新上下文复审。必需评审未通过不得提交或收尾" in inputs[0]
         for skill in ("submodel", "acp-delegate", "nonllis:nonllis-status"):
             assert inputs[0].count(f"<name>{skill}</name>") == 1, skill
         assert (cwd / ".nonllis").exists() == project
