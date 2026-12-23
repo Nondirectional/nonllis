@@ -1494,3 +1494,45 @@ Pi 与 Codex 支持在项目根目录直接建线任务和切换会话默认线�
 ### Next Steps
 
 - 按多轮同题复测定位链路与评审波动。
+
+
+## Session 38: 轻量化重构 nonllis 与 acp-delegate 并完成三轮 DeepSeek 对照
+<!-- nonllis:session 38 -->
+
+**Date**: 2026-12-23
+**Task**: 12-23-lightweight-workflow
+**Branch**: `main`
+
+### Summary
+
+精简两端提示和工作流，补齐基准计量与流程诊断，三轮正式对照通过数提高，整体降本和收尾目标未达成。
+
+### Decisions
+
+- dispatch: worker=6(~43m) reviewer=4(~22m)
+- 按线程累计约计。Archimedes 01a2a275-ee6b 负责计量，Turing 01a2a275-ee78 负责工具，Hooke 01a2a275-ee84 负责状态与接续，Hubble 01a2a275-ee91 负责技能与收尾。Heisenberg 01a2a293-3bfe 和 Ohm 01a2a293-b13f 分别补入口与工作流覆盖，主会话接手未完成的校验并集成。
+- Pauli 01a2a28b 与 Sagan 01a2a29c 两轮评审未通过。修正评审未知、配置与脱敏、重复与缺失计量、同轮项目覆盖及多仓工作树说明并复验。Jason 01a2a2a7 独立复审通过，Dalton 01a2a2ad 复核规范及验收记录通过。
+- 用户批准增加 12 次。旧版和同一修正版各 36 次，首次候选 12 次单列。另一次中断保留已知消耗，不参与配对。冻结后修正仅作离线验证，未变更真实样本。
+- 正式严格通过 28/36 → 32/36。双开 7/9 → 9/9，每次成功估价降 17.8%，三轮总估价增 5.7%。Token 配对变化中位数增 11.8%，估价降 7.1%。实付及样本内必需评审结论未知。详见 bench/lightweight-results.md。
+- 已将配置校验、计量、证据边界、内置档位渲染和收尾恢复写入 benchmark、tier、delegation、commit-workflow 四份规范。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `7b6bcfc014b0e4637b541a064218902921c8b0cb` | feat: 精简工作流和派发上下文并对比三轮基准 |
+
+### Testing
+
+- [OK] npm run build、npm run typecheck、npm test 47 文件 813/813、node --test bench/test/*.test.mjs 94/94、git diff --check 通过。项目无 lint 脚本。
+- [OK] npm run test:pi（348 项及真实宿主）、test:codex、test:delegate、test:install 通过。五套工具参数结构一致。
+- [OK] 旧版、修正版及当前检出离线矩阵各 16/16，首请求探针各 9/9。正式配置 36 个任务指纹完全一致。
+- [OK] dist/bench/light-1223/verify.py --final 复算 84 条有效尝试和一次中断，脱敏证据包解压复算一致，交互报告两种屏幕尺寸各 176 种筛选组合通过。
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- 优先独立测量功能题的可选 worker 派发与主会话重复交接，以及保留完整审批证据下的收尾历史压缩。

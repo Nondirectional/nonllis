@@ -8,7 +8,7 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-1.md`
-- **Total Sessions**: 37
+- **Total Sessions**: 38
 - **Last Active**: 2026-12-23
 <!-- @@@/auto:current-status -->
 
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-1.md` | ~1496 | Active |
+| `journal-1.md` | ~1538 | Active |
 <!-- @@@/auto:active-documents -->
 
 ---
@@ -29,6 +29,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 38 | 2026-12-23 | 轻量化重构 nonllis 与 acp-delegate 并完成三轮 DeepSeek 对照 | `7b6bcfc014b0e4637b541a064218902921c8b0cb` | `main` |
 | 37 | 2026-12-23 | 优化只读任务提示与基准分项诊断并复测 DeepSeek | `ccb4d7291d72898b2e65f020fbbdb0e03a4f39d9` | `main` |
 | 36 | 2026-12-23 | 对比 nonllis 工作流与 acp-delegate 对任务效果和成本的影响 | `89492879672f2f9bc99a5b8b134a42c3342b58f4` | `main` |
 | 35 | 2026-12-23 | 为 acp-delegate 增加可逆的派发开关 | `05c43f154e7683a663a2b7ddd82fca6cab5e7024` | `main` |
