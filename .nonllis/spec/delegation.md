@@ -31,18 +31,19 @@ max-lines: 100
 ## 职责与证据
 
 - `agents/` 是五份正文与通用守则的唯一维护源。Pi 注入运行协议，Codex 生成 `acp_` 原生角色。不要将一个宿主的通知或角色名写入共享正文。
-- 主会话的角色选择和调度策略统一维护在 `delegate/guidance.ts`。Pi 分别使用工具 guidelines 和主会话 section，Codex 经 SessionStart 注入，首次初始化由工具补齐。主会话提示不可拼进五个角色正文。用真实请求核对父子隔离，避免只测试源码片段。
+- `on` 的角色选择和调度策略统一维护在 `delegate/guidance.ts`。Pi 分别使用工具 guidelines 和主会话 section，Codex 经 SessionStart 注入，首次初始化由工具补齐。主会话提示不可拼进五个角色正文。用真实请求核对父子隔离，避免只测试源码片段。
 - 修改派发条件时，同步检查 `acp-delegate` 的 description、正文和 `workflow.md` 的三个状态块。逐轮提示可能抵消启动指引。例如 `no_task` 要求只读工作一律直答，会跳过值得下放的单项检索。简单问答直接处理，单项调研和获批实现也按含交接与复核的预计总成本决定。提示注入测试不能证明实际派发率或节省金额。
 - DONE、PARTIAL、BLOCKED、NEEDS_DECISION 只表示分工完成度。评审结论独立判断，不能凭 DONE 放行。宿主仍按终止原因和最后一条完整回复确认交付。
 - 只有主会话派发、管理任务、落盘调研报告和提交。worker 按指定文件写入。其他四个角色只读。工具清单和角色指令无法隔离任意 shell 操作。
 - `delegate/context.ts` 只读当轮工作区与会话指针。未初始化可独立派发。没有本会话任务时不从其他窗口的镜像接管。客户线、任务或检出位置变化后重取上下文。
 - `Code root:` 只标记工作树重定向，普通派发路径使用 `Dispatch paths:`。提供实际 PRD、可选设计、规范入口、客户线、代码根和验收证据。主会话按任务补齐目标与允许写入的文件。共享调度规则只附一次，路径段保留规划只读限制。按固定样例比较策略和路径总字节，另测实际请求。
-- 开启派发时 trivial 自检，normal 依 `skills/nonllis-check/SKILL.md` 的阈值，large 始终独立评审。评审者只报告问题，实现者修复并复测后再次交审。一次列清范围、改动、校验结果和未验证项。主会话核证后只补缺口。仅范围、改动、依赖和验证证据都未变化时复用有效通过结论。修复或证据失效后复验，用新上下文独立复审，不让 worker 评审自己的改动。
+- `on` 和 `review` 下 trivial 自检，normal 依 `skills/nonllis-check/SKILL.md` 的阈值，large 始终独立评审。评审者只报告问题，实现者修复并复测后再次交审。一次列清范围、改动、校验结果和未验证项。主会话核证后只补缺口。仅范围、改动、依赖和验证证据都未变化时复用有效通过结论。修复或证据失效后复验，用新上下文独立复审，不让 worker 评审自己的改动。
 
 ## 宿主与工作流
 
-- `nonllis delegate <on|off|status> [codex|pi|all]` 默认作用于两端当前用户。各宿主用户目录内的 `nonllis-delegate.disabled` 必须是内容匹配的独立普通文件。缺失默认开启，未知内容、链接或读错须告警，不得覆盖或视为授权单模型自检。
-- 暂停派发时使用 `workflow-solo.md`。仅明确关闭允许全档位自检，配置异常用 `review_pending` 保留评审门禁。保留审批、任务根、代码根和规范路由，跳过调度与派发摘要。Pi 两个入口共用 `nonllis_delegation` 段，Codex 还须核对项目外、首次初始化、恢复和压缩。用户自定义工作流及宿主原生能力不归开关管理。
+- `nonllis delegate <on|off|review|status> [codex|pi|all]` 默认作用于两端当前用户。宿主用户目录内的 `nonllis-delegate.disabled` 表示 off，`nonllis-delegate.review` 表示 review，均无为 on。两个标记并存、非独立普通文件、内容异常或读错时告警，禁止覆盖或降为自检。跨宿主先预检，拒绝目录与标记路径重叠。切换先独占创建并读回新标记，再删旧标记，回滚前复核现状。分次探测隐含了状态稳定的假设。复查单个标记仍可能跨越切换与回滚而误判为 on。两端从同一份目录清单按小写名称计数，避免存在性判断漏掉大小写变体。计数大于一时写前拒绝，用 `cli-review.test.ts` 覆盖回滚和重名。
+- `review` 只裁掉内置状态块中 ` On only: ` 起的行尾，保留项目规则和分档门槛，明确报告冲突。只在实施期附评审路径，同轮启动时用 current 与 start 的 PRD 路径核实任务。Pi 注册与执行时都核对包内 reviewer 或仅引用该模板的偏好，允许收紧工具，拒绝替换正文、额外片段、批量与续跑。取消后通知和 wait 都提示重新派发。
+- `off` 或配置异常时使用 `workflow-solo.md`。仅明确关闭允许全档位自检，配置异常用 `review_pending` 保留评审门禁。保留审批、任务根、代码根和规范路由，跳过调度与派发摘要。Pi 两个入口共用 `nonllis_delegation` 段，Codex 还须核对项目外、首次初始化、恢复和压缩。用户自定义工作流及宿主原生能力不归开关管理。
 - 只创建临时目录无法隔离隐式读取进程环境的写入。偏好测试显式传入 `setDelegation("off", "all", packageRoot, { CODEX_HOME: tempCodex, PI_CODING_AGENT_DIR: tempPi })`，子进程同时隔离 HOME。测试前检查所有写入路径。
 
 ## 模型与作用域

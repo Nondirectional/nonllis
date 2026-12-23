@@ -243,7 +243,7 @@ Artifacts: prd.md, design.md, research   ← 任务目录实际存在的产物�
 Next: <一行下一步>               ← 来自 workflow.md 面包屑块首行
 
 <面包屑块正文（[workflow-state:STATUS] 内容）>
-<本会话派发摘要，只有开启派发且 planning / in_progress 自有任务才提供>
+<本会话派发摘要，on 提供自有任务路径，review 仅在实施期提供>
 <workflow.local.md 内容，若存在>
 ```
 
@@ -279,6 +279,7 @@ Workflow: package default
 - state 段的**档位行**：`Tier: <tier>` 紧跟在 `Task:` 行之后，**只在 `task.json` 带 `tier` 字段时出现**（旧任务不迁移，缺省按 normal）。它让每回合的面包屑块能按档位分支（`workflow.md` 的 `[workflow-state:*]` 块）。
 - state 段的 polyrepo 增量：`configError`（manifest 非法）→ 整段替换为 `[nonllis-warning]`（见下）；`lineWarning`（env 指向不存在的线目录）→ 只在段**首行**加 `Line ignored: …`；`Others:` 行的线标签（`12-10-x (in_progress, main, hy)`）来自该任务自己的 `task.json.line`，不是本会话的线，任务无 `line` 字段时不加标签。
 - 读取失败（文件缺失/JSON 损坏）→ section 文本为 `<nonllis-warning>` 段，说明哪个文件、什么问题、建议命令。
+- review 与 on 共用 workflow.md 的独立评审门槛。review 渲染内置状态块时去掉各行从 `On only:` 开始的可选调度指引，保留项目覆盖和本地追加。
 - 关闭派发时使用 workflow-solo.md 的三个状态块，保留项目覆盖、任务和规范信息，省略派发摘要。
 - workflow.md 缺当前 status 的块 → `Next:` 行写 `[missing workflow-state:<status> block in <file>]`，其余照常。
 
@@ -491,7 +492,7 @@ parameters: Type.Object({
 ## Phase Index
 
 Plan     → create task → write prd.md (+ design.md if needed) → user approves → start
-Execute  → implement and validate → self-check (delegation off, trivial or below threshold) or independent read-only review (delegation on, normal threshold hit or large) → implementer fixes and retests → repeat required review until clean → spec deposits (nonllis-update-spec)
+Execute  → implement and validate → self-check (delegation off, trivial or below threshold) or independent read-only review (on or review, normal threshold hit or large) → implementer fixes and retests → repeat required review until clean → spec deposits (nonllis-update-spec)
 Finish   → commit work → merge in main (`nonllis_worktree merge` with worktree.json, else `git merge --no-ff`) → /nonllis-finish runs `nonllis_task` `action: "close"` once → `nonllis_worktree down` when retiring the tree
 
 If the user defers commit or archive, also defer the journal. Otherwise show the close-out scope before calling the tool in main.
@@ -509,7 +510,7 @@ If the user defers commit or archive, also defer the journal. Otherwise show the
 
 `task.json` 的 `tier` 决定仪式轻重。`start` 时写入，之后**只能升不能降**（降档等于尾段省掉该有的 review）：
 
-| tier | 判据 | `design.md` | 开启派发时的独立 reviewer | 切片 |
+| tier | 判据 | `design.md` | on 和 review 模式下的独立 reviewer | 切片 |
 |---|---|---|---|---|
 | `trivial` | 单层、≤2 文件、无契约变更、无注入/指针改动 | 不写 | 不派：主模型逐行复核 diff + 跑全量校验，结论进 journal | — |
 | `normal` | 默认；推断不确定也落这里 | 按既有触发条件 | 命中阈值才派（见 `### Sub-agent dispatch`） | 建议 |
@@ -525,29 +526,29 @@ Answer questions and investigate without a task. Verify explicit handoffs first.
 **Small-edit exception (no active task)**. Only clearly scoped, low-risk changes to ≤2 files in one repo and one layer can skip PRD, approval, archive and journal. Respect project rules and requests for tracking. Exclude contracts, public APIs, invariants and all large-tier triggers. Read specs first, verify actual scope, review every line and run full checks. Git commit needs separate authorization. If uncertain or expanding, stop, preserve and explain changes, then create a task and get approval. Existing tasks, including `trivial`, follow their original flow. Never split to bypass review.
 
 ### Sub-agent dispatch
+- With Delegation: review, handle research, planning, implementation and verification directly. Only dispatch an independent read-only `reviewer` for required reviews. Keep the same thresholds as on. Skip the rest of each line after “On only:” in the built-in state blocks.
 - With explicit Delegation: off, use workflow-solo.md instead of the dispatch rules and state blocks below. Work directly at every tier, review every change, run full checks, fix and retest, then record self-check results. Unavailable agents do not switch the mode.
-- Main session alone manages tasks, worktrees, journal and git writes. No nested dispatch. Never adopt another window’s task from a mirror. With no project, delegation needs no initialization.
-- Count handoff and verification costs. When a capable configured role lowers expected total cost, proactively delegate even one self-contained task via acp_delegate. Handle simple questions and inexpensive edits directly. Verify evidence and take over only unresolved work. Read-only roles return findings without writing files. `researcher` traces facts with file:line, `planner` proposes steps and verification, `oracle` advises on trade-offs and `reviewer` checks evidence and reports defects. The main session saves useful findings under the task’s `research/`.
-- Only `worker` may implement as a sub-agent after approval. Parallelize independent work with one writer per file. No sub-agent may commit, push, merge or amend.
+- Main session alone manages tasks, worktrees, journal and git writes. No nested dispatch. No sub-agent may commit, push, merge or amend. Never adopt another window’s task from a mirror. With no project, delegation needs no initialization.
+- On only: Count handoff and verification costs. When a capable configured role lowers expected total cost, proactively delegate even one self-contained task via acp_delegate. Handle simple questions and inexpensive edits directly. Verify evidence and take over only unresolved work. Read-only roles return findings without writing files. `researcher` traces facts with file:line, `planner` proposes steps and verification, `oracle` advises on trade-offs and `reviewer` checks evidence and reports defects. The main session saves useful findings under the task’s `research/`. Only `worker` may implement as a sub-agent after approval. Parallelize independent work with one writer per file.
 - With an active task, start each dispatch with its `Active task:` path (including `lines/<line>/` when present) and provide absolute paths to the PRD, optional design and spec index. Always include actual code roots, applicable customer line, goal, allowed files (default read-only), acceptance checks and expected evidence. Refresh after task, customer line or worktree changes. Point to files once. Agents read the relevant sections themselves.
 - `trivial` self-checks. `normal` requires independent review for ≥2 top-level directories (including docs), invariants, a new public interface/tool signature, diff > 300 lines or no added test coverage (see `skills/nonllis-check/SKILL.md`). `large` always requires independent review.
 - Implementers run lint/typecheck/tests. Send one brief with boundary, changed files, commands, results and gaps to the independent `reviewer`. Verify the evidence and resolve only gaps. Reuse approval only for unchanged scope, diff, dependencies and evidence. After changes, implementers retest and resubmit for fresh independent review. Missing, failed or cancelled reviews stay pending and block commits. For self-check, the main session reviews every diff line and records the conclusion in the journal.
 
 [workflow-state:no_task]
 No active task.
-Answer simple questions directly. For read-only work, delegate even one lookup to `researcher` when it saves total cost. No task creation needed.
+Answer simple questions directly. No task creation needed. On only: For read-only work, delegate even one lookup to `researcher` when it saves total cost.
 For an explicit handoff, verify the named task and PRD before start. 仅无任务、项目允许且明确低风险的小改可免建任务、审批、归档和日志。限单仓单层、至多两文件，不改契约和核心不变量，不触发大改。先读规范，逐行自检并全量验证，提交须另获授权。存疑或超界先停，保留并说明改动，建任务获批再继续。禁止拆单。 For other edits, call nonllis_task create first, load nonllis-brainstorm and write prd.md. Use only the requested output format. Omit extra commentary.
 [/workflow-state:no_task]
 
 [workflow-state:planning]
-Planning only. Main session writes task artifacts. No product edits. Use nonllis-brainstorm for open questions and save reports in research/. When it saves total cost, delegate even one investigation to read-only `researcher` via acp_delegate. Use `planner` for steps or `oracle` for trade-offs as needed.
+Planning only. Main session writes task artifacts. No product edits. Use nonllis-brainstorm for open questions and save reports in research/. On only: When it saves total cost, delegate even one investigation to read-only `researcher` via acp_delegate. Use `planner` for steps or `oracle` for trade-offs as needed.
 `trivial`: PRD Goal, Requirements and Acceptance Criteria only. Otherwise add design.md for a new interface, data structure change or trade-off across ≥3 modules. For `large`, slice ## Plan into ≤45-minute units with verification commands.
 Show the PRD and get approval before nonllis_task start. Approval covers necessary local commits within scope.
 [/workflow-state:planning]
 
 [workflow-state:in_progress]
 Implementation allowed. Main session owns lifecycle and git writes. Load nonllis-before-dev first, then nonllis-check. Only raise tiers.
-When it saves total cost, delegate even one approved implementation or test to `worker` via acp_delegate. Implementers run lint/typecheck/tests.
+Implementers run lint/typecheck/tests. On only: When it saves total cost, delegate even one approved implementation or test to `worker` via acp_delegate.
 Self-check: review every diff line and new file, run full checks, fix defects and journal the conclusion.
 - `trivial`: no design or independent review.
 - `normal` (default if Tier is missing): require independent read-only `reviewer` for ≥2 top-level directories, invariants, new public interfaces/tool signatures, diff > 300 lines or no added test coverage. Otherwise self-check as above.
@@ -561,7 +562,7 @@ Squash `wip:` before merge. Never amend or push. After checks pass, run nonllis-
 
 ## 7. Skills
 
-单模型模式下由主会话直接调研、规划、实现与验证。下文的派发和独立评审要求只在开启派发时适用。
+off 与 review 由主会话调研、规划、实现与验证。下文的可选派发仅适用于 on。review 与 on 都执行分档独立评审，评审失败或缺失会阻止提交和收尾。
 
 所有 description 以 "Only in projects with a `.nonllis/` directory." 开头（PRD 验收 9）。
 
@@ -572,7 +573,7 @@ Squash `wip:` before merge. Never amend or push. After checks pass, run nonllis-
 读 `prd.md` → `design.md`（若有）→ 按将要改动的文件路由 `.nonllis/spec/*`（各 spec front matter 的 `applies-to`；`index.md` 是路由表，**不全量读**）。非平凡任务（跨多文件/跨层/改公共接口）先写下变更边界：行为差距、改动文件及理由、明确不做什么。预计能降低总成本时，主会话主动派 `worker` 完成已获批的实现或验证，单项也适用。指定独占的可写文件，要求返回验证命令和结果。
 
 ### nonllis-check
-对 diff 做五类检查：正确性、测试、spec 同步（代码契约变了要写回 spec）、scope 纪律（只动任务范围内文件）、跨层影响。实现者跑 lint / typecheck / test。用户关闭派发时所有档位逐行自检并完整验证。开启时 `trivial` 与未命中阈值的 `normal` 由主会话逐行自检。命中任一阈值的 `normal` 和全部 `large` 交独立只读 `reviewer` 核验文件、边界与证据并报告缺陷。实现者修复、复验后交回复审。独立评审缺失、失败或取消时保持待独立评审，阻止提交和收尾。
+对 diff 做五类检查：正确性、测试、spec 同步（代码契约变了要写回 spec）、scope 纪律（只动任务范围内文件）、跨层影响。实现者跑 lint / typecheck / test。用户关闭派发时所有档位逐行自检并完整验证。review 与 on 模式下 `trivial` 与未命中阈值的 `normal` 由主会话逐行自检。命中任一阈值的 `normal` 和全部 `large` 交独立只读 `reviewer` 核验文件、边界与证据并报告缺陷。实现者修复、复验后交回复审。独立评审缺失、失败或取消时保持待独立评审，阻止提交和收尾。
 
 
 ### nonllis-update-spec
@@ -583,9 +584,9 @@ Squash `wip:` before merge. Never amend or push. After checks pass, run nonllis-
 | 文件 | 作用 | 正文要点 |
 |---|---|---|
 | `nonllis-init.md` | 初始化 | 调用 `nonllis_init` 工具（模型可自主调用）；列出生成文件；提示下一步用 `/nonllis-status` 确认；说明旧项目显式运行新版 init 刷新受管块且保留块外内容与数据 |
-| `nonllis-start.md` | 手动恢复上下文 | 核实本会话指针和实际任务目录 → task.json → prd/design → spec/index.md；汇报 Status / Task / Artifacts / Next；按当前模式的工作流状态块行动 |
+| `nonllis-start.md` | 手动恢复上下文 | 核实本会话指针和实际任务目录 → task.json → prd/design → spec/index.md；汇报 Status / Task / Artifacts / Next；按当前模式的工作流状态块行动，review 只派发独立评审 |
 | `nonllis-status.md` | 查看状态 | 调 `nonllis_task current` + `list`；读 journal 最新一条；数 `.nonllis/spec/` 下除 `index.md` 外的文件数（只报数量）；汇报 |
-| `nonllis-finish.md` | 收尾 | 主路径：工作提交与按需合并后，在主检出一次调用 `nonllis_task` `action: "close"`，传 `name`、`summary`、`tests` 和 `review`（`outcome: "passed"` 必填、`commits` 为全部工作提交完整 OID、`conclusion` 详细、独立评审必填可追溯 `source`；主会话核对真实评审身份，工具不独立认证）。工具归档、写一次日志和索引并单独提交收尾文件。分步 `archive` / `nonllis_journal` / 收尾提交仅用于异常手动恢复，不重复已完成步骤，不得绕过评审 |
+| `nonllis-finish.md` | 收尾 | 主路径：工作提交与按需合并后，在主检出一次调用 `nonllis_task` `action: "close"`，传 `name`、`summary`、`tests` 和 `review`（`outcome: "passed"` 必填、`commits` 为全部工作提交完整 OID、`conclusion` 详细、独立评审必填可追溯 `source`；主会话核对真实评审身份，工具不独立认证）。review 与 on 使用相同的评审门槛。工具归档、写一次日志和索引并单独提交收尾文件。分步 `archive` / `nonllis_journal` / 收尾提交仅用于异常手动恢复，不重复已完成步骤，不得绕过评审 |
 
 `nonllis-finish.md` 只执行收尾提交。PRD 批准后，范围内的工作默认一次提交，允许按逻辑拆合和追加修复。相关 spec 随工作提交，仅事后补写的内容随收尾提交。
 

@@ -29,6 +29,8 @@ export interface AgentConfig {
   thinking?: string;
   /** frontmatter 声明引入的共享片段名（提示词分层 L2），自检断言用；undefined = 没写 include。 */
   include?: string[];
+  /** 来自包内模板，或正文仅引用包内模板（含 builtinPreference 写入的用户偏好）且无额外 include。 */
+  trustedBuiltin?: boolean;
   /** 系统提示词正文。 */
   systemPrompt: string;
   source: "builtin" | "user" | "project";
@@ -109,10 +111,10 @@ function loadAgentsFromDir(dir: string, source: AgentConfig["source"], templates
     const roleName = frontmatter.name.trim();
     const template = findAgent(templates, roleName);
     const inherited = body.trim() === BUILTIN_PROMPT ? template : undefined;
+    let include = parseNameList(frontmatter.include);
     const ceiling = template?.tools;
     const requestedTools = parseNameList(frontmatter.tools);
     let tools = requestedTools;
-    let include = parseNameList(frontmatter.include);
     const packaged = join(packageDir(), "agents");
     let fragments: string;
     if (ceiling) {
@@ -142,6 +144,8 @@ function loadAgentsFromDir(dir: string, source: AgentConfig["source"], templates
     };
     if (tools) agent.tools = tools;
     if (include) agent.include = include;
+    // 额外 include 可以插入自定义正文，不能把这种偏好当成包内评审员。
+    if (source === "builtin" || (inherited && include?.every(n => n === "subagent-conduct"))) agent.trustedBuiltin = true;
     if (typeof frontmatter.model === "string" && frontmatter.model.trim()) agent.model = frontmatter.model.trim();
     if (typeof frontmatter.thinking === "string") {
       const t = normalizeThinking(frontmatter.thinking);

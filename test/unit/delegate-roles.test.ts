@@ -2,7 +2,9 @@ import { expect, it } from "vitest";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { dispatchPolicy, roleGuidelines } from "../../delegate/guidance.ts";
+import { modeNotice } from "../../delegate/toggle.ts";
 import { roleNames } from "../../delegate/models.mjs";
+import { codexDispatch, codexReview, mapping, skillMapping } from "../../codex/guidance.ts";
 import { parseFrontmatter } from "@earendil-works/pi-coding-agent";
 
 it("两端共用五个角色与通用守则，模板不嵌入宿主专属命令", () => {
@@ -43,6 +45,22 @@ it("主会话指引覆盖两个宿主的全部角色，角色前缀之外使用�
   expect(dispatchPolicy).toContain("验证后独立评审");
 });
 
+it("review 模式调度文本只鼓励独立 reviewer，保留必需评审与原生宿主能力", () => {
+  const notice = modeNotice("review");
+  expect(notice).toContain("Delegation: review.");
+  expect(notice).toContain("独立只读 reviewer");
+  expect(notice).toContain("保留显式用户指令、项目约束和宿主权限");
+  expect(notice).not.toMatch(/acp_(researcher|planner|oracle|worker)\b/);
+  expect(codexReview).toContain("独立只读 acp_reviewer");
+  expect(codexReview).toContain("禁止子代理再派发");
+  expect(codexReview).toContain("原生宿主能力");
+  expect(codexReview).not.toContain(dispatchPolicy);
+  expect(codexReview).not.toMatch(/acp_(researcher|planner|oracle|worker)\b/);
+  expect(codexDispatch).toContain(dispatchPolicy);
+  expect(skillMapping).not.toContain("Use Codex agents");
+  expect(mapping).toContain("Use Codex agents");
+});
+
 // 两端可能同时取到错误的角色正文，单测同源性无法发现角色互换。
 it.each([
   ["oracle", "什么新证据会改变你的判断"],
@@ -69,8 +87,20 @@ it("Pi 与 Codex 从同一文件生成相同角色正文，各自保留交付规
   const skill = readFileSync(join(dir, ".agents/skills/acp-delegate/SKILL.md"), "utf8");
   const { frontmatter, body: instructions } = parseFrontmatter(skill);
   expect(frontmatter.description).toMatch(/降低总成本.*单项只读调研.*acp_researcher.*获批.*acp_worker/);
+  expect(frontmatter.description).toMatch(/Delegation: review 时只派发必需评审的独立只读 acp_reviewer.*不主动派发其他角色/);
   expect(instructions).toMatch(/Delegation: off.*停止派发.*nonllis delegate status codex.*nonllis-delegate.disabled/);
   expect(instructions).toMatch(/主动派发.*单项任务.*简单问答.*直接完成/);
+  const reviewSection = /^## review 模式\n([\s\S]*?)^## /m.exec(instructions)?.[1] ?? "";
+  expect(reviewSection).toContain("独立只读 `acp_reviewer`");
+  expect(reviewSection).toContain("禁止子代理再次派发");
+  expect(reviewSection).toContain("fork_context=false");
+  expect(instructions).toContain("两者都不存在才按 on 处理");
+  expect(instructions).toMatch(/同轮启动后尚无摘要.*nonllis_task current.*PRD 绝对路径.*Active task:/);
+  expect(reviewSection).toContain("命中风险的 normal 和 large 不得降级或由自检替代");
+  expect(reviewSection).toContain("宿主原生能力");
+  expect(reviewSection).toContain("停止提交与收尾");
+  expect(reviewSection).not.toMatch(/acp_(researcher|planner|oracle|worker)\b/);
+  expect(instructions).toContain("`Delegation: review` 不主动派发调研、规划、实现或验证");
   expect(skill).not.toMatch(/至少两项|必须并行/);
   expect(skill).toMatch(/原样复制.*Active task:.*lines\/<line>\//);
   expect(skill).not.toContain("Active task: .nonllis/tasks/<name>");

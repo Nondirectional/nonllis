@@ -12,7 +12,7 @@ const skillRef = new RegExp(`(?<![\\w$:.\\/-])(?:\\/)?(${names.join("|")})(?![\\
 
 const footer = `## Codex 宿主约束
 
-根线程管理 MCP 与派发，子代理不得代行生命周期或再派发。先核对当前任务，接续须读原 PRD 并按名 start。仅明确 \`Delegation: off\` 时全档位逐行自检、完整验证，归档后再记自检日志。开启时使用原生 \`acp_\` 角色，支持时用 \`fork_context=false\`。强制评审不可用时标记待独立评审，阻断提交与收尾，不得伪称通过。`;
+根线程管理 MCP 与派发，子代理不得代行生命周期或再派发。先核对当前任务，接续须读原 PRD 并按名 start。仅明确 \`Delegation: off\` 时全档位逐行自检、完整验证，归档后再记自检日志。\`Delegation: review\` 时主会话独立完成调研、规划、实现和验证，受管派发只接受独立只读 \`acp_reviewer\`，不主动派发其他角色。\`Delegation: on\` 时使用原生 \`acp_\` 角色，支持时用 \`fork_context=false\`。强制评审不可用时标记待独立评审，阻断提交与收尾，不得伪称通过。`;
 
 const dispatch = `### Sub-agent dispatch
 - **Codex host constraints**. When delegation is enabled, use native Codex threads and named roles, with fork_context=false when supported. If required independent review is unavailable, keep the review pending and never claim an independent reviewer ran. **Sub-agents never own lifecycle writes**. Only the root thread may manage tasks, worktrees, and the journal.`;
@@ -79,7 +79,7 @@ export function buildSkills(sourceRoot, pluginRoot) {
   const interaction = read(".nonllis/spec/interaction.md").replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, "");
   write("skills/nonllis-brainstorm/references/interaction.md", adapt(interaction).replaceAll("test/unit/docs.test.ts", "文档契约测试"));
   for (const path of skillReferences) write(path, adapt(read(path)));
-  write("workflow.md", adapt(read("workflow.md")).replace("### Sub-agent dispatch", dispatch));
+  write("workflow.md", adapt(read("workflow.md")).replace(/^### Sub-agent dispatch$/m, dispatch));
   write("workflow-solo.md", adapt(read("workflow-solo.md")));
   return written;
 }

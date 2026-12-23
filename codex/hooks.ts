@@ -1,12 +1,10 @@
 /** Hook 的返回值作为 developer 消息累积。每轮明确覆盖旧状态，压缩后即使没有新输入也能恢复。 */
 import { renderStartup, renderState } from "../extensions/nonllis/runtime.ts";
-import { delegateMode, modeNotice } from "../delegate/toggle.ts";
-import { codexDispatch, enabledNotice } from "./guidance.ts";
+import { delegateMode } from "../delegate/toggle.ts";
+import { codexDispatch, codexNotice, enabledNotice, mapping, skillMapping } from "./guidance.ts";
 import { bind, recordTurn, sessionKey, turnId, type Host } from "./session.ts";
 
 const latest = "Current nonllis snapshot. Supersedes all earlier task state, including inherited or resumed history.";
-const skillMapping = "Map /nonllis-* references to $nonllis:nonllis-* skills.";
-const mapping = skillMapping + " Use Codex agents for host-specific delegation. Keep lifecycle tools in the main thread. If required independent review is unavailable, report it as pending.";
 
 function bounded(text: string): string {
   // 避免大量旧窗口或超长项目覆盖文件把当前任务与下一步挤出上下文。
@@ -30,7 +28,7 @@ export async function runHook(event: Record<string, unknown>, host: Host) {
       recordTurn(host.dataDir, { key, turn: turnId(event.turn_id) }, bound);
     }
     const delegation = delegateMode("codex", host.env);
-    const notice = modeNotice(delegation);
+    const notice = codexNotice(delegation);
     if (!ws) {
       // 项目外新会话默认静默。恢复的历史可能仍带有此前的关闭指令。
       const inherited = name === "SessionStart" && ["resume", "compact", "fork"].includes(String(event.source));
@@ -51,9 +49,10 @@ export async function runHook(event: Record<string, unknown>, host: Host) {
     return { hookSpecificOutput: { hookEventName: name, additionalContext: bounded(parts.join("\n")) } };
   } catch (error) {
     const systemMessage = `nonllis: ${error instanceof Error ? error.message : String(error)}`;
+    const notice = codexNotice(delegateMode("codex", host.env));
     return { systemMessage, hookSpecificOutput: {
       hookEventName: event.hook_event_name,
-      additionalContext: `${latest} [nonllis-warning] Cannot verify this workspace. Resolve the warning before editing.`,
+      additionalContext: `${latest} [nonllis-warning] Cannot verify this workspace. Resolve the warning before editing.${notice ? `\n${notice}` : ""}`,
     } };
   }
 }

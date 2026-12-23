@@ -16,9 +16,18 @@ const signature = roleNames.map((role) => [
 const json = JSON.stringify;
 
 function scenario(api, spawn, text) {
+  const call = !spawn ? null : api === 'chat'
+    ? { name: 'acp_delegate', args: { agent: 'researcher', task: 'Briefly reply OK', async: false } }
+    : { name: 'spawn_agent', namespace: 'multi_agent_v1',
+        args: { agent_type: 'acp_researcher', fork_context: false, message: 'Reply OK' } };
+  return offlineResponse(api, call, text);
+}
+
+// The isolated mode matrix reuses the same streaming protocol without an upstream.
+export function offlineResponse(api, call, text) {
   const id = randomUUID();
   if (api === 'chat') {
-    const delta = spawn
+    const delta = call
       ? {
           tool_calls: [
             {
@@ -26,8 +35,8 @@ function scenario(api, spawn, text) {
               id,
               type: 'function',
               function: {
-                name: 'acp_delegate',
-                arguments: json({ agent: 'researcher', task: 'Briefly reply OK', async: false }),
+                name: call.name,
+                arguments: json(call.args),
               },
             },
           ],
@@ -39,20 +48,20 @@ function scenario(api, spawn, text) {
         id,
         object: 'chat.completion.chunk',
         choices: [
-          { index: 0, delta: { role: 'assistant', ...delta }, finish_reason: spawn ? 'tool_calls' : 'stop' },
+          { index: 0, delta: { role: 'assistant', ...delta }, finish_reason: call ? 'tool_calls' : 'stop' },
         ],
         usage: { prompt_tokens: 20, completion_tokens: 5 },
       }) +
       '\n\ndata: [DONE]\n\n'
     );
   }
-  const item = spawn
+  const item = call
     ? {
         type: 'function_call',
-        namespace: 'multi_agent_v1',
-        name: 'spawn_agent',
+        namespace: call.namespace,
+        name: call.name,
         call_id: 'call_' + id,
-        arguments: json({ agent_type: 'acp_researcher', fork_context: false, message: 'Reply OK' }),
+        arguments: json(call.args),
         id: 'fc_' + id,
         status: 'completed',
       }

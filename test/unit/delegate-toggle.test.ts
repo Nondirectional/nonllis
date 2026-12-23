@@ -180,11 +180,11 @@ describe("派发开关", () => {
     } finally { current.mockRestore(); }
   });
 
-  it("第二端无法创建标记时回滚第一端", () => {
+  it("第二端用户目录与派发标记重叠时在写入前拒绝", () => {
     const { root, codex, env } = setup();
-    // 预检时两端均不存在，第一端落盘后，第二端的父路径成为普通文件。
+    // 两端均不存在，不能让第二端的父路径成为普通文件。
     env.PI_CODING_AGENT_DIR = join(markerPath(codex), "agent");
-    expect(() => setDelegation("off", "all", root, env)).toThrow(/codex on/);
-    expect(existsSync(markerPath(codex))).toBe(false);
+    expect(() => setDelegation("off", "all", root, env)).toThrow(/重叠/);
+    expect(existsSync(codex)).toBe(false);
   });
 });

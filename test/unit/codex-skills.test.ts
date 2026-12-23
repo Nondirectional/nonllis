@@ -286,6 +286,15 @@ describe("Codex skills 构建：宿主适配", () => {
     for (const role of ["worker", "reviewer"]) expect(blocks.get("in_progress")).toContain("acp_" + role);
     expect(blocks.get("in_progress")).toContain("fork_context=false");
     expect(workflow.trim().split("\n").length).toBeLessThanOrEqual(80);
+    expect(workflow).toContain("Delegation: review");
+    expect(workflow).toContain("acp_reviewer");
+    expect(workflow).toContain("On only:");
+    expect(workflow).toMatch(/\| `normal` \|.*命中阈值才派（见 `### Sub-agent dispatch`） \| 建议 \|/);
+    const dispatchAt = workflow.search(/^### Sub-agent dispatch$/m);
+    expect(dispatchAt).toBeGreaterThan(0);
+    const dispatchSection = workflow.slice(dispatchAt, workflow.indexOf("\n[workflow-state:", dispatchAt));
+    expect(dispatchSection).toContain("Codex host constraints");
+    expect(blocks.get("in_progress")).toContain("On only: When it saves total cost");
     expect(read(pluginRoot, skillPath("nonllis-check"))).toContain("`acp_reviewer` 只读");
     expect(read(pluginRoot, skillPath("nonllis-before-dev"))).toContain("`acp_worker`");
     for (const name of ["nonllis-finish", "nonllis-journal"]) {
@@ -295,6 +304,8 @@ describe("Codex skills 构建：宿主适配", () => {
       const skill = read(pluginRoot, skillPath(name));
       expect(skill).not.toMatch(/`(?:researcher|planner|oracle|worker|reviewer)`|acp_acp_/);
       expect(skill).toContain("fork_context=false");
+      expect(skill).toContain("`Delegation: review` 时主会话独立完成调研、规划、实现和验证，受管派发只接受独立只读 `acp_reviewer`");
+      expect(skill).toContain("强制评审不可用时标记待独立评审，阻断提交与收尾，不得伪称通过");
     }
   });
 

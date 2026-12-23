@@ -8,6 +8,9 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseWorkflowBlocks, resolveWorkflow } from "../../extensions/nonllis/workflow.ts";
+import { renderState } from "../../extensions/nonllis/runtime.ts";
+import { resolveWorkspace } from "../../extensions/nonllis/workspace.ts";
+import { makeCloseRepo } from "../fixtures/close.ts";
 
 describe("parseWorkflowBlocks", () => {
   it("解析正常块", () => {
@@ -168,7 +171,7 @@ describe("默认工作流的实际注入", () => {
 
   it("单项调研无需建任务，规划只派只读调研，获批后可下放单项实现", () => {
     expect(text).toMatch(/With an active task,.*Active task:.*PRD/);
-    expect(blocks.get("no_task")).toMatch(/simple questions directly.*even one lookup.*researcher.*total cost.*No task creation needed/i);
+    expect(blocks.get("no_task")).toMatch(/simple questions directly.*No task creation needed.*On only:.*even one lookup.*researcher.*total cost/i);
     expect(blocks.get("no_task")).toContain("Use only the requested output format. Omit extra commentary.");
     expect(blocks.get("planning")).toMatch(/total cost.*even one investigation.*read-only .researcher/);
     expect(blocks.get("in_progress")).toMatch(/total cost.*even one approved implementation or test.*worker/);
@@ -230,4 +233,38 @@ it("单模型内置状态块覆盖三个阶段，保留审批、切片和验证�
   expect(blocks.get("in_progress")).toContain("see `/nonllis-finish`");
   expect(blocks.get("in_progress")).not.toContain('outcome: "passed"');
   expect(blocks.get("in_progress")).not.toContain("review.source");
+});
+
+it.each([
+  ["trivial", "no design or independent review"],
+  ["normal", "no added test coverage"],
+  ["large", "Always require independent read-only"],
+])("review 在三个阶段仅去掉内置可选派发，保留 %s 门槛和项目指引", async (tier, rule) => {
+  const fx = makeCloseRepo();
+  try {
+    const ws = await resolveWorkspace(fx.exec, fx.root, "close-test");
+    const render = async () => {
+      const state = await renderState(ws, fx.exec, process.cwd(), { delegation: "review" });
+      expect(state).not.toMatch(/On only:|researcher|planner|oracle|worker|read-only delegation/);
+      return state;
+    };
+    expect(await render()).toContain("仅无任务");
+    const created = await fx.call({ action: "create", title: "Review mode", slug: "review-mode", tier });
+    expect(created.ok, created.text).toBe(true);
+    const name = /\.nonllis\/tasks\/(\S+)/.exec(created.text)![1];
+    expect(await render()).toContain("Planning only");
+    fx.write(`.nonllis/tasks/${name}/prd.md`, "# Goal\n\n## Requirements\n\n- work\n\n## Acceptance Criteria\n\n- [ ] pass\n");
+    const started = await fx.call({ action: "start", name }, { delegation: { delegation: "review" } });
+    expect(started.ok, started.text).toBe(true);
+    const progress = await render();
+    expect(progress).toContain(rule);
+    expect(progress).toContain(`Active task: .nonllis/tasks/${name}`);
+    fx.write(".nonllis/workflow.local.md", "Local On only: keep this rule");
+    fx.write(".nonllis/workflow.md", "[workflow-state:in_progress]\nProject On only: keep this rule\n[/workflow-state:in_progress]");
+    const custom = await renderState(ws, fx.exec, process.cwd(), { delegation: "review" });
+    expect(custom).toContain("Local On only: keep this rule");
+    expect(custom).toContain("Project On only: keep this rule");
+  } finally {
+    fx.cleanup();
+  }
 });

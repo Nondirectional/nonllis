@@ -4,7 +4,9 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { dispatchPolicy, roleGuidelines } from "../../delegate/guidance.ts";
+import { disabledMarker, markerPath, modeNotice, reviewMarker, reviewMarkerPath } from "../../delegate/toggle.ts";
 import { runHook } from "../../codex/hooks.ts";
+import { codexDispatch, codexReview, enabledNotice, skillMapping } from "../../codex/guidance.ts";
 
 const dirs: string[] = [];
 afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
@@ -19,6 +21,11 @@ function fixture() {
     hook_event_name: event, cwd, session_id: "thread", turn_id: "t", ...extra,
   }, host);
   return { dot, cwd, host, hook };
+}
+
+function setReview(host: { env: Record<string, string | undefined> }) {
+  mkdirSync(host.env.CODEX_HOME!, { recursive: true });
+  writeFileSync(reviewMarkerPath(host.env.CODEX_HOME!), reviewMarker);
 }
 
 it("未初始化时静默，初始化之后每轮取项目覆盖，压缩时恢复任务状态", async () => {
@@ -103,4 +110,77 @@ it("同一会话中子线程不接收主会话指引，也不替换原有轮次"
   const files = readdirSync(host.dataDir);
   expect(files).toHaveLength(1);
   expect(JSON.parse(readFileSync(join(host.dataDir, files[0]), "utf8")).turn).toBe("t");
+});
+
+it("review 时启动、恢复、压缩和每轮只鼓励独立 reviewer，不插入日常派发规则", async () => {
+  const { dot, hook, host } = fixture();
+  mkdirSync(dot);
+  setReview(host);
+  const daily = [dispatchPolicy, enabledNotice, ...roleGuidelines("acp_")];
+  for (const source of ["startup", "resume", "compact", "fork"]) {
+    const context = (await hook("SessionStart", { source })).hookSpecificOutput!.additionalContext;
+    expect(context).toContain(modeNotice("review"));
+    expect(context).toContain(codexReview);
+    expect(context.match(/acp_reviewer/g)?.length).toBe(1);
+    expect(context.match(/Delegation: review\./g)?.length).toBe(1);
+    if (source === "compact") {
+      expect(context).toContain("Current nonllis snapshot");
+      expect(context).toContain("Status: no_task");
+    }
+    for (const line of daily) expect(context).not.toContain(line);
+    expect(context).not.toMatch(/acp_(researcher|planner|oracle|worker)\b/);
+  }
+  const prompt = (await hook()).hookSpecificOutput!.additionalContext;
+  expect(prompt).toContain(modeNotice("review"));
+  expect(prompt).toContain(codexReview);
+  expect(prompt).toContain(skillMapping);
+  expect(prompt.match(/Delegation: review\./g)?.length).toBe(1);
+  expect(prompt.match(/acp_reviewer/g)?.length).toBe(1);
+  expect(prompt).toContain("Current nonllis snapshot");
+  expect(prompt).toContain("Status: no_task");
+  expect(prompt).not.toContain("Use Codex agents for host-specific delegation");
+  for (const line of daily) expect(prompt).not.toContain(line);
+  expect(prompt).not.toMatch(/acp_(researcher|planner|oracle|worker)\b/);
+  expect(codexReview).not.toContain(codexDispatch);
+});
+
+it.each(["workflow.md", "workflow.local.md"])("review 保留 %s 的原文并要求报告冲突", async file => {
+  const { dot, host, hook } = fixture();
+  mkdirSync(dot);
+  setReview(host);
+  const rule = "所有实现均须派给 worker";
+  writeFileSync(join(dot, file), file === "workflow.md"
+    ? `[workflow-state:no_task]\n${rule}\n[/workflow-state:no_task]` : rule);
+  const context = (await hook()).hookSpecificOutput!.additionalContext;
+  expect(context).toContain(rule);
+  expect(context).toContain("项目规则与当前模式冲突时明确报告，保留必需评审门槛");
+});
+
+it("项目外 review 在启动、恢复和每轮与 acp_reviewer 角色名对齐", async () => {
+  const { hook, host } = fixture();
+  setReview(host);
+  const expected = `${modeNotice("review")}\n${codexReview}`;
+  for (const extra of [{}, { source: "startup" }, { source: "resume" }, { source: "compact" }]) {
+    const context = (await hook("SessionStart", extra)).hookSpecificOutput!.additionalContext;
+    expect(context).toBe(expected);
+    expect(context).toContain("Delegation: review.");
+    expect(context.match(/acp_reviewer/g)?.length).toBe(1);
+    expect(context).not.toMatch(/acp_(researcher|planner|oracle|worker)\b|主会话调度/);
+  }
+  const prompt = (await hook()).hookSpecificOutput!.additionalContext;
+  expect(prompt).toBe(expected);
+  expect(prompt).toContain("Delegation: review.");
+  expect(prompt).not.toMatch(/acp_(researcher|planner|oracle|worker)\b|主会话调度/);
+});
+
+it("off 时使用不含派发鼓励的 skillMapping", async () => {
+  const { dot, hook, host } = fixture();
+  mkdirSync(dot);
+  mkdirSync(host.env.CODEX_HOME!, { recursive: true });
+  writeFileSync(markerPath(host.env.CODEX_HOME!), disabledMarker);
+  const context = (await hook()).hookSpecificOutput!.additionalContext;
+  expect(context).toContain("Delegation: off.");
+  expect(context).toContain(skillMapping);
+  expect(context).not.toContain("Use Codex agents for host-specific delegation");
+  expect(context).not.toMatch(/acp_(researcher|planner|oracle|worker|reviewer)\b|主会话调度/);
 });

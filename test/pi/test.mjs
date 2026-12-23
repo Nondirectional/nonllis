@@ -95,9 +95,13 @@ function mockProvider(requests) {
         name: "acp_delegate", arguments: JSON.stringify(args),
       } }] });
       emit({}, "tool_calls");
-    } else if ((model === "parent" || model === "pause") && last.role === "user") {
-      const name = model === "parent" ? "acp_delegate" : "read";
-      const args = model === "parent" ? { agent: "worker", task: "child", model: "local/ok" } : { path: "marker.txt" };
+    } else if ((model === "parent" || model === "pause" || model === "review-parent") && last.role === "user") {
+      const name = model === "pause" ? "read" : "acp_delegate";
+      const args = model === "review-parent"
+        ? { agent: "reviewer", task: "independent review", model: "local/ok" }
+        : model === "parent"
+          ? { agent: "worker", task: "child", model: "local/ok" }
+          : { path: "marker.txt" };
       emit({ tool_calls: [{ index: 0, id: "testcall", type: "function", function: { name, arguments: JSON.stringify(args) } }] });
       emit({}, "tool_calls");
     } else if (model === "length") {
@@ -120,7 +124,7 @@ async function smoke(jiti) {
   const provider = {
     baseUrl: "http://127.0.0.1:" + server.address().port + "/v1",
     api: "openai-completions", apiKey: "offline",
-    models: ["lines", "solo-init", "solo", "independent", "ok", "cli-global", "denied", "retry", "pause", "parent", "rpc-abort", "rpc-success", "length"].map(id => ({ id, reasoning: id === "cli-global" })),
+    models: ["lines", "solo-init", "solo", "independent", "ok", "cli-global", "denied", "retry", "pause", "parent", "review-parent", "rpc-abort", "rpc-success", "length"].map(id => ({ id, reasoning: id === "cli-global" })),
   };
   writeFileSync(join(cwd, "marker.txt"), "RESUME_MARKER");
   writeFileSync(join(agentDir, "models.json"), JSON.stringify({ providers: { local: provider } }));
@@ -356,6 +360,54 @@ async function smoke(jiti) {
     const warning = await checkMode(cwd, "暂停派发，保留原有独立评审要求");
     assert.doesNotMatch(warning, /Delegation: off\.|delegate even one/);
     console.log("Pi 关闭派发时保留模型管理、工作流和项目外入口，损坏配置不授权自检");
+
+    // review 只允许可信内置只读 reviewer，且实际调度只跑 reviewer。
+    rmSync(marker);
+    const reviewMarker = join(agentDir, "nonllis-delegate.review");
+    writeFileSync(reviewMarker, "nonllis delegate review\n");
+    const checkReview = async () => {
+      const first = requests.length;
+      const child = promisify(execFile)(process.execPath, [
+        cli, ...args, "--mode", "json", "-p", "--no-session", "--model", "local/ok", "检查 review 设置",
+      ], { cwd, timeout: 15000 });
+      child.child.stdin.end();
+      await child;
+      assert.equal(requests.length, first + 1);
+      const toolNames = names(requests[first]);
+      assert(toolNames.includes("acp_delegate"));
+      assert(toolNames.includes("subagent_models"));
+      assert(toolNames.includes("nonllis_init"));
+      const tool = requests[first].tools.find(t => t.function.name === "acp_delegate");
+      assert.match(tool.function.description, /仅用于达到独立评审条件时派发内置只读 reviewer/);
+      assert.doesNotMatch(tool.function.description, /worker|researcher|planner|oracle/);
+      const text = JSON.stringify(requests[first].messages);
+      assert.equal(text.split("Delegation: review.").length, 2);
+      assert.doesNotMatch(text, /主会话调度|追踪调用链交给 researcher|实现与验证交给 worker|复杂依赖由 planner|方案取舍咨询 oracle/);
+      assert.doesNotMatch(text, /On only: /);
+    };
+    await checkReview();
+
+    const refusedStart = requests.length;
+    const refusedReview = promisify(execFile)(process.execPath, [
+      cli, ...args, "--mode", "json", "-p", "--no-session", "--model", "local/parent", "delegate worker",
+    ], { cwd, timeout: 15000 });
+    refusedReview.child.stdin.end();
+    await refusedReview;
+    assert.equal(requests.length, refusedStart + 2);
+    assert(!requests.slice(refusedStart).some(r => r.model === "ok"));
+    assert.match(JSON.stringify(requests.at(-1).messages), /review 模式仅允许内置只读 reviewer/);
+
+    const reviewStart = requests.length;
+    const allowedReview = promisify(execFile)(process.execPath, [
+      cli, ...args, "--mode", "json", "-p", "--no-session", "--model", "local/review-parent", "delegate reviewer",
+    ], { cwd, timeout: 25000 });
+    allowedReview.child.stdin.end();
+    await allowedReview;
+    assert(requests.slice(reviewStart).some(r => r.model === "ok"));
+    const reviewChild = requests.slice(reviewStart).find(r => r.model === "ok");
+    assert(!names(reviewChild).some(n => /^(acp_delegate|nonllis_|subagent_models)/.test(n)));
+    assert.match(JSON.stringify(requests.at(-1).messages), /本地成功|acp_delegate completed|独立 review/);
+    console.log("Pi review 模式仅暴露并调度可信只读 reviewer，拒绝其他角色");
   } finally {
     hooks.get("session_shutdown")?.();
     server.closeAllConnections();

@@ -367,6 +367,7 @@ describe("派发手册与收尾门禁", () => {
     const prompts = ["start", "finish"].map(name => readFileSync(join(REPO_ROOT, "prompts/nonllis-" + name + ".md"), "utf8"));
     for (const text of [...["brainstorm", "before-dev", "check", "update-spec"].map(skill), ...prompts]) {
       expect(text).toContain("Delegation: off");
+      expect(text).toContain("Delegation: review");
     }
     expect(skill("check")).toMatch(/所有档位.*逐行复核.*复验.*提交和收尾.*自检/);
   });

@@ -71,6 +71,43 @@ function assertCloseSuccess(text: string, name: string, oid: string): { session:
 }
 
 describe("nonllis_task close 成功路径", () => {
+  it.each([
+    ["trivial", ["src/copy.ts"], false],
+    ["normal", ["src/fix.ts", "src/fix.test.ts"], false],
+    ["normal", ["src/fix.ts"], true],
+    ["normal", ["src/fix.ts", "tests/fix.test.ts"], true],
+    ["large", ["src/fix.ts", "src/fix.test.ts"], true],
+  ] as const)("review 模式按原门槛核对 %s %j", async (tier, files, required) => {
+    const fx = repo();
+    const { name, oid } = await ready(fx, "review-mode", { tier, files: [...files] });
+    const opts = { delegation: { delegation: "review" } } as const;
+    const independent = params(name, oid);
+    const self = params(name, oid, { review: {
+      kind: "self", outcome: "passed", commits: [oid],
+      conclusion: "逐行复核本次变更和回归测试，完整验证通过",
+    } });
+    if (required) {
+      const rejected = await fx.close(self, opts);
+      expect(rejected.ok, rejected.text).toBe(false);
+      expect(rejected.text).toContain("independent review");
+      for (const bad of [
+        { source: undefined }, { outcome: "failed" as const },
+        { conclusion: "评审已启动" }, { commits: [fx.git(["rev-parse", "HEAD^"])] },
+      ]) {
+        const result = await fx.close({ ...independent, review: { ...independent.review, ...bad } }, opts);
+        expect(result.ok, result.text).toBe(false);
+      }
+      expect(fx.git(["status", "--porcelain"])).toBe("");
+      expect(fx.git(["rev-parse", "HEAD"])).toBe(oid);
+    }
+    const accepted = required ? independent : self;
+    const result = await fx.close(accepted, opts);
+    expect(result.ok, result.text).toBe(true);
+    const { closeOut } = assertCloseSuccess(result.text, name, oid);
+    expect(await fx.close(accepted, opts)).toEqual(result);
+    expect(fx.git(["rev-parse", "HEAD"])).toBe(closeOut);
+  });
+
   it("原子写不覆盖同名临时文件或跟随已有链接", async () => {
     const fx = repo();
     const { name, oid } = await ready(fx);

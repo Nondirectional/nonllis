@@ -4,7 +4,8 @@
  * 子进程仍加载扩展以使用其他宿主能力，在注册入口前按深度退出。
  *
  * 用户级派发开关由 delegate/toggle.ts 读取：
- * 关闭或设置异常时跳过派发入口，只保留模型配置；提示用 before_agent_start 注入，
+ * off 或设置异常时跳过派发入口，只保留模型配置；review 仅注册受管只读评审入口，
+ * 并在实际派发前复核角色与工具白名单。提示用 before_agent_start 注入，
  * 让主模型知道本次运行的调度规则，同时不占用工具清单。
  */
 
@@ -17,7 +18,7 @@ import type { ExtensionAPI, ExtensionContext, ExtensionUIContext } from "@earend
 
 import { roleGuidelines } from "../../delegate/guidance.ts";
 import { delegateMode, modeNotice } from "../../delegate/toggle.ts";
-import { discoverAgents, findAgent, formatAgentList, roleFiles } from "./agents.ts";
+import { discoverAgents, findAgent, formatAgentList, roleFiles, type AgentConfig } from "./agents.ts";
 import {
   currentDepth,
   formatModelArg,
@@ -29,7 +30,7 @@ import {
   THINKING_LEVELS,
   type Policy,
 } from "./config.ts";
-import { DELEGATE_SYSTEM_NOTE, NOTIFY_CUSTOM_TYPE, Notifier, alreadyDelivered, formatWaitBody } from "./notify.ts";
+import { DELEGATE_SYSTEM_NOTE, NOTIFICATION_NOTE, NOTIFY_CUSTOM_TYPE, Notifier, alreadyDelivered, formatWaitBody } from "./notify.ts";
 import { Runner, type DelegateRun } from "./runner.ts";
 import { fleetSnapshot, fmtDuration, plain, widgetLines, widgetModel, widgetSegments } from "./fleet.ts";
 import { registerSubmodel } from "./submodel.ts";
@@ -125,11 +126,15 @@ const HEARTBEAT_INTERVAL_MS = 60_000;
 /** pi 1.8.0 的 Esc 原始字节序列（无修饰键的裸 ESC）。非 Windows 终端发送 \x1b。 */
 const RAW_ESC = "\x1b";
 
+/** 角色加载时已按包内模板收紧工具。评审再核对最终角色和来源，拒绝同名自定义正文。 */
+function trustedReviewer(role: AgentConfig | undefined): boolean {
+  return role?.name.toLowerCase() === "reviewer" && !!role.trustedBuiltin && !!role.tools;
+}
+
 export default function (pi: ExtensionAPI) {
   if (currentDepth() > 0) return;
   const mode = delegateMode("pi");
-  if (mode !== "on") {
-    // 也可在项目外单独加载。两端入口共用同一键，避免重复提示。
+  if (mode === "off" || typeof mode === "object") {
     pi.on("before_agent_start", (event) => {
       event.systemPromptOptions.sections.nonllis_delegation = modeNotice(mode);
     });
@@ -137,6 +142,7 @@ export default function (pi: ExtensionAPI) {
     return;
   }
   const policy: Policy = resolvePolicy();
+  const reviewOnly = mode === "review";
 
   // 通知管理器需要 runner，runner 的 onDone 又要通知——先用一个可变引用把它们接起来。
   let notifier: Notifier | null = null;
@@ -151,7 +157,7 @@ export default function (pi: ExtensionAPI) {
     // 子代理每次工具调用开始/结束都即时刷新 widget 的"正在干什么"列
     onActivity: () => requestWidgetRender(),
   });
-  notifier = new Notifier(pi, runner, policy);
+  notifier = new Notifier(pi, runner, policy, reviewOnly);
 
   // ── widget：编辑器下方（状态栏上方）常驻，一行一个正在跑的子代理 ─────────────
   //   角色 · 工作时长 · 任务标题 · 最近活动
@@ -286,10 +292,17 @@ export default function (pi: ExtensionAPI) {
     }
     const ctxCwd = ctx.cwd ?? process.cwd();
     const agents = discoverAgents(ctxCwd);
-    const role = findAgent(agents, input.agent);
+    const role = typeof input?.agent === "string" ? findAgent(agents, input.agent) : undefined;
+    // Pi 的单次工具没有批量协议。拒绝混入列表或续跑参数，避免在旧上下文中评审。
+    if (reviewOnly && (!trustedReviewer(role) || Array.isArray(input) || "tasks" in input || "agents" in input || "batch" in input)) {
+      return text("review 模式仅允许内置只读 reviewer 参与独立评审。请检查角色配置并单独派发。");
+    }
     if (!role) return text(`未知角色 "${input.agent}"。可用角色：\n${formatAgentList(agents)}`);
 
     let task = (input.task ?? "").trim();
+    if (reviewOnly && input.resumeFrom !== undefined) {
+      return text("review 模式禁止续跑，独立评审需在新上下文重新派发。");
+    }
     const resumeRun = input.resumeFrom ? runner.runs.get(input.resumeFrom) : undefined;
     if (input.resumeFrom && !resumeRun) return text(`resumeFrom "${input.resumeFrom}" 不是本会话已知的 runId。`);
     if (resumeRun && resumeRun.agent.toLowerCase() !== role.name.toLowerCase()) {
@@ -369,7 +382,7 @@ export default function (pi: ExtensionAPI) {
       return text(alreadyDelivered(run), { runId: run.runId, status: run.status });
     }
     run.consumed = true; // 正文由此结果交付；通知不再发
-    const res = text(formatWaitBody(run), { runId: run.runId, status: run.status });
+    const res = text(formatWaitBody(run, reviewOnly), { runId: run.runId, status: run.status });
     const u = usageOf(run);
     if (u) res.usage = u;
     return res;
@@ -377,17 +390,24 @@ export default function (pi: ExtensionAPI) {
 
   const ThinkingEnum = Type.Union(THINKING_LEVELS.map((t) => Type.Literal(t)));
 
+  const reviewDescription = reviewOnly
+    ? "仅用于达到独立评审条件时派发内置只读 reviewer。拒绝其他角色、批量请求与续跑。角色如下\n" +
+      formatAgentList(roleFiles(process.cwd()).filter(trustedReviewer))
+    : null;
+
   pi.registerTool({
     name: "acp_delegate",
     label: "ACP Delegate",
-    description:
+    description: reviewDescription ??
       "派发独立任务。同步返回结果，异步返回 runId。角色如下\n" + formatAgentList(roleFiles(process.cwd())),
-    promptSnippet: "Delegate with self-contained scope and evidence.",
-    promptGuidelines: roleGuidelines(""),
+    promptSnippet: reviewOnly
+      ? "Delegate an independent read-only reviewer only when the review threshold is met."
+      : "Delegate with self-contained scope and evidence.",
+    promptGuidelines: reviewOnly ? ["仅派发必需的独立只读 reviewer。禁止子代理再次派发。"] : roleGuidelines(""),
     parameters: Type.Object({
-      agent: Type.String({ description: "角色名（见角色清单）" }),
+      agent: Type.String({ description: reviewOnly ? "仅 reviewer（独立只读评审）" : "角色名（见角色清单）" }),
       task: Type.Optional(Type.String({ description: "完整、自包含的任务描述" })),
-      resumeFrom: Type.Optional(Type.String({ description: "续跑：同一角色已存在 run 的 runId" })),
+      resumeFrom: Type.Optional(Type.String({ description: reviewOnly ? "review 模式禁止续跑；独立评审须在新上下文重新派发" : "续跑：同一角色已存在 run 的 runId" })),
       cwd: Type.Optional(Type.String({ description: "子代理工作目录，默认当前目录" })),
       model: Type.Optional(Type.String({ description: "覆盖角色默认模型，provider/id[:thinking]" })),
       thinkingLevel: Type.Optional(ThinkingEnum),
@@ -423,7 +443,7 @@ export default function (pi: ExtensionAPI) {
   pi.registerTool({
     name: "acp_delegate_cancel",
     label: "ACP Delegate Cancel",
-    description: "取消排队或运行中的任务，保留结果。会话已落盘可用 resumeFrom 续跑。",
+    description: reviewOnly ? "取消排队或运行中的评审，保留结果。取消后评审仍待完成。" : "取消排队或运行中的任务，保留结果。会话已落盘可用 resumeFrom 续跑。",
     parameters: Type.Object({ runId: Type.String() }),
     async execute(_id, input: { runId: string }) {
       const before = runner.runs.get(input.runId);
@@ -460,7 +480,9 @@ export default function (pi: ExtensionAPI) {
       const opts = (event as { systemPromptOptions?: { sections?: Record<string, string> } }).systemPromptOptions;
       if (!opts) return;
       opts.sections ??= {};
-      opts.sections["acp-delegate-notifications"] = DELEGATE_SYSTEM_NOTE;
+      // 项目外单独加载时也要有模式提示；与 nonllis/index.ts 共用同一键，避免重复段落。
+      if (reviewOnly) opts.sections.nonllis_delegation = modeNotice("review");
+      opts.sections["acp-delegate-notifications"] = reviewOnly ? NOTIFICATION_NOTE : DELEGATE_SYSTEM_NOTE;
     });
   }
 

@@ -220,7 +220,7 @@ export async function verifyEvidence(
   work: Array<TaskCommit & { root: string }>,
 ): Promise<void> {
   if (typeof mode === "object") fail(`delegation configuration is invalid: ${mode.warning}`);
-  if (mode !== "on" && mode !== "off") fail(`unknown delegation mode: ${String(mode)}`);
+  if (mode !== "on" && mode !== "review" && mode !== "off") fail(`unknown delegation mode: ${String(mode)}`);
   if (ws.isWorktree) fail("close is a repo-level action; run it in the main checkout.");
   if (task.name !== input.name) fail(`task.json name "${task.name}" does not match close name "${input.name}".`);
 
@@ -262,7 +262,7 @@ export async function verifyEvidence(
   const source = input.review.source?.trim();
   if (input.review.kind === "independent" && !source) fail("independent review requires a traceable review.source.");
   if (mode === "off" && input.review.kind !== "self") fail("delegation is off; self-check evidence is required for every tier.");
-  if (mode === "on" && floor === "large" && input.review.kind !== "independent") {
+  if (mode !== "off" && floor === "large" && input.review.kind !== "independent") {
     fail("independent review is required (tier=large).");
   }
   if (floor !== "trivial" && (mode === "off" || input.review.kind === "independent")) return;

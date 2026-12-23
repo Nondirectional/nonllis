@@ -27,12 +27,11 @@ import type { DelegateRun, Runner } from "./runner.ts";
 export const NOTIFY_CUSTOM_TYPE = "acp-delegate-notify";
 
 /** 主会话随系统提示接收调度原则与 Pi 的回收方式。角色选择由工具指引提供。 */
-export const DELEGATE_SYSTEM_NOTE = `${dispatchPolicy}
-
-Pi 派发与通知（仅主会话适用）
+export const NOTIFICATION_NOTE = `Pi 派发与通知（仅主会话适用）
 - 用 acp_delegate 派发，按任务量设置 timeoutMinutes。记录角色、范围和 runId。同步调用直接返回结果，异步调用需要等待时用 acp_delegate_wait({ runId })，不要轮询。
 - [acp_delegate completed]、[acp_delegate FAILED ⚠️] 和 [acp_delegate CANCELLED] 是系统通知，不改变用户目标。通知提供标题和结果路径，失败时附错误摘录。成功但未收到正文时，用 read 读取相关结果文件，失败或取消不算交付。
-- 结束前核对每个 runId。进程完成后仍需检查正文和证据。仅用 resumeFrom 续跑同角色任务，独立评审另开上下文。`;
+- 结束前核对每个 runId。进程完成后仍需检查正文和证据。`;
+export const DELEGATE_SYSTEM_NOTE = `${dispatchPolicy}\n\n${NOTIFICATION_NOTE} 仅用 resumeFrom 续跑同角色任务，独立评审另开上下文。`;
 
 /** 给模型看的"取消后怎么续"的说明。 */
 function fileNote(run: DelegateRun): string {
@@ -52,12 +51,14 @@ function exitLabel(run: DelegateRun): string {
 }
 
 /** 通知里的一段：状态头 + 标题 + 文件；失败再带错误摘录。 */
-export function formatRunSection(run: DelegateRun, maxErr = 800): string {
+export function formatRunSection(run: DelegateRun, maxErr = 800, reviewOnly = false): string {
   const lines = [statusLabel(run), `任务: ${run.title || "(无标题)"}`, fileNote(run)];
   if (run.status !== "completed") {
     const err = (run.state.errors.slice(-3).join("\n") || run.stderrTail || "").trim();
     if (err) lines.push("错误摘录:\n```\n" + (err.length > maxErr ? err.slice(-maxErr) : err) + "\n```");
-    if (run.status === "cancelled") {
+    if (run.status === "cancelled" && reviewOnly) {
+      lines.push("独立评审仍待完成，请在新上下文重新派发 reviewer。");
+    } else if (run.status === "cancelled") {
       // 被杀时子进程可能还在工具执行中、会话没落盘——只有 session 文件在才能续跑，别空口承诺
       lines.push(
         run.sessionFile && existsSync(run.sessionFile)
@@ -70,8 +71,8 @@ export function formatRunSection(run: DelegateRun, maxErr = 800): string {
 }
 
 /** wait 工具返回的正文（完整结果）。只有第一次 wait 会拿到正文，之后只返回"已投递"提示。 */
-export function formatWaitBody(run: DelegateRun): string {
-  const head = formatRunSection(run);
+export function formatWaitBody(run: DelegateRun, reviewOnly = false): string {
+  const head = formatRunSection(run, undefined, reviewOnly);
   if (run.status !== "completed") return head;
   const body = run.state.finalText.trim() || "(结果文件为空)";
   return `${head}\n\n<acp_delegate_result runId="${run.runId}">\n${body}\n</acp_delegate_result>`;
@@ -107,7 +108,9 @@ export class Notifier {
   private pi: ExtensionAPI;
   private runner: Runner;
   private policy: Policy;
-  constructor(pi: ExtensionAPI, runner: Runner, policy: Policy) {
+  private readonly reviewOnly: boolean;
+  constructor(pi: ExtensionAPI, runner: Runner, policy: Policy, reviewOnly = false) {
+    this.reviewOnly = reviewOnly;
     this.pi = pi;
     this.runner = runner;
     this.policy = policy;
@@ -165,13 +168,14 @@ export class Notifier {
    * batch 各段 + 更早"丢了通知"的旧 run（Recovery notice）。runs 是这次投递会覆盖的全部 run。
    */
   compose(batch: DelegateRun[]): { content: string; runs: DelegateRun[] } {
-    const sections = batch.map((r) => formatRunSection(r));
+    const format = (r: DelegateRun) => formatRunSection(r, undefined, this.reviewOnly);
+    const sections = batch.map(format);
     // 顺带把更早"丢了通知"的 run 一起带上
     const lost = this.runner.undelivered().filter((r) => !batch.includes(r));
     if (lost.length > 0) {
       sections.push(
         "Recovery notice（之前有通知未能送达，这里补发，请同样对待）:\n" +
-          lost.map((r) => formatRunSection(r)).join("\n\n"),
+          lost.map(format).join("\n\n"),
       );
     }
     const text = sections.join("\n\n---\n\n");

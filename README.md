@@ -24,21 +24,30 @@ nonllis init
 
 该命令在**当前目录**创建 `.nonllis/`，列出新建和跳过的文件，并更新 `AGENTS.md` 中的受管块。再次执行会补齐缺失内容，保留已有任务、规范、日志和多仓清单。新建多仓清单继续使用 `nonllis_init` 的 `repos` 参数，见 [多仓接入](docs/polyrepo-rollout.md)。
 
-## 只用主模型工作
+## 选择派发模式
 
-派发默认开启。安装支持开关的 CLI 和宿主集成后，在任意目录运行以下命令。省略宿主或指定 `all` 会同时操作 Codex 和 Pi。
+| 模式 | 调研、规划、实现与验证 | 评审 |
+|---|---|---|
+| `on`（默认） | 主会话按预期成本决定分工 | 按风险独立评审 |
+| `review` | 主会话完成 | 仅派发必需的独立只读评审 |
+| `off` | 主会话完成 | 所有档位逐行自检并运行完整检查 |
+
+在任意目录运行。省略宿主或指定 `all` 同时操作 Codex 和 Pi。设置按用户和宿主保存，切换后请重启相应宿主并新开会话。正在运行的任务不会被取消。
 
 ```sh
 nonllis delegate status
-nonllis delegate off
-nonllis delegate on pi
+nonllis delegate review
+nonllis delegate review codex
+nonllis delegate off pi
 nonllis delegate status codex
 nonllis delegate on
 ```
 
-切换后重新启动宿主并新开会话。切换不会取消已启动的任务。关闭时，主模型独立调研、实现和验证，所有档位都要逐行复核改动并运行完整检查。通过后可正常提交和收尾，日志记录自检。任务审批、模型管理和模型偏好保留。重新开启后恢复下文的角色分工和独立评审要求。临时额度不足不会自动切换模式。
+`review` 与 `on` 保留相同门槛。免任务小改与 `trivial` 自检。`normal` 跨层、触及不变量、新增公共接口或工具签名、变更超过 300 行或没有新增测试覆盖时须独立评审。`large` 始终必审。缺失、失败或过期的必需评审会阻止提交和收尾。修正后须复验、复审。临时额度不足不会自动切换模式。
 
-设置按用户保存，升级后保留。关闭标记 `nonllis-delegate.disabled` 位于 `$CODEX_HOME`（默认 `~/.codex`）或 `$PI_CODING_AGENT_DIR`（默认 `~/.pi/agent`）。开关仅控制 nonllis。Pi 关闭派发工具、通知与 Fleet，Codex 的受管技能和提示停止派发，宿主原生子代理能力仍可用。若仍有派发提示，检查自定义 `AGENTS.md`、项目工作流和其他插件，这些文件不会被自动改写。
+Pi 在 `review` 下只接受受管的只读 reviewer，在 `off` 下关闭派发工具、通知和 Fleet。Codex 通过受管技能与提示引导原生角色，宿主自身的权限和显式指令仍生效。项目规则、审批要求和模型偏好保留。
+
+设置目录为 `$CODEX_HOME`（默认 `~/.codex`）或 `$PI_CODING_AGENT_DIR`（默认 `~/.pi/agent`）。旧的 `nonllis-delegate.disabled` 仍代表 off，`nonllis-delegate.review` 代表 review。两者同时存在、内容异常或无法读取时，检查报错列出的文件，先解决冲突再重启。使用 review 前请一并升级 CLI 和宿主集成，旧版无法识别新标记。
 
 ## 配置全局子代理模型
 
@@ -90,7 +99,7 @@ nonllis submodel pi reset worker
 - **Codex**　安装前运行 `nonllis install codex --dry-run`。可接管校验通过的 `codex-acp-delegate` v0.2 生成物并保留偏好。手改文件需先移到受管目录之外，核实差异后再装。若 `nonllis-local` 指向其他路径，先从原目录管理或按下文的手动卸载步骤移除旧来源。
 - **回退**　先按项目、后按宿主卸载集成版。卸载保留项目任务、非托管文件和模型偏好。需要回到独立版时，在原位置重新安装原版 nonllis 和对应的旧 delegate 包。不要混用两个版本的卸载脚本。
 
-## 子代理协作（派发开启时）
+## 子代理协作（on 模式）
 
 | 分工 | Pi | Codex |
 |---|---|---|

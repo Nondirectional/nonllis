@@ -108,6 +108,7 @@ async function check() {
   console.log("✓ detached plugin, skills, five MCP tools, silent empty project");
   if (mode !== "install") {
     const marker = join(env.CODEX_HOME, "nonllis-delegate.disabled");
+    const reviewMarker = join(env.CODEX_HOME, "nonllis-delegate.review");
     writeFileSync(marker, "nonllis delegate off\n");
     run(process.execPath, fileURLToPath(new URL("../../codex/delegate/cli.mjs", import.meta.url)), "install");
     const disabled = await turn([], { message: "$acp-delegate" });
@@ -158,6 +159,19 @@ async function check() {
       assert.doesNotMatch(latest, /Dispatch paths:|acp_reviewer|主会话调度/);
       rmSync(marker);
       console.log("✓ single-model resume and compaction");
+      writeFileSync(reviewMarker, "nonllis delegate review\n");
+      const reviewTurn = await turn([task("current")], { resume: a.id, forceCompact: true });
+      assert.match(reviewTurn.state, /Delegation: review\./);
+      assert.match(reviewTurn.state, /acp_reviewer/);
+      assert.doesNotMatch(reviewTurn.state, /主会话调度|Use Codex agents for host-specific delegation|On only:|acp_researcher|acp_worker/);
+      assert(requests.length >= 3);
+      const reviewLatest = requests.at(-1).input.filter(m => m.role === "developer")
+        .flatMap(m => m.content.map(c => c.text)).filter(s => s.includes("Current nonllis snapshot")).at(-1);
+      assert.match(reviewLatest, /Delegation: review\./);
+      assert.match(reviewLatest, /acp_reviewer/);
+      assert.doesNotMatch(reviewLatest, /主会话调度|Use Codex agents for host-specific delegation|On only:|acp_researcher|acp_worker/);
+      rmSync(reviewMarker);
+      console.log("✓ review-mode resume and compaction");
       git("add", "--", ".nonllis", "AGENTS.md");
       git("commit", "-qm", `work\n\nTask: ${name}`);
       const oid = git("rev-parse", "HEAD");

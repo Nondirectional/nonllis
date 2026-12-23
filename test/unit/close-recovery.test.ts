@@ -87,6 +87,40 @@ async function withWriteFailure(target: string, run: () => Promise<void>, after 
 describe("close 分步故障与恢复", () => {
   const month = localDate().slice(0, 7);
 
+  it("off 自检收尾中断后切到 review，恢复前重新核对缺少测试覆盖的普通任务", async () => {
+    const fx = repo();
+    const { name, params, oid } = await ready(fx);
+    params.review = { kind: "self", outcome: "passed", commits: [oid], conclusion: "逐行自检并运行完整校验通过" };
+    const solo = { delegation: { delegation: "off" } } as const;
+    await withWriteFailure(join(fx.root, ".nonllis/workspace/non/index.md"), async () => {
+      const interrupted = await fx.close(params, solo);
+      expect(interrupted.ok, interrupted.text).toBe(false);
+      expect(interrupted.text).toContain("simulated write failure");
+    });
+    const before = singleCloseState(fx, name);
+    const blocked = await fx.close(params, { delegation: { delegation: "review" } });
+    expect(blocked.ok).toBe(false);
+    expect(blocked.text).toContain("independent review is required");
+    expect(singleCloseState(fx, name)).toEqual(before);
+    expect(existsSync(join(fx.root, PENDING))).toBe(true);
+  });
+
+  it("review 的收尾中断后保留独立评审约束，原参恢复只有一次写入", async () => {
+    const fx = repo();
+    const { name, params } = await ready(fx);
+    const opts = { delegation: { delegation: "review" } } as const;
+    await withWriteFailure(join(fx.root, ".nonllis/workspace/non/index.md"), async () => {
+      expect((await fx.close(params, opts)).ok).toBe(false);
+    });
+    expect(existsSync(join(fx.root, PENDING))).toBe(true);
+    const blocked = await fx.close(params, { delegation: { delegation: { warning: "conflict" } } });
+    expect(blocked.ok).toBe(false);
+    const resumed = await fx.close(params, opts);
+    expect(resumed.ok, resumed.text).toBe(true);
+    expect(await fx.close(params, opts)).toEqual(resumed);
+    expect(singleCloseState(fx, name)).toMatchObject({ sessions: 1, archived: [name], closeCommits: 1 });
+  });
+
   it.each([
     ["目录移动后", (fx: CloseTool, name: string) => `${fx.root}/.nonllis/tasks/archive/${month}/${name}/task.json`],
     ["日志追加后", (fx: CloseTool) => `${fx.root}/.nonllis/workspace/non/journal-1.md`],

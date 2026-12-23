@@ -16,20 +16,33 @@ function location(host: Host, env: NodeJS.ProcessEnv) {
   let parent = home;
   while (!lstatSync(parent, { throwIfNoEntry: false })) parent = dirname(parent);
   const suffix = relative(parent, home);
-  const canonical = resolve(realpathSync(parent), suffix);
-  return { user, fallback, home, canonical, parent, suffix };
+  const canonicalParent = realpathSync(parent);
+  const canonical = resolve(canonicalParent, suffix);
+  return { user, fallback, home, canonical, parent, canonicalParent, suffix };
 }
 
 /** 目录身份不随命令所在的项目变化。已有目录还需识别绑定挂载等同一文件系统别名。 */
-export function sameHostDirectory(env: NodeJS.ProcessEnv) {
+export function sameHostDirectory(env: NodeJS.ProcessEnv, reserved: ((home: string) => string)[] = []) {
   const a = location("codex", env);
   const b = location("pi", env);
   if (!a || !b) return false; // 相对路径永远不能用作宿主目录。
-  if (a.canonical === b.canonical) return true;
-  if (a.suffix !== b.suffix) return false;
+  // 最深已存在祖先可能是同一目录的不同挂载。把未创建的后缀投影到同一祖先再比较。
   const left = statSync(a.parent);
   const right = statSync(b.parent);
-  return left.dev === right.dev && left.ino === right.ino;
+  const sameParent = left.dev === right.dev && left.ino === right.ino;
+  const otherHome = sameParent ? resolve(a.canonicalParent, b.suffix) : b.canonical;
+  if (a.canonical === otherHome) return true;
+  // 路径尚未落盘时不能依赖 realpath 消除大小写别名，保守地保护两种标记。
+  if (sameParent && a.suffix.toLowerCase() === b.suffix.toLowerCase()) return true;
+  for (const marker of reserved) {
+    for (const [home, other] of [[a.canonical, otherHome], [otherHome, a.canonical]]) {
+      const path = marker(home);
+      if (other.toLowerCase() === path.toLowerCase() || other.toLowerCase().startsWith(path.toLowerCase() + sep)) {
+        throw new Error("宿主目录与派发标记重叠 " + path);
+      }
+    }
+  }
+  return false;
 }
 
 export function modelHome(host: Host, cwd = process.cwd(), env = process.env) {

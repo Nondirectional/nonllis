@@ -15,7 +15,7 @@ description: "Only in projects with a .nonllis/ directory. After implementation,
 
 先核对当前模式。仅在明确 `Delegation: off` 时，所有档位由主模型逐行复核 diff 和新增文件，完成下方检查，修复后复验。提交和收尾仍按用户授权执行，归档后再记自检结论和风险。保留档位与切片要求，跳过独立评审。额度耗尽、评审失败或设置异常均不能代替用户关闭派发。
 
-开启派发时**先看档位**（注入的 `Tier:` 行，缺失即 `normal`）：
+`Delegation: review` 仅派独立只读评审员，修复和验证由主会话完成。review 与 on 模式都**先看档位**（注入的 `Tier:` 行，缺失即 `normal`）：
 
 - `trivial`：**不派**。主模型逐行复核 diff + 跑全量校验，复核结论（改了什么、风险点、验证结果）写进 journal。
 - `normal`：按下面阈值表判断，**命中任一条就派**。
@@ -31,9 +31,9 @@ description: "Only in projects with a .nonllis/ directory. After implementation,
 
 `normal` 一条都不命中 → 不派，走与 `trivial` 相同的自检路径（逐行复核 + 全量校验 + 结论进 journal）。跨 ≥2 个顶层目录且含 `extensions/`、碰不变量、新增接口或 diff > 300 行须用 `large`。范围超出当前档位时先 `nonllis_task start tier=normal` 或 `tier=large` 升档（只能升不能降），按新档位要求执行。纯文档跨层和无新增测试覆盖单独触发评审时不必升档。阈值（300 行）靠 journal 的 `dispatch:` 记录校准，不要反复调。
 
-## 派发独立评审（仅开启且命中时）
+## 派发独立评审（on 或 review 命中门槛时）
 
-- 用 `acp_delegate` 的 `reviewer`，独立上下文、只读，不复用实现线程。首行复制本轮 `Active task:` 实际路径，线任务保留 `lines/<line>/`。
+- 用 `acp_delegate` 的 `reviewer`，独立上下文、只读，不复用实现线程。首行复制本轮 `Active task:` 实际路径，线任务保留 `lines/<line>/`。同轮启动后尚无摘要时，用 `nonllis_task current` 与 `start` 返回的 PRD 绝对路径核实任务目录，再填写 `Active task:`。
 - 附 `prd.md`、`design.md`（若有）、`.nonllis/spec/index.md` 和实际代码根的绝对路径、客户线、目标、验收标准、原可写范围和变更边界。评审期间无可写文件。
 - 合并为一次交接，列出改动文件（含未跟踪文件）、校验命令、结果和未验证项。给出定位依据，省略完整 diff 和过程日志。评审者独立读取实际改动，主会话核对证据后只补缺口。
 - `reviewer` 按严重性返回 file:line、影响和复现依据，明确未验证项。主会话核实后交实现者修复并复验，将新 diff 与证据交回独立评审，直到通过。

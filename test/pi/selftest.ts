@@ -12,7 +12,7 @@ import { applyEventLine, newEventState, assistantText } from "../../extensions/d
 import { Gate, taskTitle, taskWithProtocol, buildChildEnv, buildPiArgs, extensionArgsForChild, extensionLoadedViaArgv, packageExtensionEntries } from "../../extensions/delegate/runner.ts";
 import { applyChange, buildTable, buildTargets, describeThinkingSummary, findTarget, formatResult, parseModelSpec, parseThinkingSpec, resetTarget, setFrontmatterField, THINKING_TARGET_ID } from "../../extensions/delegate/submodel.ts";
 import { visibleWidth } from "@earendil-works/pi-tui";
-import { formatRunSection, alreadyDelivered, Notifier, DELEGATE_SYSTEM_NOTE } from "../../extensions/delegate/notify.ts";
+import { formatRunSection, formatWaitBody, alreadyDelivered, Notifier, DELEGATE_SYSTEM_NOTE } from "../../extensions/delegate/notify.ts";
 import { orderRuns, widgetLines, widgetModel, widgetRow, widgetSegments, widgetLine, oneLine, WIDGET_MAX_ROWS } from "../../extensions/delegate/fleet.ts";
 import type { AgentConfig } from "../../extensions/delegate/agents.ts";
 import { Runner, type DelegateRun } from "../../extensions/delegate/runner.ts";
@@ -119,6 +119,7 @@ eq("reviewer 工具白名单", findAgent(agents, "reviewer")?.tools, ["read", "b
 eq("worker 无白名单", findAgent(agents, "worker")?.tools, undefined);
 eq("reviewer 模板不写 model（继承父会话模型）", findAgent(builtinAgentTemplates(), "reviewer")?.model, undefined);
 eq("reviewer 模板 thinking 默认 max", findAgent(builtinAgentTemplates(), "reviewer")?.thinking, "max");
+eq("内置 reviewer 带可信来源标记", findAgent(builtinAgentTemplates(), "reviewer")?.trustedBuiltin, true);
 eq("内置模板恰好 5 个（_shared/ 不被当角色）", builtinAgentTemplates().map(a => a.name).sort(), ["oracle", "planner", "researcher", "reviewer", "worker"]);
 eq("大小写不敏感", findAgent(agents, "Reviewer")?.name, "reviewer");
 eq("角色提示词非空", (findAgent(agents, "reviewer")?.systemPrompt.length ?? 0) > 100, true);
@@ -361,6 +362,16 @@ eq("gate release 后 FIFO 启动", order, ["a", "b"]);
 // notify 格式
 const run: any = { runId: "del_t1", agent: "reviewer", title: "评审 X", status: "failed", exitCode: 1, outFile: "/tmp/x.out", state: { errors: ["boom"] }, stderrTail: "" };
 eq("failed 头", formatRunSection(run).split("\n")[0], "[acp_delegate FAILED ⚠️] **reviewer** (runId `del_t1`, exit 1)");
+{
+  // 即使取消时会话文件已存在，review 也必须从空上下文重新评审。
+  const cancelled = { ...run, status: "cancelled", sessionFile: join(packageDir(), "agents/reviewer.md") };
+  const runner = { undelivered: () => [] } as unknown as Runner;
+  const notice = new Notifier({} as never, runner, resolvePolicy({}), true).compose([cancelled]).content;
+  eq("review 取消通知提示新派发", notice.includes("新上下文重新派发 reviewer"), true);
+  eq("review 取消通知不续跑", notice.includes("resumeFrom"), false);
+  eq("review wait 提示新派发", formatWaitBody(cancelled, true).includes("新上下文重新派发 reviewer"), true);
+  eq("on 取消仍可续跑", formatWaitBody(cancelled).includes("resumeFrom"), true);
+}
 run.status = "completed"; run.exitCode = 0; run.injected = true;
 eq("alreadyDelivered", alreadyDelivered(run).includes("不重复正文"), true);
 eq("taskTitle 跳过协议行", taskTitle("Active task: x\n\n真正标题"), "真正标题");

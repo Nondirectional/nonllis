@@ -140,7 +140,14 @@ export async function renderState(
   if (view) ws = view.ws;
   // 项目覆盖的 workflow.md 优先，回退 package 内置；缺块由 context 可见报错
   const { delegation = "on", readOnly } = options;
-  const workflow = resolveWorkflow(ws.checkoutRoot, packageRoot, WORKFLOW_STATUSES, delegation !== "on");
+  const solo = delegation === "off" || typeof delegation === "object";
+  const workflow = resolveWorkflow(ws.checkoutRoot, packageRoot, WORKFLOW_STATUSES, solo);
+  // review 与 on 共用分档评审和收尾规则。只裁掉包内标记的可选派发指引，项目覆盖原样保留。
+  if (delegation === "review" && workflow.source === "package") {
+    for (const [status, body] of workflow.blocks) {
+      workflow.blocks.set(status, body.replace(/ On only: .*$/gm, ""));
+    }
+  }
   // 异常时暂停派发，但不能借用明确关闭时的自检授权。
   if (typeof delegation === "object" && workflow.source === "package") {
     const blocked = workflow.blocks.get("review_pending");
@@ -153,7 +160,7 @@ export async function renderState(
   // git 查询期间可能发生切换或归档。按最新指针渲染，丢弃旧任务的环境与规范。
   const current = before && "task" in before ? readDelegateContext(ws) : before;
   if (current && "warning" in current) return `[nonllis-warning]\n${current.warning}\n`;
-  if (current && delegation === "on") {
+  if (current && (delegation === "on" || (delegation === "review" && current.task.status === "in_progress"))) {
     const summary = renderDelegateContext(current);
     workflow.local = workflow.local ? `${summary}\n\n${workflow.local}` : summary;
   }

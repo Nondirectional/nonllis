@@ -26,7 +26,9 @@ description: "Only in projects with a .nonllis/ directory. Before editing code, 
 
 合并独立的只读查询。完整执行校验，成功只回传命令、退出状态和计数。失败保留位置及原始证据，注明未执行项。
 
-## 主会话派发（`Delegation: off` 跳过）
+## 主会话派发（仅限 on 模式）
+
+`Delegation: off` 和 `Delegation: review` 均由主会话直接调研、规划、实现和验证，跳过本节分工。review 模式在 nonllis-check 阶段按原门槛派独立只读评审。
 
 - 计入交接和复核开销后预计能降低总成本时，即使单项也主动用 `acp_delegate` 派发。由 `researcher` 查事实，按需 `planner` 拆步骤、`oracle` 分析取舍。三者只读，返回带 file:line 的证据或建议，主会话按需把报告写入当前任务的 `research/`。
 - 已获批的边界明确实现、测试或验证交给 `worker`。独立工作可并行，每个文件只交给一个写入者，保留其他窗口改动。

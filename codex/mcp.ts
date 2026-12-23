@@ -4,8 +4,8 @@ import { CallToolRequestSchema, ListToolsRequestSchema, type Tool } from "@model
 import type { TSchema } from "typebox";
 import { Value } from "typebox/value";
 import { executeTool, toolDefinitions } from "../extensions/nonllis/tools.ts";
-import { delegateMode, modeNotice } from "../delegate/toggle.ts";
-import { codexDispatch } from "./guidance.ts";
+import { delegateMode } from "../delegate/toggle.ts";
+import { codexDispatch, codexNotice } from "./guidance.ts";
 import { bind, checkInit, mcpTurn, recordTurn, verifyTurn, type Host } from "./session.ts";
 
 // MCP 会直接收到未经 pi schema 校验的 JSON。所有层级都拒绝协议未声明的参数。
@@ -55,7 +55,7 @@ export function createServer(host: Host) {
       const text = name === "nonllis_init" ? result.text.replace(/^The extension activates .*$/m, "Codex will refresh the project state on the next prompt.") : result.text;
       // 在空目录启动时没有项目级 SessionStart 提示，首次 init 后同轮就可能开始分工。
       const initialized = name === "nonllis_init" && !bound.ws;
-      const guidance = initialized ? modeNotice(delegateMode("codex", host.env)) || codexDispatch : "";
+      const guidance = initialized ? codexNotice(delegateMode("codex", host.env)) || codexDispatch : "";
       return { content: [{ type: "text", text: initialized ? text + "\n\n" + guidance : text }] };
     } catch (error) {
       return { isError: true, content: [{ type: "text", text: error instanceof Error ? error.message : String(error) }] };

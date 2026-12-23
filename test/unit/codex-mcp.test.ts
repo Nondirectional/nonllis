@@ -531,6 +531,68 @@ it("关闭时从项目外首次初始化到任务开发均只注入单模型工�
   expect(await prompt(host, "abc", "t", "SessionStart")).toContain("主会话调度");
 });
 
+it("review 模式项目外首次初始化到收尾保留独立评审且不鼓励其他角色", async () => {
+  const { host } = fixture();
+  const home = host.env.CODEX_HOME!;
+  mkdirSync(home);
+  writeFileSync(join(home, "nonllis-delegate.review"), "nonllis delegate review\n");
+  const outside = await prompt(host);
+  expect(outside).toContain("Delegation: review.");
+  expect(outside).toContain("acp_reviewer");
+  expect(outside).not.toContain("主会话调度");
+  expect(outside).not.toContain("Use Codex agents for host-specific delegation");
+  const call = await connect(host);
+  const init = await call("init");
+  expect(init).toContain("Delegation: review.");
+  expect(init).toContain("acp_reviewer");
+  expect(init).not.toContain("主会话调度");
+  expect(init).not.toContain("Use Codex agents for host-specific delegation");
+  const state = await prompt(host);
+  expect(state).toContain("Status: no_task");
+  expect(state).toContain("Delegation: review.");
+  expect(state).toContain("acp_reviewer");
+  expect(state).not.toMatch(/acp_(researcher|planner|oracle|worker)\b|主会话调度/);
+  for (const source of ["startup", "resume", "compact"]) {
+    const result = await runHook({ hook_event_name: "SessionStart", source, session_id: "abc", turn_id: "t", cwd: host.cwd }, host);
+    const startup = result.hookSpecificOutput?.additionalContext;
+    expect(startup).toContain("Delegation: review.");
+    expect(startup).toContain("acp_reviewer");
+    expect(startup).not.toMatch(/acp_(researcher|planner|oracle|worker)\b|主会话调度/);
+  }
+  git(host.cwd, "init", "-q", "-b", "main");
+  git(host.cwd, "config", "user.email", "test@example.com");
+  git(host.cwd, "config", "user.name", "test");
+  git(host.cwd, "commit", "-qm", "initial", "--allow-empty");
+  const created = await call("task", { action: "create", title: "review-only", slug: "review-only", tier: "large" });
+  const name = created.match(/Created \.nonllis\/tasks\/([^\n]+)/)![1];
+  const taskDir = join(host.cwd, ".nonllis/tasks", name);
+  writeFileSync(join(taskDir, "prd.md"), "## Requirements\n\n- Example\n\n## Acceptance Criteria\n\n- [ ] Done\n");
+  await call("task", { action: "start", name });
+  git(host.cwd, "add", "--", ".nonllis");
+  git(host.cwd, "commit", "-qm", `work\n\nTask: ${name}`);
+  const oid = git(host.cwd, "rev-parse", "HEAD");
+  const selfReview = {
+    name,
+    summary: "review fixture",
+    tests: ["npm test passed"],
+    review: { kind: "self", outcome: "passed", conclusion: "逐行核对 diff 与回归结果，全部通过", commits: [oid] },
+  };
+  expect(await call("task", { action: "close", ...selfReview }, meta(), true))
+    .toMatch(/independent review is required \(tier=large\)/);
+  const independent = {
+    ...selfReview,
+    review: {
+      kind: "independent", outcome: "passed",
+      source: "thread: fixture reviewer (simulated, not a real identity)",
+      conclusion: "逐项核对 diff、Task 归属与回归结果，模拟独立评审通过",
+      commits: [oid],
+    },
+  };
+  const closed = await call("task", { action: "close", ...independent });
+  expect(closed).toContain(`Closed ${name}`);
+  expect(closed).toContain("Work commits: 1");
+});
+
 it("start 同轮 Next 提示按宿主映射技能名，项目覆盖与自定义文本逐字保留", async () => {
   const { host } = fixture();
   await prompt(host);
