@@ -1613,3 +1613,48 @@ Pi 与 Codex 支持在项目根目录直接建线任务和切换会话默认线�
 ### Status
 
 [OK] **Completed**
+
+
+## Session 41: P0 解耦日常派发与独立评审，增加 review 模式
+<!-- nonllis:session 41 -->
+
+**Date**: 2026-12-24
+**Task**: 12-24-p0-review-mode
+**Branch**: `main`
+
+### Summary
+
+新增按宿主选择的 review 模式，主会话完成日常工作，仅派发必需的独立评审。双端沿用原风险门槛并核验收尾证据。
+
+### Decisions
+
+- independent review (acp_reviewer 01a2a526-3817-7302-b659-a88154871731, 01a2a526-3824-7942-93e4-84682c667d2e, 01a2a526-3832-7073-abc6-2846e43d6dc1, 01a2a529-e729-77c2-96cb-6e43d8116d82, 01a2a52d-38a2-7a12-afdb-d089ece9d9ad, 01a2a52e-f1ab-7313-9d69-eb69b3e8cc35): 各分工独立只读评审与修复复审均已核实。Pi 角色及通知处理、Codex 指引和冲突报告、收尾及恢复、隔离对照、CLI 权限与并发切换、大小写重复标记均通过复验和独立复审。
+- 保留 on 默认值。review 保留必需评审，off 沿用全档位自检。未调整本机偏好、安装或推送。
+- 首轮发现标记切换、通知、项目冲突处理和计数问题。复审补齐并发回滚、目录别名、大小写冲突及同轮启动交接，修复后全量复验并分别重新独立评审。
+- 两端离线同题各模式 8/8 交付。on 与 review 均收到 4 次模拟独立评审，额外派发 2 与 0 次，模拟请求 55 与 50 次。off 模拟请求 40 次。固定脚本不反映真实费用。大小写不敏感卷使用文件系统桩。
+- dispatch: worker=3(~11m 并行) reviewer=9(~16m 分轮并行)。三名实现者负责 CLI、Pi、Codex，主会话负责共享工作流、close、对照与集成验收。初评线程 01a2a521-2ff4-7af0-82d2-3433e18ba632、01a2a521-300f-71b1-ade4-6611d1674fc6、01a2a521-3001-7451-8d8a-e71e74ad378d。
+- 首次 close 预检将功能名中的“取消”误判为评审状态。核实未落盘后将结论改为“通知处理”，以原评审结果重试。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `e9d684d1402618b66902504c8784c1b8b312fb04` | feat: 增加仅派发独立评审的 review 模式 |
+
+### Testing
+
+- [OK] npm run build 与 npm run typecheck 通过
+- [OK] npm test 全部 54 个文件 952 项通过，git diff --check 通过
+- [OK] node --test bench/test/*.test.mjs 共 122 项通过
+- [OK] npm run test:pi 的 353 项自检和临时宿主集成通过
+- [OK] npm run test:codex -- install、npm run test:codex、npm run test:delegate、npm run test:install 通过
+- [OK] node bench/run.mjs --offline --matrix 16 组通过，node bench/review-modes.mjs 24 组通过
+- [OK] 隔离 CLI 读回权限、并发切换和大小写冲突检查通过，双端错误评审 OID 拒绝检查通过
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- P0 已完成。父任务与 P1–P4 保留，后续按相应 PRD 分别确认。

@@ -8,8 +8,8 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-1.md`
-- **Total Sessions**: 40
-- **Last Active**: 2026-12-23
+- **Total Sessions**: 41
+- **Last Active**: 2026-12-24
 <!-- @@@/auto:current-status -->
 
 ---
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-1.md` | ~1615 | Active |
+| `journal-1.md` | ~1660 | Active |
 <!-- @@@/auto:active-documents -->
 
 ---
@@ -29,6 +29,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 41 | 2026-12-24 | P0 解耦日常派发与独立评审，增加 review 模式 | `e9d684d1402618b66902504c8784c1b8b312fb04` | `main` |
 | 40 | 2026-12-23 | 定位并减少 close 重试与派发、评审的重复开销 | `807384fec711b8c7a3a741fe867fbbfaf2e681bb` | `main` |
 | 39 | 2026-12-23 | 自动收尾与小改免任务 | `c7093a5f8a4e1ae83e39648cbf1371142d13e726` | `main` |
 | 38 | 2026-12-23 | 轻量化重构 nonllis 与 acp-delegate 并完成三轮 DeepSeek 对照 | `7b6bcfc014b0e4637b541a064218902921c8b0cb` | `main` |
