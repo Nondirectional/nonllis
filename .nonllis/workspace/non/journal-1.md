@@ -1383,3 +1383,39 @@ Pi 与 Codex 支持在项目根目录直接建线任务和切换会话默认线�
 ### Status
 
 [OK] **Completed**
+
+
+## Session 35: 为 acp-delegate 增加可逆的派发开关
+<!-- nonllis:session 35 -->
+
+**Date**: 2026-12-23
+**Task**: 12-23-delegate-toggle
+**Branch**: `main`
+
+### Summary
+
+支持按用户为 Codex 和 Pi 分别或同时切换派发，默认开启，关闭后由主模型完成工作与全量自检。
+
+### Decisions
+
+- 用户标记与模型偏好分离，明确关闭才允许所有档位自检。设置损坏暂停派发，保留独立评审要求。
+- 首轮测试误写本机两个关闭标记，已核对并移除。写入接口改为显式传入环境，使用隔离宿主目录，真实用户层最终均为 on。
+- 独立评审发现目录别名、配置异常提示冲突及项目外恢复问题。修复后复审发现校验依赖当前目录，分离目录识别与写入校验，补充回归后独立复审通过。
+- 规划期调研因额度失败，主会话接手。执行与评审均完成，无取消或缺失交付。
+- dispatch: worker=3(~6m) reviewer=3(~4m)
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `05c43f154e7683a663a2b7ddd82fca6cab5e7024` | feat(delegate): 支持按用户切换 Codex 和 Pi 派发与单模型工作流 |
+
+### Testing
+
+- [OK] npm run typecheck、npm run build、npm test 全部通过，36 个文件共 717 项。
+- [OK] npm run test:install、npm run test:codex -- install、npm run test:codex、npm run test:delegate、npm run test:pi 均通过，覆盖隔离安装升级、显式技能提示、恢复与压缩、Pi 单模型初始化至开发。
+- [OK] 真实 CLI 使用隔离 HOME 验证 16 种同目录及别名组合，均拒绝跨端写入。git diff --check 通过。
+
+### Status
+
+[OK] **Completed**

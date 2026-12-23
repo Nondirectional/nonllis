@@ -8,8 +8,8 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-1.md`
-- **Total Sessions**: 34
-- **Last Active**: 2026-12-21
+- **Total Sessions**: 35
+- **Last Active**: 2026-12-23
 <!-- @@@/auto:current-status -->
 
 ---
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-1.md` | ~1385 | Active |
+| `journal-1.md` | ~1421 | Active |
 <!-- @@@/auto:active-documents -->
 
 ---
@@ -29,6 +29,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 35 | 2026-12-23 | 为 acp-delegate 增加可逆的派发开关 | `05c43f154e7683a663a2b7ddd82fca6cab5e7024` | `main` |
 | 34 | 2026-12-21 | 成本优先派发独立调研与实现任务 | `c987ec52163b47c26bec399d17d001ba6d0964aa` | `main` |
 | 33 | 2026-12-18 | 发布 nonllis 0.2.4 到 npm | `630ac3c7ad1044e9213dcb7f255b796ef0a6cd40` | `main` |
 | 32 | 2026-12-18 | 按客户线创建任务与会话内动态切线 | `0f06d39942db5ab2c26a15311974278bd7aba3d0` | `main` |
