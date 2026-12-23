@@ -15,7 +15,7 @@ import { box, root } from './box.mjs';
 import { getCase } from './cases.mjs';
 import { prepare, session } from './hosts.mjs';
 import { provider } from './provider.mjs';
-import { meter } from './meter.mjs';
+import { freeModel, jobUsage } from './meter.mjs';
 import { phases, seed } from './phases.mjs';
 import { plan, versions, pilot, matrix, digest } from './plan.mjs';
 
@@ -44,7 +44,7 @@ export async function attempt(job, checkpoint = () => {}) {
   let p, client, start;
   const save = () => {
     row.wallMs = elapsed(start, performance.now(), row.judgeMs);
-    row.usage = meter(p.events, { free: job.kind === 'live', prices: job.prices });
+    row.usage = jobUsage(job, p.events);
     row.dispatch = p.dispatch;
     row.observed = p.observed;
     row.actions = p.actions;
@@ -87,6 +87,9 @@ export async function attempt(job, checkpoint = () => {}) {
       if (signal.aborted || p.fault === 'request-limit') {
         row.status = 'timeout';
         row.reason = signal.aborted ? 'deadline' : 'request-limit';
+        if (job.kind === 'live') {
+          row.diagnostics = { version: 1, business: null, format: null, process: null, reasons: ['timeout'] };
+        }
       }
     }
     b.dispose();
@@ -120,7 +123,7 @@ export function options(argv) {
       : blocks.map(([h, m, t]) => [v.host ?? h, v.mode ?? m, t]);
   }
   const kind = v.live ? 'live' : 'offline';
-  const model = 'immvira-ai/qwen4-35b-a3b';
+  const model = freeModel;
   const endpoint = process.env.BENCH_ENDPOINT ?? 'http://127.0.0.1:3425';
   if (!/^http:\/\/127\.0\.0\.1:\d{1,5}$/.test(endpoint)) throw Error('Use a loopback origin');
   const numbers = {

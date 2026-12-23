@@ -81,6 +81,15 @@ export function box() {
       { cwd, env, detached: true, stdio: ['pipe', 'pipe', 'pipe'] },
     );
   }
+  // The fixture can change its Git config. Keep even read-only queries inside the sandbox.
+  function head() {
+    try {
+      const value = setup('bwrap', ...base, '--ro-bind', cwd, cwd, 'git', 'rev-parse', '--verify', 'HEAD');
+      return /^[a-f0-9]{40,64}$/.test(value) ? value : null;
+    } catch {
+      return null;
+    }
+  }
   function test(file) {
     try {
       execFileSync('bwrap', [...base, '--ro-bind', cwd, cwd, process.execPath, ...file], {
@@ -97,6 +106,7 @@ export function box() {
     cwd,
     env,
     setup,
+    head,
     socket,
     launch,
     test,

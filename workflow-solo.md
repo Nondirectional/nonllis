@@ -3,7 +3,8 @@
 暂停派发时沿用 workflow.md 的任务分级、审批、工作树、提交与归档规则。仅明确关闭时使用 in_progress 自检流程。配置异常时以 review_pending 代替 in_progress。
 
 [workflow-state:no_task]
-No active task. For an explicit handoff, verify the named task and PRD before start. For new project edits, call nonllis_task create first, then load nonllis-brainstorm and write prd.md. Answer questions and investigate directly without creating a task.
+No active task.
+For an explicit handoff, verify the named task and PRD before start. For new edits, call nonllis_task create first, then load nonllis-brainstorm and write prd.md. Answer questions and investigate directly without creating a task. Use only the requested output format. Omit extra commentary.
 [/workflow-state:no_task]
 
 [workflow-state:planning]

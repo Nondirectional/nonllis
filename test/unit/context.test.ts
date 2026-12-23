@@ -63,12 +63,14 @@ function makePackageRoot(): string {
 
 const STATUSES = ["no_task", "planning", "in_progress"] as const;
 
-function buildState(root: string, packageRoot: string): string {
+function buildState(root: string, packageRoot: string, solo = false): string {
   return buildStateSection({
     ws: fallbackWorkspace(root, "test"),
-    workflow: resolveWorkflow(root, packageRoot, STATUSES),
+    workflow: resolveWorkflow(root, packageRoot, STATUSES, solo),
   });
 }
+
+const FORMAT_RULE = "Use only the requested output format. Omit extra commentary.";
 
 describe("buildStateSection", () => {
   it("no_task：状态行 + no_task 面包屑块", () => {
@@ -155,6 +157,23 @@ describe("buildStateSection", () => {
     // local 内容在面包屑正文之后
     expect(text.indexOf("No active task. Call nonllis_task create first."))
       .toBeLessThan(text.indexOf("Project rule: run pnpm lint first."));
+  });
+
+  it("两种包内 workflow 的实际注入：no_task 严格遵循用户指定格式且更短", () => {
+    const root = makeRoot();
+    cleanedDirs.push(root);
+    const delegated = buildState(root, process.cwd());
+    const solo = buildState(root, process.cwd(), true);
+    // The former single-line blocks appeared in full both in Next and in the body.
+    for (const [text, previousLength] of [[delegated, 729], [solo, 531]] as const) {
+      expect(text.length).toBeLessThan(previousLength);
+      expect(text).toContain("Next: No active task.\n");
+      expect(text.split(FORMAT_RULE)).toHaveLength(2);
+      expect(text.split("verify the named task and PRD before start")).toHaveLength(2);
+      expect(text.split("call nonllis_task create first")).toHaveLength(2);
+    }
+    expect(delegated).toContain("delegate even one lookup");
+    expect(solo).toContain("investigate directly without creating a task.");
   });
 
   it("缺当前状态的块 → Next 行可见报错", () => {

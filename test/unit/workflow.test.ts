@@ -169,6 +169,7 @@ describe("默认工作流的实际注入", () => {
   it("单项调研无需建任务，规划只派只读调研，获批后可下放单项实现", () => {
     expect(text).toMatch(/With an active task,.*Active task:.*PRD/);
     expect(blocks.get("no_task")).toMatch(/simple questions directly.*even one lookup.*researcher.*total cost.*No task creation needed/i);
+    expect(blocks.get("no_task")).toContain("Use only the requested output format. Omit extra commentary.");
     expect(blocks.get("planning")).toMatch(/total cost.*even one investigation.*read-only .researcher/);
     expect(blocks.get("in_progress")).toMatch(/total cost.*even one approved implementation or test.*worker/);
   });
@@ -188,6 +189,7 @@ it("单模型内置状态块覆盖三个阶段，保留审批、切片和验证�
   const blocks = parseWorkflowBlocks(readFileSync(join(process.cwd(), "workflow-solo.md"), "utf8"));
   expect([...blocks.keys()]).toEqual(["no_task", "planning", "in_progress", "review_pending"]);
   expect([...blocks.values()].join("")).not.toMatch(/acp_|reviewer|delegate|dispatch/);
+  expect(blocks.get("no_task")).toContain("Use only the requested output format. Omit extra commentary.");
   expect(blocks.get("planning")).toContain("get approval before nonllis_task start");
   expect(blocks.get("in_progress")).toMatch(/large.*45-minute/);
   expect(blocks.get("in_progress")).toMatch(/every tier.*review every diff line.*full checks.*retest.*journal/);

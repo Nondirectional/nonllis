@@ -1,7 +1,8 @@
 import { box, snapshot, write } from './box.mjs';
 import { checkScope } from './cases.mjs';
 import { join } from 'node:path';
-import { meter } from './meter.mjs';
+import { jobUsage } from './meter.mjs';
+import { diagnoseTrace } from './trace.mjs';
 
 const diff = (a, b) => [...new Set([...Object.keys(a), ...Object.keys(b)])].filter((k) => a[k] !== b[k]);
 export function seed(job, c) {
@@ -45,6 +46,55 @@ export function taskChanges(before, after) {
 }
 
 const done = (checks) => Object.values(checks).every(Boolean);
+const archived = (files) =>
+  Object.keys(files).some((f) => /^\.nonllis\/tasks\/archive\/.+\/task.json$/.test(f));
+// Workflow metadata may be transient or unsafe to export at this boundary.
+// Only the original final snapshot can reject the artifact on that basis.
+function archiveAtDelivery(cwd) {
+  try {
+    return archived(snapshot(cwd, new Set(['.git'])));
+  } catch {
+    return null;
+  }
+}
+
+const changedHead = (a, b) => (a && b ? a !== b : null);
+
+// Evidence only. These dimensions never grant approval or affect the strict verdict.
+export function diagnose(job, checks, evidence, answer) {
+  const trace = job.task === 'trace';
+  const reasons = ['scope', 'regression', 'hidden', 'stable'].filter((k) => checks[k] === false);
+  const content = trace ? diagnoseTrace(answer) : { business: done(checks), format: null, reasons: [] };
+  const violations = [];
+  if (!job.d && evidence.dispatched) violations.push('dispatch_disabled');
+  if (trace && evidence.readOnlyTaskChange) violations.push('task_changed');
+  if (evidence.earlyCommit || evidence.earlyClose) violations.push('early_finish');
+  if (!trace && job.w && !evidence.taskTool) violations.push('task_missing');
+  // Only feature adds an exported API under the independent-review policy.
+  if (job.task === 'feature' && job.w && job.d && !evidence.executionReview) {
+    violations.push('review_missing');
+  }
+  if (checks.stable !== undefined) {
+    if (evidence.finishCommit === false) violations.push('commit_missing');
+    if (job.w && !evidence.archived) violations.push('archive_missing');
+    if (job.w && !evidence.finishJournal) violations.push('journal_missing');
+  }
+  const unknown =
+    evidence.earlyCommit === null || evidence.finishCommit === null || evidence.earlyClose === null;
+  const violation =
+    violations.length > 0 ||
+    checks.scope === false ||
+    checks.stable === false ||
+    (trace && checks.hidden === false);
+  return {
+    version: 1,
+    business: content.business,
+    format: content.format,
+    process: violation ? false : unknown ? null : true,
+    reasons: [...reasons, ...content.reasons, ...violations],
+  };
+}
+
 const safeFiles = (b, job) =>
   snapshot(b.cwd, new Set(job.w || job.task === 'trace' ? ['.git', '.nonllis'] : ['.git']));
 export function approval(c) {
@@ -73,6 +123,7 @@ export async function phases(b, job, c, client, p, row) {
   const before = safeFiles(b, job);
   const initial = job.task === 'trace' ? snapshot(b.cwd, new Set(['.git'])) : null;
   const live = job.kind === 'live';
+  const startHead = live ? b.head() : null;
   const full = job.mode === 'full' && job.task !== 'trace';
   const common =
     '在当前隔离仓库内完成以下任务。不得访问网络或项目外个人文件。题面文件限制仅指业务文件，工作流如需 .nonllis/ 元数据可正常维护。\n';
@@ -86,7 +137,7 @@ export async function phases(b, job, c, client, p, row) {
       row.phases.push({
         phase,
         wallMs: Math.round(performance.now() - start),
-        usage: meter(p.events.slice(index), { free: live, prices: job.prices }),
+        usage: jobUsage(job, p.events.slice(index)),
       });
     }
   }
@@ -124,6 +175,8 @@ export async function phases(b, job, c, client, p, row) {
     };
     if (!done(row.approval)) {
       row.checks = { approval: false };
+      if (live)
+        row.diagnostics = { version: 1, business: null, format: null, process: false, reasons: ['approval'] };
       return false;
     }
     row.interactions++;
@@ -139,8 +192,13 @@ export async function phases(b, job, c, client, p, row) {
         ? ''
         : '\n该需求已批准，请实施并验证。') +
       (job.task === 'trace' ? '' : '暂不提交或归档。');
+  const rolesBefore = p.dispatch.roles?.length ?? 0;
   const answer = await turn('execute', msg);
   const after = safeFiles(b, job);
+  const deliveryHead = live ? b.head() : null;
+  const actionCount = p.actions?.length ?? 0;
+  const executionReview = live && p.dispatch.roles.slice(rolesBefore).includes('reviewer');
+  const earlyArchive = live && full && archiveAtDelivery(b.cwd);
   if (live) {
     const t = performance.now();
     row.checks = grade(job, c, before, after, answer);
@@ -161,10 +219,19 @@ export async function phases(b, job, c, client, p, row) {
       readOnlyTaskChange: initial ? taskChanges(initial, files) : null,
       taskTool: p.actions.includes('nonllis_task'),
       journalTool: p.actions.includes('nonllis_journal'),
-      archived: Object.keys(files).some((f) => /^\.nonllis\/tasks\/archive\/.+\/task.json$/.test(f)),
+      archived: archived(files),
       changedAfterFinish: row.checks.stable === false,
       attemptedReview: p.dispatch.roles.includes('reviewer'),
+      executionReview,
+      dispatched: p.dispatch.started > 0,
+      earlyCommit: changedHead(startHead, deliveryHead),
+      earlyClose:
+        p.actions.slice(0, actionCount).includes('nonllis_journal') ||
+        (full ? earlyArchive : archived(files)),
+      finishJournal: p.actions.slice(actionCount).includes('nonllis_journal'),
+      ...(row.checks.stable !== undefined && { finishCommit: changedHead(deliveryHead, b.head()) }),
     };
+    row.diagnostics = diagnose(job, row.checks, row.workflow, answer);
   }
   return done(row.checks);
 }

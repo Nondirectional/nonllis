@@ -5,6 +5,16 @@ import { pathToFileURL } from 'node:url';
 const GROUPS = ['00', '01', '10', '11'];
 const VALID_STATUS = new Set(['pass', 'fail', 'timeout']);
 const LAYER_KEYS = ['host', 'mode', 'task', 'configHash', 'revision', 'buildHash', 'model'];
+const DIAGNOSTIC_VERSION = 1;
+const REASON_CODES = new Set([
+  'format', 'invalid_json', 'ambiguous', 'entry', 'chain', 'signatureFunction',
+  'cause.file', 'cause.symbol', 'cause.detail', 'scope', 'regression', 'hidden',
+  'stable', 'approval', 'task_changed', 'early_finish', 'archive_missing',
+  'journal_missing', 'review_missing', 'dispatch_disabled',
+  'timeout', 'commit_missing', 'task_missing',
+]);
+const BOOL3 = new Set([true, false, null]);
+const DIAGNOSTIC_FIELDS = ['business', 'format', 'process'];
 const METRICS = [
   { key: 'passRate', label: '通过率', unit: 'pp', higher: true },
   { key: 'wallMs', label: '耗时中位数(ms)', unit: 'ms', higher: false },
@@ -43,6 +53,62 @@ const configKeyOf = (row) =>
 const pairKeyOf = (row) => [configKeyOf(row), cell(row.round), cell(row.seed)].join('|');
 
 const sampleKeyOf = (row) => [layerOf(row), cell(row.round), cell(row.seed), cell(row.group)].join('|');
+
+function diagnosticsOf(row) {
+  const diag = row?.diagnostics;
+  if (diag === undefined || diag === null) return null;
+  if (
+    typeof diag !== 'object' || Array.isArray(diag) || diag.version !== DIAGNOSTIC_VERSION ||
+    DIAGNOSTIC_FIELDS.some((field) => !BOOL3.has(diag[field])) ||
+    !Array.isArray(diag.reasons) || diag.reasons.some((code) => !REASON_CODES.has(code))
+  )
+    throw Error('Unsupported benchmark diagnostics');
+  return diag;
+}
+
+function rateCell(passed, known) {
+  return known ? `${passed}/${known} (${fmt((passed / known) * 100)}%)` : '未知';
+}
+
+function diagnosticTable(layerRows) {
+  if (!layerRows.some((row) => diagnosticsOf(row))) return [];
+  const byGroup = emptyGroups();
+  for (const row of layerRows) byGroup[row.group]?.push(row);
+  const trace = layerRows.some((row) => row.task === 'trace');
+  const lines = [
+    '',
+    '### 分项诊断',
+    '',
+    '严格通过率包含全部有效样本。各分项只统计有明确结果的样本，未采集和无法判断的项列为未知。',
+    '',
+    '| 组 | 严格通过/分母 | 业务通过/可判断分母 | 格式通过/可判断分母 | 流程合规/可判断分母 | 未知(业务/格式/流程) | 原因码 |',
+    '|---|---:|---:|---:|---:|---|---|',
+  ];
+  for (const group of GROUPS) {
+    const rows = byGroup[group];
+    const diagRows = rows.filter((row) => diagnosticsOf(row));
+    const rate = (field, applicable = true) => {
+      if (!applicable) return '不适用';
+      const known = diagRows.filter((row) => diagnosticsOf(row)[field] !== null);
+      return rateCell(known.filter((row) => diagnosticsOf(row)[field] === true).length, known.length);
+    };
+    const unknown = (field, applicable = true) =>
+      applicable ? rows.length - diagRows.filter((row) => diagnosticsOf(row)[field] !== null).length : 0;
+    const codes = new Map();
+    for (const row of rows)
+      for (const code of diagnosticsOf(row)?.reasons ?? []) codes.set(code, (codes.get(code) ?? 0) + 1);
+    const reasons = [...codes]
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+      .map(([code, count]) => `${code}×${count}`)
+      .join('、') || '—';
+    lines.push(
+      `| ${group} | ${rateCell(rows.filter((row) => row.status === 'pass').length, rows.length)} | ` +
+        `${rate('business')} | ${rate('format', trace)} | ${rate('process')} | ` +
+        `${unknown('business')}/${unknown('format', trace)}/${unknown('process')} | ${reasons} |`,
+    );
+  }
+  return lines;
+}
 
 function median(values) {
   if (!values.length) return null;
@@ -217,6 +283,7 @@ function resourceLines(summaries) {
 
 function perAttemptLines(rows) {
   if (!rows.length) return ['_无有效样本_'];
+  const diagnosed = rows.some((row) => row.diagnostics);
   const priced = rows.some(
     (row) =>
       (isNum(row.usage?.actualUsd) && row.usage.actualUsd !== 0) ||
@@ -232,6 +299,10 @@ function perAttemptLines(rows) {
   }
   head[0] += ' 完整 | 派发 尝试/启动/失败 | 角色 |';
   align[0] += '---|---|---|';
+  if (diagnosed) {
+    head[0] += ' 分项原因 |';
+    align[0] += '---|';
+  }
   const lines = [...head, ...align];
   const sorted = [...rows].sort(
     (a, b) =>
@@ -262,6 +333,7 @@ function perAttemptLines(rows) {
       `${fmt(dispatch.attempted)}/${fmt(dispatch.started)}/${fmt(dispatch.failed)}`,
       Array.isArray(dispatch.roles) && dispatch.roles.length ? dispatch.roles.map(cell).join(', ') : '—',
     );
+    if (diagnosed) cells.push(row.diagnostics ? row.diagnostics.reasons.join('、') || '—' : '未知');
     lines.push(`| ${cells.join(' | ')} |`);
   }
   return lines;
@@ -405,6 +477,7 @@ function baselineSection(rows, baselineRows) {
 export function report(rows, baseline = []) {
   for (const row of [...rows, ...baseline]) {
     if (row?.schemaVersion !== 1 || !GROUPS.includes(row.group)) throw Error('Unsupported benchmark row');
+    diagnosticsOf(row);
   }
   const live = usableRows(rows);
   const baseLive = usableRows(baseline);
@@ -461,6 +534,8 @@ export function report(rows, baseline = []) {
       '',
       ...groupTable(sums),
       '',
+      ...diagnosticTable(layerRows),
+      ...(layerRows.some((row) => diagnosticsOf(row)) ? [''] : []),
       ...(layerRows.some((row) => matched.has(row))
         ? [
             '以下差值只使用四组齐全的同题同轮样本。',

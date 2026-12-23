@@ -28,3 +28,17 @@ return detail === '签名已计算，但未写入请求头。'
 - 用请求事件去重，缓存已含在输入里，推理已含在输出里。失败和超时消耗保留在每成功任务的分子，零成功或用量不完整时显示不可计算。
 - Pi 同步派发可能在 tool_execution_end 前超时。用归一化角色和任务匹配子请求，按调用 ID 与 runId 去重。只按角色匹配会将同角色乱序完成计为两次。相同任务并发时只计可证实的下限。
 - 运行明细只保留脱敏字段。复测命令与限制见 [基准手册](../../bench/README.md)。用 `node --test bench/test/*.test.mjs` 和 `node bench/run.mjs --offline --matrix` 验证两个真实宿主。
+
+## 分项诊断
+
+- `status` 和 `checks` 保留严格判据。`diagnostics.version = 1` 的 `business`、`format`、`process` 只解释结果。报告仅将布尔值计入分母。旧记录不回填，非定位题的格式不适用。原因使用固定码，禁止记录模型原文和意外字段值。
+- 解析整个回复决定格式，另取唯一顶层对象核对标准答案的字段。说明里的 Markdown 链接、`chain[0]` 不能算第二份答案。数组内的对象不单独判分。多个顶层对象不得择优。用 `node --test bench/test/trace.test.mjs` 核对正确内容附带解释、错误路径、BOM 和多答案。
+- 证据采集不能改变严格阶段推进。交付时临时元数据不可读记为未知，保留原有末次制品检查。费用估算与实付分离，其他模型不继承本机免费模型的零实付。
+- 比较提示长度时测实际渲染结果。内置 no_task 块首行会同时注入 Next 和正文，长首行会重复消耗上下文。
+
+```js
+// 错误，格式失败掩盖了正确的字段
+const business = trace.judgeAnswer(reply)
+// 正确，单独展示内容和格式，严格判定仍由原函数负责
+const { business: contentCorrect, format } = diagnoseTrace(reply)
+```

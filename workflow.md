@@ -54,9 +54,9 @@ For new work that modifies project files, call `nonllis_task create` first. For 
 - Implementers run lint/typecheck/tests. Give the independent `reviewer` the boundary, changed files, commands and results. Implementers fix and retest, then resubmit for independent review. Missing, failed or cancelled reviews stay pending and block commits. For self-check, the main session reviews every diff line and records the conclusion at journal time.
 
 <!-- Per-turn breadcrumb blocks. The extension injects the block whose tag matches task.json.status (or no_task). -->
-
 [workflow-state:no_task]
-No active task. For an explicit handoff, verify the named task and PRD before start. For new project edits, call nonllis_task create first, then load the nonllis-brainstorm skill and write prd.md. Answer simple questions directly. For read-only investigations, delegate even one lookup to `researcher` when it saves total cost. No task creation needed.
+No active task.
+For an explicit handoff, verify the named task and PRD before start. For new edits, call nonllis_task create first, then load nonllis-brainstorm and write prd.md. Answer simple questions directly. For read-only work, delegate even one lookup to `researcher` when it saves total cost. No task creation needed. Use only the requested output format. Omit extra commentary.
 [/workflow-state:no_task]
 
 [workflow-state:planning]

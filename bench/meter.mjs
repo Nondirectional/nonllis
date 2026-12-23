@@ -1,5 +1,11 @@
 const FIELDS = ['input', 'cached', 'output', 'reasoning'];
 
+// Only the original self-hosted deployment has a confirmed zero price.
+export const freeModel = 'immvira-ai/qwen4-35b-a3b';
+export function jobUsage(job, events) {
+  return meter(events, { free: job.kind === 'live' && job.model === freeModel, prices: job.prices });
+}
+
 function count(value) {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null;
 }

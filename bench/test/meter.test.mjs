@@ -252,3 +252,19 @@ test('独立缓存价下，缓存数缺失或大于输入时整体与明细估�
   assert.equal(oversized.byRole.main.estimatedUsd, (100 * 0.5 + 5 * 8) / 1_000_000);
   assert.equal(oversized.byRole.worker.estimatedUsd, null);
 });
+
+test('only the confirmed self-hosted model has zero actual cost, including child roles', async () => {
+  const { jobUsage, freeModel } = await import('../meter.mjs');
+  const events = [
+    { api: 'chat', id: 'role', role: 'reviewer', usage: { prompt_tokens: 20, completion_tokens: 5 } },
+  ];
+  for (const [model, kind, expected] of [
+    [freeModel, 'live', 0],
+    [freeModel, 'offline', null],
+    ['ollama/test', 'live', null],
+  ]) {
+    const u = jobUsage({ kind, model }, events);
+    assert.equal(u.actualUsd, expected);
+    assert.equal(u.byRole.reviewer.actualUsd, expected);
+  }
+});

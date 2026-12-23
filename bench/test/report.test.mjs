@@ -567,3 +567,46 @@ test('relative-to-control differences cancel a common slowdown', () => {
     assert.doesNotMatch(section, /5000ms|耗时退化|300ms/);
   }
 });
+
+function diag(version, business, format, process, reasons) {
+  return { version, business, format, process, reasons };
+}
+
+test('分项诊断按组输出严格、业务、格式、流程比例及固定原因码，旧记录不反推', () => {
+  const rows = [
+    makeRow({ group: '00', task: 'trace', diagnostics: diag(1, true, true, false, ['timeout']) }),
+    makeRow({ group: '00', task: 'trace', status: 'fail', reason: 'answer', diagnostics: diag(1, false, false, null, ['format', 'cause.detail']) }),
+    makeRow({ group: '00', task: 'trace' }),
+    makeRow({ group: '01', task: 'trace', diagnostics: diag(1, null, null, true, ['commit_missing', 'task_missing']) }),
+  ];
+  const md = report(rows);
+  const table = section(md, '### 分项诊断');
+  assert.equal((md.match(/^### 分项诊断$/gm) ?? []).length, 1);
+  assert.match(table, /\| 00 \| 2\/3 \(66\.67%\) \| 1\/2 \(50%\) \| 1\/2 \(50%\) \| 0\/1 \(0%\) \| 1\/1\/2 \| cause\.detail×1、format×1、timeout×1 \|/);
+  assert.match(table, /\| 01 \| 1\/1 \(100%\) \| 未知 \| 未知 \| 1\/1 \(100%\) \| 1\/1\/0 \| commit_missing×1、task_missing×1 \|/);
+  assert.match(table, /\| 10 \| 未知 \| 未知 \| 未知 \| 未知 \| 0\/0\/0 \| — \|/);
+  assert.match(table, /\| 11 \| 未知 \| 未知 \| 未知 \| 未知 \| 0\/0\/0 \| — \|/);
+  assert.equal(report(rows.slice(0, 3).map((row) => ({ ...row, diagnostics: undefined }))).includes('### 分项诊断'), false);
+});
+
+test('格式仅适用于 trace，代码题显示不适用且未知不计入分母', () => {
+  const rows = [
+    makeRow({ group: '00', task: 'fix', status: 'fail', diagnostics: diag(1, false, null, true, ['scope']) }),
+    makeRow({ group: '00', task: 'fix', diagnostics: diag(1, true, null, false, ['approval']) }),
+  ];
+  const table = section(report(rows), '### 分项诊断');
+  assert.match(table, /\| 00 \| 1\/2 \(50%\) \| 1\/2 \(50%\) \| 不适用 \| 1\/2 \(50%\) \| 0\/0\/0 \| approval×1、scope×1 \|/);
+});
+
+test('拒绝未知版本诊断和非白名单原因码', () => {
+  for (const diagnostics of [
+    diag(2, true, null, null, []),
+    diag(1, true, null, null, ['模型原文']),
+    { ...diag(1, true, null, null, []), business: 'yes' },
+  ])
+    assert.throws(() => report([makeRow({ diagnostics })]), /Unsupported benchmark diagnostics/);
+  assert.throws(
+    () => report([], [makeRow({ diagnostics: diag(2, true, null, null, []) })]),
+    /Unsupported benchmark diagnostics/,
+  );
+});

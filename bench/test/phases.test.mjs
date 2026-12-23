@@ -30,6 +30,13 @@ test('refusal does not advance phases', async () => {
       ),
       false,
     );
+    assert.deepEqual(row.diagnostics, {
+      version: 1,
+      business: null,
+      format: null,
+      process: false,
+      reasons: ['approval'],
+    });
     assert.deepEqual(
       row.phases.map((x) => x.phase),
       ['plan', 'clarify'],
@@ -119,6 +126,167 @@ if (!process.env.VITEST)
         );
         assert.equal(passed, true);
         assert.equal(row.workflow.readOnlyTaskChange, true);
+        assert.equal(row.diagnostics.process, false);
+        assert.deepEqual(row.diagnostics.reasons, ['task_changed']);
+      } finally {
+        b.dispose();
+      }
+    }
+  });
+
+test('content, format and read-only discipline are independent of the strict grade', async () => {
+  const { diagnose } = await import('../phases.mjs');
+  const job = { task: 'trace', w: true, d: false };
+  const c = getCase('trace');
+  const checks = { scope: true, hidden: true, answer: false };
+  const evidence = { earlyCommit: false, readOnlyTaskChange: false };
+  const text = 'private note\n' + c.answer;
+  assert.equal(c.judgeAnswer(text), false);
+  const result = diagnose(job, checks, evidence, text);
+  assert.equal(result.business, true);
+  assert.equal(result.format, false);
+  assert.equal(result.process, true);
+  assert.ok(result.reasons.includes('format'));
+  assert.ok(!JSON.stringify(result).includes('private note'));
+  const wrong = diagnose(job, checks, evidence, c.answer.replace('src/index.mjs', 'wrong'));
+  assert.equal(wrong.business, false);
+  assert.equal(wrong.format, true);
+  assert.ok(wrong.reasons.includes('entry'));
+  const wrote = diagnose(job, { ...checks, scope: false }, evidence, c.answer);
+  assert.equal(wrote.business, true);
+  assert.equal(wrote.process, false);
+  assert.deepEqual(wrote.reasons, ['scope']);
+  const unknown = diagnose(job, checks, { ...evidence, earlyCommit: null }, text);
+  assert.equal(unknown.process, null);
+});
+
+test('only applicable delivery evidence affects process compliance', async () => {
+  const { diagnose } = await import('../phases.mjs');
+  const fix = { task: 'fix', w: false, d: false };
+  const checks = { scope: true, regression: true, hidden: true };
+  const evidence = { earlyCommit: false, earlyClose: false, taskTool: true };
+  assert.deepEqual(diagnose(fix, checks, evidence), {
+    version: 1,
+    business: true,
+    format: null,
+    process: true,
+    reasons: [],
+  });
+  for (const flag of ['earlyCommit', 'earlyClose', 'dispatched']) {
+    const result = diagnose(fix, checks, { ...evidence, [flag]: true });
+    assert.equal(result.business, true);
+    assert.equal(result.process, false);
+  }
+  assert.equal(diagnose(fix, { ...checks, regression: false }, evidence).business, false);
+  const job = { task: 'feature', w: true, d: true };
+  const full = { ...checks, stable: true };
+  const complete = {
+    ...evidence,
+    executionReview: true,
+    finishCommit: true,
+    archived: true,
+    finishJournal: true,
+  };
+  assert.equal(diagnose(job, full, complete).process, true);
+  for (const [field, reason] of Object.entries({
+    executionReview: 'review_missing',
+    finishCommit: 'commit_missing',
+    taskTool: 'task_missing',
+    archived: 'archive_missing',
+    finishJournal: 'journal_missing',
+  })) {
+    const result = diagnose(job, full, { ...complete, [field]: false });
+    assert.equal(result.business, true);
+    assert.equal(result.process, false);
+    assert.deepEqual(result.reasons, [reason]);
+  }
+  assert.equal(diagnose({ ...job, d: false }, full, { ...complete, executionReview: false }).process, true);
+  assert.equal(diagnose(job, full, { ...complete, finishCommit: null }).process, null);
+  assert.equal(diagnose(job, { ...full, stable: false }, complete).process, false);
+});
+
+if (!process.env.VITEST)
+  test('full lifecycle observes Git commits at the delivery boundary and keeps model billing unknown', async () => {
+    const { write } = await import('../box.mjs');
+    const c = getCase('fix');
+    const b = box();
+    const git = (...args) => b.setup('git', ...args);
+    try {
+      git('init', '-q');
+      git('config', 'user.email', 'fixture@example.invalid');
+      git('config', 'user.name', 'fixture');
+      for (const [path, value] of Object.entries(c.files)) write(join(b.cwd, path), value);
+      git('add', '.');
+      git('commit', '-qm', 'fixture');
+      const row = { phases: [], interactions: 0 };
+      const job = { task: 'fix', mode: 'full', kind: 'live', model: 'ollama/test', w: false, d: false };
+      const p = { events: [], actions: [], dispatch: { started: 0, roles: [] } };
+      const client = {
+        turn: async () => {
+          if (p.phase === 'plan') return 'READY';
+          if (p.phase === 'execute') {
+            for (const [path, value] of Object.entries(c.solution)) write(join(b.cwd, path), value);
+          } else git('commit', '-qam', 'fix');
+          return 'OK';
+        },
+      };
+      assert.equal(await phases(b, job, c, client, p, row), true);
+      assert.equal(row.workflow.earlyCommit, false);
+      assert.equal(row.workflow.finishCommit, true);
+      assert.equal(row.diagnostics.process, true);
+      assert.ok(row.phases.every((x) => x.usage.actualUsd === null));
+    } finally {
+      b.dispose();
+    }
+  });
+
+if (!process.env.VITEST)
+  test('unreadable interim workflow metadata does not block delivery or suppress final checks', async () => {
+    const { write } = await import('../box.mjs');
+    const { unlinkSync } = await import('node:fs');
+    for (const cleanup of [true, false]) {
+      const b = box();
+      const c = getCase('fix');
+      const row = { phases: [], interactions: 0 };
+      const job = { task: 'fix', mode: 'full', kind: 'live', w: true, d: false };
+      const p = { events: [], actions: [], dispatch: { started: 0, roles: [] } };
+      const transient = join(b.cwd, '.nonllis', 'temp-link');
+      try {
+        const git = (...args) => b.setup('git', ...args);
+        git('init', '-q');
+        git('config', 'user.email', 'fixture@example.invalid');
+        git('config', 'user.name', 'fixture');
+        for (const [path, value] of Object.entries(c.files)) write(join(b.cwd, path), value);
+        git('add', '.');
+        git('commit', '-qm', 'fixture');
+        const client = {
+          turn: async () => {
+            if (p.phase === 'plan') {
+              p.actions.push('nonllis_task');
+              write(join(b.cwd, '.nonllis/tasks/demo/task.json'), '{"status":"planning"}');
+              write(join(b.cwd, '.nonllis/tasks/demo/prd.md'), approval(c));
+              return 'READY';
+            }
+            if (p.phase === 'execute') {
+              symlinkSync('missing', transient);
+              for (const [path, value] of Object.entries(c.solution)) write(join(b.cwd, path), value);
+            } else {
+              if (cleanup) unlinkSync(transient);
+              git('commit', '-qam', 'fix');
+              p.actions.push('nonllis_journal');
+              write(join(b.cwd, '.nonllis/tasks/archive/2026-12/demo/task.json'), '{"status":"completed"}');
+            }
+            return 'OK';
+          },
+        };
+        const run = phases(b, job, c, client, p, row);
+        if (cleanup) {
+          assert.equal(await run, true);
+          assert.equal(row.workflow.earlyClose, null);
+          assert.equal(row.diagnostics.process, null);
+          assert.equal(row.diagnostics.business, true);
+        } else await assert.rejects(run, /unsafe-artifact/);
+        assert.equal(row.phases.at(-1).phase, 'finish');
       } finally {
         b.dispose();
       }
