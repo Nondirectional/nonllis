@@ -1457,3 +1457,40 @@ Pi 与 Codex 支持在项目根目录直接建线任务和切换会话默认线�
 ### Next Steps
 
 - 复测时保留 dist/bench/baseline-v2，按题对照。优先观察完整流程的收尾上下文和结构化定位答案，多轮验证再调整策略。
+
+
+## Session 37: 优化只读任务提示与基准分项诊断并复测 DeepSeek
+<!-- nonllis:session 37 -->
+
+**Date**: 2026-12-23
+**Task**: 12-23-readonly-output-benchmark
+**Branch**: `main`
+
+### Summary
+
+精简内置无任务提示并分开核算内容、格式和流程，DeepSeek 同配置优化前后严格通过均为 10/12。
+
+### Decisions
+
+- 原判题器与严格通过率保持不变，新增固定字段原因码，未知不计分母，费用按网关价表估算。
+- 首轮独立评审指出说明中的方括号、JSON 特殊空白、临时元数据三项问题。实现者修复并复测后独立复审通过。
+- dispatch: worker=3（累计约 10 分钟，Boole 负责提示、Galileo 负责报告、Newton 负责字段诊断及复修） reviewer=2（累计约 2 分 25 秒，Noether 首轮退修、Chandrasekhar 复审通过）
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `ccb4d7291d72898b2e65f020fbbdb0e03a4f39d9` | feat(bench): 精简只读任务提示并分项诊断验收结果 |
+
+### Testing
+
+- [OK] npm run build:codex、node cli/build.mjs、npm run typecheck、npm test 778/778、node --test bench/test/*.test.mjs 70/70、npm run test:codex、npm run test:pi 和 --offline --matrix 16/16 通过。
+- [OK] DeepSeek 12 次真实复测，冻结清单匹配，按阶段与角色对账，报告重建一致。两组定位题诊断 chain，单点修复 10 组有提前日志请求。
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- 按多轮同题复测定位链路与评审波动。

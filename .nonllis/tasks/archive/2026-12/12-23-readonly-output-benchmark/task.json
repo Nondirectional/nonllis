@@ -1,9 +1,9 @@
 {
   "name": "12-23-readonly-output-benchmark",
   "title": "优化只读任务提示与基准分项诊断并复测 DeepSeek",
-  "status": "in_progress",
+  "status": "completed",
   "created_at": "2026-12-23",
-  "completed_at": null,
+  "completed_at": "2026-12-23",
   "branch": "main",
   "parent": null,
   "notes": "",
