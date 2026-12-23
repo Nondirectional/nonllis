@@ -8,7 +8,7 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-1.md`
-- **Total Sessions**: 35
+- **Total Sessions**: 36
 - **Last Active**: 2026-12-23
 <!-- @@@/auto:current-status -->
 
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-1.md` | ~1421 | Active |
+| `journal-1.md` | ~1459 | Active |
 <!-- @@@/auto:active-documents -->
 
 ---
@@ -29,6 +29,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 36 | 2026-12-23 | 对比 nonllis 工作流与 acp-delegate 对任务效果和成本的影响 | `89492879672f2f9bc99a5b8b134a42c3342b58f4` | `main` |
 | 35 | 2026-12-23 | 为 acp-delegate 增加可逆的派发开关 | `05c43f154e7683a663a2b7ddd82fca6cab5e7024` | `main` |
 | 34 | 2026-12-21 | 成本优先派发独立调研与实现任务 | `c987ec52163b47c26bec399d17d001ba6d0964aa` | `main` |
 | 33 | 2026-12-18 | 发布 nonllis 0.2.4 到 npm | `630ac3c7ad1044e9213dcb7f255b796ef0a6cd40` | `main` |

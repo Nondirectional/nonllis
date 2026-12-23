@@ -1419,3 +1419,41 @@ Pi 与 Codex 支持在项目根目录直接建线任务和切换会话默认线�
 ### Status
 
 [OK] **Completed**
+
+
+## Session 36: 对比 nonllis 工作流与 acp-delegate 对任务效果和成本的影响
+<!-- nonllis:session 36 -->
+
+**Date**: 2026-12-23
+**Task**: 12-23-workflow-delegation-benchmark
+**Branch**: `main`
+
+### Summary
+
+搭建 Codex 和 Pi 四组基准，自部署 Qwen 完成首轮 12 次和分题复测，建立可重建的成本与效果基线。
+
+### Decisions
+
+- 按题固定宿主和模式，只比较配置匹配的完整四组。业务验收独立于流程产物。原始试跑 7/12，修正后采用当前配置的 10/12，保留所有失败及中间版本。
+- 独立评审前三轮发现判题隔离、计量去重及缺组比较等问题，修复后复验。第四轮独立复审通过，并核对当前基线和报告。
+- dispatch: worker=3(~25m 累计，题库约6m、计量约6m、报告约13m 含中断后接续) reviewer=4(~6m 累计，前三轮退修、末轮通过)
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `89492879672f2f9bc99a5b8b134a42c3342b58f4` | feat(bench): 增加双宿主工作流与派发四组基准 |
+
+### Testing
+
+- [OK] npm run build:codex && node cli/build.mjs 通过。node --test bench/test/*.test.mjs 56/56，npm run typecheck 通过，npm test 765/765。
+- [OK] node bench/run.mjs --offline --matrix 16/16。Pi 同步派发实机核验工具返回前启动 1 次，返回后仍为 1 次。
+- [OK] Qwen 真实运行 32 次含修正复测。dist/bench/baseline-v2 的 12 条当前记录与配置、阶段及角色用量相符，报告重建 cmp 一致。
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- 复测时保留 dist/bench/baseline-v2，按题对照。优先观察完整流程的收尾上下文和结构化定位答案，多轮验证再调整策略。
