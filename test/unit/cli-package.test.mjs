@@ -12,6 +12,18 @@ const read = file => readFileSync(file, "utf8");
 const { version } = JSON.parse(read(join(root, "package.json")));
 const archive = join(root, "dist/nonllis-" + version + ".tgz");
 
+it("技能按需加载的参考资料在两个宿主的发布清单内", () => {
+  for (const name of ["before-dev", "check", "update-spec"]) {
+    const dir = "skills/nonllis-" + name + "/";
+    const refs = [...read(join(root, dir, "SKILL.md")).matchAll(/\]\((references\/[\w.-]+\.md)\)/g)];
+    expect(refs.length).toBeGreaterThan(0);
+    for (const [, path] of refs) {
+      expect(releaseFiles).toContain(dir + path);
+      expect(releaseFiles).toContain("dist/codex/plugins/nonllis/" + dir + path);
+    }
+  }
+});
+
 it("发布清单包含 CLI、派发开关和独立初始化资源", () => {
   expect(releaseFiles).toEqual(expect.arrayContaining(["dist/cli.mjs", "templates/spec-index.md",
     "dist/codex/.agents/plugins/marketplace.json", "dist/codex/plugins/nonllis/.mcp.json",

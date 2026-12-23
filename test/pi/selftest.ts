@@ -105,9 +105,9 @@ eq("系统提示说明：非法深度值不误判为子代理", shouldInjectSyst
 {
   eq("系统提示说明不引用 AGENTS.md（纪律不外推给宿主配置）", /AGENTS\.md/.test(DELEGATE_SYSTEM_NOTE), false);
   const noteRules: Array<[string, RegExp]> = [
-    ["task 自包含", /自包含/],
+    ["task 自包含", /当前任务.*需求.*设计.*规范.*客户线.*代码根.*目标.*边界.*验收.*证据/],
     ["禁止再派发", /禁止再派发/],
-    ["并行派发", /并行派发/],
+    ["并行派发", /独立项并行.*单文件单写者/],
   ];
   for (const [label, re] of noteRules) eq(`系统提示说明含「${label}」`, re.test(DELEGATE_SYSTEM_NOTE), true);
 }

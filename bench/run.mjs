@@ -15,15 +15,50 @@ import { box, root } from './box.mjs';
 import { getCase } from './cases.mjs';
 import { prepare, session } from './hosts.mjs';
 import { provider } from './provider.mjs';
-import { freeModel, jobUsage } from './meter.mjs';
+import { freeModel, jobUsage, requestSizes } from './meter.mjs';
 import { phases, seed } from './phases.mjs';
-import { plan, versions, pilot, matrix, digest } from './plan.mjs';
+import { plan, validateConfig, versions, pilot, matrix, digest } from './plan.mjs';
 
 // The interval covers all overlapping role requests exactly once.
 export function elapsed(start, end, judgeMs = 0) {
   return Math.max(0, Math.round(end - start - judgeMs));
 }
-export async function attempt(job, checkpoint = () => {}) {
+function validateTransport(endpoint, debug, config) {
+  if (debug !== undefined && typeof debug !== 'boolean') throw Error('Invalid debug option');
+  if (endpoint === undefined && config.kind === 'offline') return;
+  if (
+    typeof endpoint !== 'string' ||
+    !/^http:\/\/127\.0\.0\.1:\d{1,5}$/.test(endpoint) ||
+    digest(endpoint) !== config.endpointHash
+  )
+    throw Error('Use the configured loopback origin');
+}
+
+// Standalone attempts use the same validated plan as a suite. The fingerprint
+// deliberately ignores repeat count, so reconstruct only one round.
+export async function attempt(input, checkpoint = () => {}) {
+  const { endpoint, debug, runId, revision, buildHash, host, mode, task, round, group, protocol,
+    w, d, caseHash, configHash, rounds, ...config } = input;
+  if (!Number.isSafeInteger(rounds) || rounds > 2147483647 ||
+      !Number.isSafeInteger(round) || round < 1 || round > rounds) throw Error('Invalid round');
+  const job = plan([[host, mode, task]], { ...config, rounds: 1 }).find((j) => j.group === group);
+  if (!job || job.protocol !== protocol || job.caseHash !== caseHash || job.configHash !== configHash ||
+      job.w !== w || job.d !== d) throw Error('Invalid benchmark attempt');
+  validateTransport(endpoint, debug, job);
+  const ids = {};
+  for (const [key, value, pattern] of [
+    ['runId', runId, /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i],
+    ['revision', revision, /^[a-f0-9]{40,64}$/i],
+    ['buildHash', buildHash, /^[a-f0-9]{16}$/i],
+  ]) {
+    if (value === undefined) continue;
+    if (typeof value !== 'string' || !pattern.test(value)) throw Error('Invalid benchmark identity');
+    ids[key] = value;
+  }
+  return runAttempt({ ...job, rounds, round, endpoint, debug, ...ids }, checkpoint);
+}
+
+async function runAttempt(job, checkpoint) {
   const { endpoint, debug, ...data } = job;
   const row = {
     schemaVersion: 1,
@@ -45,6 +80,7 @@ export async function attempt(job, checkpoint = () => {}) {
   const save = () => {
     row.wallMs = elapsed(start, performance.now(), row.judgeMs);
     row.usage = jobUsage(job, p.events);
+    row.requests = requestSizes(p.events);
     row.dispatch = p.dispatch;
     row.observed = p.observed;
     row.actions = p.actions;
@@ -66,10 +102,10 @@ export async function attempt(job, checkpoint = () => {}) {
         .filter((k) => !row.checks[k])
         .join(',');
   } catch (e) {
-    if (debug) console.error(e.message.slice(0, 300));
     row.reason = ['host-exit', 'host-spawn', 'rpc-rejected', 'unsafe-artifact'].includes(e.message)
       ? e.message
       : 'runner-error';
+    if (debug) console.error(row.reason);
     if (row.reason === 'unsafe-artifact') row.status = 'fail';
   } finally {
     client?.stop();
@@ -132,24 +168,38 @@ export function options(argv) {
     timeout: Number(v.timeout ?? (v.live ? 480000 : 45000)),
     limit: Number(v.limit ?? 80),
   };
-  if (Object.values(numbers).some((n) => !Number.isSafeInteger(n) || n < 1 || n > 2147483647))
-    throw Error('Bad numeric option');
-  const prices = v.prices ? JSON.parse(readFileSync(v.prices, 'utf8')) : undefined;
-  if (
-    v.prices &&
-    (!prices ||
-      !/^[a-z0-9_.-]{1,64}$/i.test(prices.version ?? '') ||
-      typeof prices.version !== 'string' ||
-      ![prices.input, prices.output, prices.cached ?? 0].every((n) => Number.isFinite(n) && n >= 0) ||
-      Object.keys(prices).some((key) => !['version', 'input', 'output', 'cached'].includes(key)))
-  )
-    throw Error('Invalid price table');
-  const config = { kind, model, prices, ...numbers, endpointHash: digest(endpoint), effort: 'low' };
+  let prices;
+  if (v.prices) {
+    try {
+      prices = JSON.parse(readFileSync(v.prices, 'utf8'));
+    } catch {
+      throw Error('Cannot load price table');
+    }
+  }
+  const config = validateConfig({ kind, model, prices, ...numbers, endpointHash: digest(endpoint), effort: 'low' });
   return { blocks, config, endpoint, debug: v.debug, out: v.out };
 }
 
 export async function main(argv) {
-  const { blocks, config, endpoint, debug, out } = options(argv);
+  return runSuite(options(argv));
+}
+
+// Pin the whole manifest even when alternating individual rounds of two builds.
+export async function runSuite(params, round) {
+  if (Object.keys(params).some((k) => !['blocks', 'config', 'endpoint', 'debug', 'out'].includes(k)))
+    throw Error('Invalid suite option');
+  const { blocks, endpoint, debug, out } = params;
+  if (
+    !Array.isArray(blocks) ||
+    !blocks.length ||
+    blocks.some((b) => !Array.isArray(b) || b.length !== 3 || !['pi', 'codex'].includes(b[0]))
+  )
+    throw Error('Invalid blocks');
+  if (out !== undefined && typeof out !== 'string') throw Error('Invalid out option');
+  const config = validateConfig(params.config);
+  if (round !== undefined && (!Number.isInteger(round) || round < 1 || round > config.rounds))
+    throw Error('Invalid round');
+  validateTransport(endpoint, debug, config);
   const { revision, buildHash, versions: hosts } = versions(blocks.map((b) => b[0]));
   const jobs = plan(blocks, { ...config, hosts });
   const dir = resolve(out ?? join(root, 'dist', 'bench', config.kind + '-' + Date.now()));
@@ -179,6 +229,7 @@ export async function main(argv) {
   if (rows.some((r) => r.status !== 'interrupted' && problem(r))) process.exitCode = 1;
   console.log(dir);
   for (const job of jobs) {
+    if (round !== undefined && job.round !== round) continue;
     if (rows.some((r) => key(r) === key(job) && r.status !== 'interrupted')) continue;
     const row = await attempt({ ...job, endpoint, debug, runId: meta.runId, revision, buildHash }, (r) => {
       writeFileSync(tmp + '.part', JSON.stringify(r));

@@ -75,9 +75,11 @@ max-lines: 140
 
 ## 注入
 
-state 段的 `Tier: <tier>` 行紧跟 `Task:` 行，**只在 `task.json` 带 `tier` 时出现**。旧任务不迁移，所以它们的注入字节与改造前逐字节一致（回归锚点：`test/unit/context.test.ts`「旧 task.json 无 tier → 注入不出现 Tier 行」）。
+state 段的 `Tier: <tier>` 行紧跟 `Task:` 行，**只在 `task.json` 带 `tier` 时出现**。旧任务不迁移，缺档位时不补写 Tier 行（回归锚点：`test/unit/context.test.ts`「旧 task.json 无 tier → 注入不出现 Tier 行」）。
 
-`workflow.md` 的 `[workflow-state:planning]` / `[workflow-state:in_progress]` 块按该行分支；行缺失 = `normal`。
+仅对内置 `in_progress` 块按当前档位保留匹配分支与公共规则。缺档位按 normal。内置块的首行只显示在 Next。项目覆盖和 local 追加保留原文。恢复、压缩、升档和切线后重新解析。
+
+首次启动、收养与重复启动可能发生在新状态注入之前。按当前检出和宿主派发配置解析工作流，返回 PRD 绝对路径。项目覆盖或 local 追加要指向适用文件，缺块或不可读须警告。宿主用 `StartView` 传技能前缀与派发模式，工具参数和任务文件均不增加字段。用 `tasks.test.ts`、`context.test.ts` 和 `codex-mcp.test.ts` 核对。
 
 ## Wrong vs Correct
 

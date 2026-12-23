@@ -381,11 +381,8 @@ export default function (pi: ExtensionAPI) {
     name: "acp_delegate",
     label: "ACP Delegate",
     description:
-      "把自包含的任务交给子代理。同步调用直接返回结果，异步调用返回 runId。" +
-      "可用 acp_delegate_wait 等待，或收到完成通知后用 read 读取结果文件。\n\n角色清单：\n" +
-      formatAgentList(roleFiles(process.cwd())),
-    promptSnippet:
-      "Use acp_delegate for delegation. Dispatch prompts must be fully self-contained (paths, goals, constraints) — the sub-agent cannot see this conversation.",
+      "派发独立任务。同步返回结果，异步返回 runId。角色如下\n" + formatAgentList(roleFiles(process.cwd())),
+    promptSnippet: "Delegate with self-contained scope and evidence.",
     promptGuidelines: roleGuidelines(""),
     parameters: Type.Object({
       agent: Type.String({ description: "角色名（见角色清单）" }),
@@ -407,8 +404,8 @@ export default function (pi: ExtensionAPI) {
     name: "acp_delegate_wait",
     label: "ACP Delegate Wait",
     description:
-      "阻塞等待指定 run 结束。已送达完成通知时，用 read 读取结果文件。等待超时不取消后台任务，不要轮询。",
-    promptSnippet: "Use acp_delegate_wait({ runId }) to block for a dispatched run's result. Do not poll.",
+      "阻塞等待，不轮询。超时不取消。已通知时用 read 读取结果文件。",
+    promptSnippet: "Wait by runId. Do not poll.",
     parameters: Type.Object({
       runId: Type.String(),
       timeout: Type.Optional(Type.Integer({ description: "最长等待毫秒；≤1000 视为秒" })),
@@ -426,7 +423,7 @@ export default function (pi: ExtensionAPI) {
   pi.registerTool({
     name: "acp_delegate_cancel",
     label: "ACP Delegate Cancel",
-    description: "取消运行中或排队中的 run。结果文件保留；若该 run 的会话文件已落盘，可用 acp_delegate({ resumeFrom }) 续跑。",
+    description: "取消排队或运行中的任务，保留结果。会话已落盘可用 resumeFrom 续跑。",
     parameters: Type.Object({ runId: Type.String() }),
     async execute(_id, input: { runId: string }) {
       const before = runner.runs.get(input.runId);

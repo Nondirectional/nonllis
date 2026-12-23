@@ -171,7 +171,7 @@ export function session(box, host, args, signal, debug = false, onTool) {
     child = box.launch(host, args(msg, thread));
     child.stdin.on('error', () => {});
     child.stderr.on('data', (b) => {
-      if (debug) process.stderr.write(b);
+      if (debug) console.error('host stderr bytes', b.length);
     });
     const lines = createInterface({ input: child.stdout });
     let failed = false,
@@ -189,12 +189,8 @@ export function session(box, host, args, signal, debug = false, onTool) {
       } catch {
         return;
       }
-      if (debug)
-        console.error(
-          e.type,
-          e.item?.type === 'error' ? e.item.message : e.item?.type ?? '',
-          e.error?.message ?? e.message?.errorMessage ?? '',
-        );
+      if (debug && ['thread.started', 'turn.failed', 'agent_settled', 'message_end'].includes(e.type))
+        console.error(e.type);
       if (host === 'pi') onTool?.(e);
       if (e.type === 'thread.started') thread = e.thread_id;
       if (e.type === 'item.completed' && e.item.type === 'agent_message') answer = e.item.text;

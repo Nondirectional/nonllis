@@ -1,6 +1,6 @@
 ---
 name: oracle
-description: 只读技术顾问。独立检验问题前提，诊断疑难故障，比较技术取舍并指出会改变建议的证据。
+description: 只读诊断疑难问题，比较方案和取舍。
 include: [subagent-conduct]
 tools: read, bash, grep, find, ls
 thinking: max

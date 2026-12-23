@@ -3,6 +3,7 @@ import { once } from 'node:events';
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { roleNames } from '../delegate/models.mjs';
+import { payloadBytes } from './payload.mjs';
 
 const signature = roleNames.map((role) => [
   role,
@@ -86,13 +87,14 @@ export function inspect(body) {
   ]);
   const tools = (body.tools ?? []).map((t) => t.name ?? t.function?.name);
   const role = signature.find(([, s]) => context.includes(s))?.[0] ?? 'main';
+  const effort = body.reasoning_effort ?? body.reasoning?.effort;
   return {
     role,
     workflow: tools.includes('nonllis_task') || tools.includes('mcp__nonllis'),
     state: /Status: (no_task|planning|in_progress)/.test(context),
     agents: tools.includes('multi_agent_v1') || tools.includes('acp_delegate'),
     guidance: context.includes('主会话调度'),
-    effort: body.reasoning_effort ?? body.reasoning?.effort ?? null,
+    effort: effort === 'low' ? 'low' : null,
   };
 }
 // Pi resumes an existing transcript under a new runId. Its first request already
@@ -153,6 +155,7 @@ function observePiChild(messages, role, onTool) {
   onTool({ type: 'child_request', role, task: text.slice(end + marker.length).trim() });
 }
 export async function provider(socket, job, signal) {
+  if (job.kind !== 'offline' && job.kind !== 'live') throw Error('Invalid provider mode');
   const events = [],
     dispatch = { attempted: 0, started: 0, failed: 0, roles: [] };
   const state = { events, dispatch, phase: 'execute', actions: [], observed: null, fault: null };
@@ -174,7 +177,7 @@ export async function provider(socket, job, signal) {
       if (body.model !== job.model) throw Error('wrong-model');
       const obs = inspect(body);
       const child = obs.role !== 'main';
-      if (job.debug) console.error(job.host, job.group, obs);
+      if (job.debug) console.error(job.host, job.group, { ...obs, effort: obs.effort ?? 'invalid-effort' });
       if (!state.observed) state.observed = obs;
       if (child && (!job.d || obs.state || obs.guidance || obs.agents)) throw Error('child-leak');
       if (
@@ -184,7 +187,14 @@ export async function provider(socket, job, signal) {
         throw Error('arm-mismatch');
       if (obs.effort !== 'low') throw Error('wrong-effort');
       if (events.length >= job.limit) throw Error('request-limit');
-      const event = { api, id: randomUUID(), role: obs.role, phase: state.phase, usage: null };
+      const event = {
+        api,
+        id: randomUUID(),
+        role: obs.role,
+        phase: state.phase,
+        usage: null,
+        bytes: payloadBytes(body),
+      };
       events.push(event);
       if (api === 'chat' && child) observePiChild(body.messages, obs.role, state.onTool);
       if (
@@ -205,7 +215,7 @@ export async function provider(socket, job, signal) {
           for (let i = 0; i < 100 && !dispatch.started; i++) await new Promise((r) => setTimeout(r, 50));
         }
         raw = scenario(api, job.d && events.length === 1, state.phase === 'plan' ? 'READY' : 'OK');
-      } else {
+      } else if (job.kind === 'live') {
         const upstream = await fetch(job.endpoint + path, {
           method: 'POST',
           signal: active,
@@ -218,7 +228,7 @@ export async function provider(socket, job, signal) {
         });
         if (!upstream.ok) throw Error('upstream-' + upstream.status);
         raw = await upstream.text();
-      }
+      } else throw Error('Invalid provider mode');
       const calls = new Map();
       for (const line of raw.split('\n')) {
         if (!line.startsWith('data:') || line.slice(5).trim() === '[DONE]') continue;
@@ -233,10 +243,10 @@ export async function provider(socket, job, signal) {
       }
       for (const name of calls.values()) {
         if (name === 'spawn_agent' || name === 'acp_delegate') dispatch.attempted++;
-        if (/^nonllis_(task|journal|init)$/.test(name)) state.actions.push(name);
+        if (typeof name === 'string' && /^nonllis_(task|journal|init)$/.test(name)) state.actions.push(name);
       }
       state.progress?.();
-      if (job.debug) console.error([...calls.values()], event.usage?.total_tokens);
+      if (job.debug) console.error('tool count', calls.size);
       res.writeHead(200, { 'content-type': 'text/event-stream' });
       res.end(raw);
     } catch (e) {

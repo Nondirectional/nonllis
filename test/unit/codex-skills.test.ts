@@ -298,6 +298,24 @@ describe("Codex skills 构建：宿主适配", () => {
     }
   });
 
+  it("交付可暂缓收尾，归档和日志发生部分失败时核对实际落盘结果", () => {
+    for (const workflow of ["workflow.md", "workflow-solo.md"]) {
+      const blocks = parseWorkflowBlocks(read(pluginRoot, workflow));
+      expect(blocks.get("in_progress")).toContain("If asked to defer, stop before commit, archive and journal.");
+    }
+    const check = read(pluginRoot, skillPath("nonllis-check"));
+    expect(check).toMatch(/暂缓提交或归档.*不得提交.*nonllis_journal/);
+    expect(check).toMatch(/变更和验证均未变.*不能凭启动记录或 DONE 放行/);
+    const finish = read(pluginRoot, skillPath("nonllis-finish"));
+    expect(finish).toMatch(/用户暂缓提交或归档.*journal 一起暂缓/);
+    expect(finish).toContain("禁止盲目重放");
+    expect(finish).toContain("已移动目录、task.json、已写日志和索引");
+    expect(read(pluginRoot, skillPath("nonllis-update-spec"))).toContain("单仓遵循本项目索引。仅 polyrepo");
+    const journal = read(pluginRoot, skillPath("nonllis-journal"));
+    expect(journal).toContain("手动记录不归档、不提交");
+    expect(journal).not.toContain("刚归档的任务目录名");
+  });
+
   it("技能与工作流使用 $技能调用、实际 MCP 工具名与原评审门禁", () => {
     const workflow = read(pluginRoot, "workflow.md");
     expect(workflow).toContain("### Gates");
@@ -314,6 +332,10 @@ describe("Codex skills 构建：宿主适配", () => {
     expect(workflow).toContain("$nonllis:nonllis-finish");
     expect(workflow).toContain("nonllis_task");
     expect(workflow).toContain("nonllis_worktree");
+    expect(workflow).toContain("merge each into its line checkout");
+    const paths = read(pluginRoot, "skills/nonllis-before-dev/references/paths.md");
+    expect(paths).toContain("任务目录和指针留在纪律根");
+    expect(paths).toContain("逐仓合入对应客户线检出");
 
     const check = read(pluginRoot, skillPath("nonllis-check"));
     expect(check).toContain("`trivial`");

@@ -76,7 +76,7 @@ export default function nonllisExtension(pi: ExtensionAPI): void {
     name: "nonllis_line",
     label: "nonllis line",
     description: toolDescription("nonllis_line"),
-    promptSnippet: "List, inspect, select or clear this session's customer line",
+    promptSnippet: "List/select/clear customer line",
     parameters: toolParameters.nonllis_line,
     async execute(_id, params, _signal, _update, ctx) {
       const result = await executeTool("nonllis_line", params, {
@@ -96,7 +96,7 @@ export default function nonllisExtension(pi: ExtensionAPI): void {
     name: "nonllis_task",
     label: "nonllis task",
     description: toolDescription("nonllis_task"),
-    promptSnippet: "Create/start/finish/archive/list nonllis tasks",
+    promptSnippet: "Task lifecycle",
     promptGuidelines: [
       "Use nonllis_task before modifying any repository file when Status is no_task.",
       "Use nonllis_task with action start only after the user has approved prd.md.",
@@ -104,6 +104,7 @@ export default function nonllisExtension(pi: ExtensionAPI): void {
     parameters: toolParameters.nonllis_task,
     async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
       const result = await executeTool("nonllis_task", params as unknown as Record<string, unknown>, {
+        startView: { delegation },
         ws: await currentWorkspace(ctx.cwd),
         cwd: ctx.cwd,
         exec: makeExecFn(pi.exec, ctx.cwd),
@@ -135,7 +136,7 @@ export default function nonllisExtension(pi: ExtensionAPI): void {
     name: "nonllis_init",
     label: "nonllis init",
     description: toolDescription("nonllis_init"),
-    promptSnippet: "Create the .nonllis/ skeleton and AGENTS.md block for this project",
+    promptSnippet: "Create .nonllis/ skeleton",
     parameters: toolParameters.nonllis_init,
     async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
       const result = await executeTool("nonllis_init", params as unknown as Record<string, unknown>, {
@@ -160,7 +161,7 @@ export default function nonllisExtension(pi: ExtensionAPI): void {
     name: "nonllis_journal",
     label: "nonllis journal",
     description: toolDescription("nonllis_journal"),
-    promptSnippet: "Record a session entry in the nonllis journal",
+    promptSnippet: "Record journal entry",
     promptGuidelines: [
       "Use nonllis_journal once at task finish, after nonllis_task archive, with the task's commit oids from git log.",
     ],
@@ -188,10 +189,10 @@ export default function nonllisExtension(pi: ExtensionAPI): void {
     name: "nonllis_worktree",
     label: "nonllis worktree",
     description: toolDescription("nonllis_worktree"),
-    promptSnippet: "Create/merge/tear down task worktrees",
+    promptSnippet: "Manage task worktrees",
     promptGuidelines: [
       "Use nonllis_worktree only when the project has .nonllis/worktree.json; otherwise use git directly.",
-      "Use nonllis_worktree up before starting a task that needs its own worktree; this session keeps the task (the pointer moves to the worktree) — run nonllis_task start here to confirm it (idempotent when already in_progress), and edit files via the injected Code root. Opening a separate session in the worktree is optional.",
+      "After nonllis_worktree up, confirm via nonllis_task start here. Single repo moves the task and pointer. Polyrepo keeps both and uses member worktrees. Edit via absolute code roots.",
       "Run archive and journal in the main checkout after nonllis_worktree merge.",
     ],
     parameters: toolParameters.nonllis_worktree,

@@ -1,6 +1,6 @@
 ---
 name: worker
-description: 执行型工程师。在指定文件内实现已有决策，补充测试并验证结果。适合目标和写入边界明确的任务。
+description: 在指定文件内实施获批方案，补测试并验证。
 include: [subagent-conduct]
 thinking: max
 ---

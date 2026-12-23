@@ -421,9 +421,7 @@ export function registerSubmodel(pi: ExtensionAPI): void {
       name: "subagent_models",
       label: "子代理模型配置",
       description:
-        "查看或修改 acp_delegate 角色（reviewer/researcher/worker/planner/oracle 等，定义在 ~/.pi/agent/agents/*.md，项目级 .pi/agents/ 同名覆盖）使用的模型。" +
-        `action=list 返回配置表与可用 target；action=set 需 target 和 model(provider/id，可带 :thinking 后缀) 或 thinking；${THINKING_TARGET_ID} 只改 thinking。` +
-        "action=reset 需 target，可选 field 单独重置。只写 Pi 角色文件，.nonllis/agents.json 优先且保持不变。修改前先向用户复述目标与动作。",
+        `Pi 角色模型。list 查 target。set 指定 target 和 model(provider/id[:thinking]) 或 thinking，${THINKING_TARGET_ID} 只改 thinking。reset 需 target，可指定 field。先复述目标和动作。仅写 Pi 角色，.nonllis/agents.json 优先且不变。`,
       parameters: Type.Object({
         action: Type.Union([Type.Literal("list"), Type.Literal("set"), Type.Literal("reset")]),
         field: Type.Optional(Type.Union([Type.Literal("model"), Type.Literal("thinking")])),

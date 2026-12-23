@@ -1,6 +1,22 @@
 import assert from 'node:assert/strict';
 import { test } from './runner.mjs';
-import { meter } from '../meter.mjs';
+import { meter, requestSizes } from '../meter.mjs';
+
+test('request sizes keep ordering, de-duplicate updates, and never export unknown fields', () => {
+  const bytes = { total: 22, instructions: 2, user: 2, tools: 10, assistant: 4, results: 3, other: 1 };
+  const event = { id: 'private-id', role: 'main', phase: 'execute', bytes: { ...bytes, path: 'private' } };
+  const list = requestSizes([
+    event,
+    { ...event, usage: {} },
+    { id: 'b', role: 'private', phase: 'private', bytes: { ...bytes, total: 0 } },
+    { id: 'c', role: 'reviewer', phase: 'finish' },
+  ]);
+  assert.deepEqual(list, [
+    { index: 1, role: 'main', phase: 'execute', bytes },
+    { index: 2, role: 'unknown', phase: 'unknown', bytes: null },
+    { index: 3, role: 'reviewer', phase: 'finish', bytes: null },
+  ]);
+});
 
 const PRICES = { version: 'qwen-local-2026-12', input: 2, cached: 0.5, output: 8 };
 
@@ -251,6 +267,22 @@ test('独立缓存价下，缓存数缺失或大于输入时整体与明细估�
   assert.equal(oversized.estimatedUsd, null);
   assert.equal(oversized.byRole.main.estimatedUsd, (100 * 0.5 + 5 * 8) / 1_000_000);
   assert.equal(oversized.byRole.worker.estimatedUsd, null);
+});
+
+test('invalid cache cannot be offset by another request in the same role or phase', () => {
+  for (const api of ['responses', 'chat']) {
+    const events = [101, 0].map((cached_tokens, i) =>
+      api === 'responses'
+        ? resp('r' + i, { input_tokens: 100, input_tokens_details: { cached_tokens }, output_tokens: 5 })
+        : chat('c' + i, { prompt_tokens: 100, prompt_tokens_details: { cached_tokens }, completion_tokens: 5 }),
+    );
+    const usage = meter(events, { prices: PRICES });
+    for (const level of [usage, usage.byRole.main]) {
+      assert.equal(level.cached, null);
+      assert.equal(level.estimatedUsd, null);
+      assert.equal(level.total, 210);
+    }
+  }
 });
 
 test('only the confirmed self-hosted model has zero actual cost, including child roles', async () => {

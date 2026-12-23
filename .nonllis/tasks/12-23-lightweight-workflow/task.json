@@ -1,0 +1,12 @@
+{
+  "name": "12-23-lightweight-workflow",
+  "title": "轻量化重构 nonllis 和 acp-delegate，降低上下文、评审与收尾成本",
+  "status": "in_progress",
+  "created_at": "2026-12-23",
+  "completed_at": null,
+  "branch": "main",
+  "parent": null,
+  "notes": "",
+  "tier": "large",
+  "tier_base": "large"
+}

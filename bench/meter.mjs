@@ -6,6 +6,27 @@ export function jobUsage(job, events) {
   return meter(events, { free: job.kind === 'live' && job.model === freeModel, prices: job.prices });
 }
 
+const byteFields = ['tools', 'instructions', 'user', 'assistant', 'results', 'other'];
+const roles = new Set(['main', 'researcher', 'worker', 'reviewer', 'planner', 'oracle']);
+const phases = new Set(['plan', 'clarify', 'execute', 'finish']);
+
+// Keep only counters and known labels. A streaming update may repeat a request ID.
+export function requestSizes(events) {
+  const requests = new Map();
+  for (const { id, role, phase, bytes } of events) {
+    if (!id || requests.has(id)) continue;
+    const valid = bytes && byteFields.every((key) => Number.isSafeInteger(bytes[key]) && bytes[key] >= 0)
+      && byteFields.reduce((sum, key) => sum + bytes[key], 0) === bytes.total;
+    requests.set(id, {
+      index: requests.size + 1,
+      role: roles.has(role) ? role : 'unknown',
+      phase: phases.has(phase) ? phase : 'unknown',
+      bytes: valid ? Object.fromEntries(['total', ...byteFields].map((key) => [key, bytes[key]])) : null,
+    });
+  }
+  return [...requests.values()];
+}
+
 function count(value) {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null;
 }
@@ -16,9 +37,11 @@ function parseUsage(raw, api) {
   const outputDetails = api === 'responses' ? raw.output_tokens_details : raw.completion_tokens_details;
   const input = count(api === 'responses' ? raw.input_tokens : raw.prompt_tokens);
   const output = count(api === 'responses' ? raw.output_tokens : raw.completion_tokens);
+  // Check each request before aggregation. Another request can hide a bad cache count.
+  const cached = count(inputDetails?.cached_tokens);
   return {
     input,
-    cached: count(inputDetails?.cached_tokens),
+    cached: input !== null && cached !== null && cached <= input ? cached : null,
     output,
     reasoning: count(outputDetails?.reasoning_tokens),
     complete: input !== null && output !== null,

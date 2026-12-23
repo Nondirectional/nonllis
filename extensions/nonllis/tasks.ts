@@ -44,6 +44,8 @@ import {
   type Tier,
 } from "./tier.ts";
 import { loadReposConfig } from "./repos-config.ts";
+import { resolveWorkflow } from "./workflow.ts";
+import type { DelegateMode } from "../../delegate/toggle.ts";
 import {
   canonicalPath,
   checkoutRelPath,
@@ -682,11 +684,18 @@ export interface TaskActionParams {
   tier?: string;
 }
 
+/** 来自宿主的当前设置。仅用于展示下一步，不接受模型传参。 */
+export interface StartView {
+  delegation?: DelegateMode;
+  skillPrefix?: string;
+}
+
 /**
  * 执行一个 nonllis_task action。
  *
  * @param ws          工作区视图（checkout 根 + 主 checkout 根 + sessionKey）
- * @param packageRoot package 根（读 templates/prd.md）
+ * @param packageRoot package 根（读模板与内置工作流）
+ * @param view        宿主派发模式和技能前缀，仅影响 start 提示
  * @param exec        git 查询用的 exec 函数（运行时传 pi.exec）
  */
 export async function runTaskAction(
@@ -694,6 +703,7 @@ export async function runTaskAction(
   ws: Workspace,
   packageRoot: string,
   exec: ExecFn,
+  view: StartView = {},
 ): Promise<ActionResult> {
   // M3：入口统一校验任务目录名，含路径分隔符 / `..` 的名字直接拒绝，
   // 不给 start/finish/archive/current 任何拼出 tasks/ 目录之外路径的机会
@@ -712,7 +722,7 @@ export async function runTaskAction(
     case "create":
       return actionCreate(params, ws, packageRoot);
     case "start":
-      return actionStart(params, ws, exec);
+      return actionStart(params, ws, exec, packageRoot, view);
     case "finish":
       return actionFinish(params, ws);
     case "archive":
@@ -889,6 +899,38 @@ function pointerLineOf(ws: Workspace, task: TaskJson, dir: string): string | nul
   return taskDirectoryLine(ws, dir) ?? task.line ?? null;
 }
 
+/** 当前轮还可能持有启动前的状态。先核对工作流覆盖，再按宿主给出可调用的技能名。 */
+function startNextLine(
+  dir: string,
+  tier: Tier | undefined,
+  ws: Workspace,
+  packageRoot: string,
+  view: StartView,
+): string {
+  const { delegation = "on", skillPrefix = "" } = view;
+  const mode = tier === undefined ? "Default normal. " : "";
+  const next = `Next: ${mode}Read ${join(dir, "prd.md")}`;
+  const defer = "If asked to defer commit or archive, do not commit, archive or call nonllis_journal.";
+  if (typeof delegation === "object") {
+    return `${next}. [nonllis-warning] Resolve the delegation settings first. Keep required reviews pending. ${defer}`;
+  }
+  try {
+    const workflow = resolveWorkflow(ws.checkoutRoot, packageRoot, ["in_progress"], delegation === "off");
+    const local = join(ws.checkoutRoot, ".nonllis", "workflow.local.md");
+    const files = workflow.local === null ? workflow.file : `${workflow.file} and ${local}`;
+    if (workflow.missing.length) {
+      return `${next} and follow the project workflow in ${files}. [nonllis-warning] Resolve the missing in_progress block first. Do not bypass its approval gates. ${defer}`;
+    }
+    if (workflow.source === "project" || workflow.local !== null) {
+      return `${next} and follow the project workflow in ${files} before implementation. Do not bypass its approval gates. ${defer}`;
+    }
+  } catch {
+    // 指针已在磁盘上。保留 start 的真实结果，读不到规则时不授权继续实施。
+    return `${next}. [nonllis-warning] Cannot read workflow. Resolve before implementation. ${defer}`;
+  }
+  return `${next} per ${skillPrefix}nonllis-before-dev. Apply ${skillPrefix}nonllis-check. ${defer}`;
+}
+
 /**
  * 任务根不在本会话 checkout 时的 Code root 提示（收养 / 幂等路径共用）。
  * 返回空数组（同一 checkout）或两行：绝对路径 + 绝对路径纪律说明。
@@ -909,6 +951,8 @@ async function actionStart(
   params: TaskActionParams,
   ws: Workspace,
   exec: ExecFn,
+  packageRoot: string,
+  view: StartView,
 ): Promise<ActionResult> {
   const active = readActiveTask(ws, { readOnly: true });
   const name = params.name ?? active?.name;
@@ -992,6 +1036,7 @@ async function actionStart(
         `Status: in_progress (already active in this session; ${repaired ? "pointer line restored" : "pointer unchanged"})`,
         `Branch: ${read.task.branch ?? "n/a"}${tierNote}`,
         ...codeRoot,
+        startNextLine(dir, read.task.tier, ws, packageRoot, view),
       ].join("\n"),
     };
   }
@@ -1011,8 +1056,8 @@ async function actionStart(
     // 显式升档要在收养路径上落盘，否则参数被静默忽略。
     if (tierChanged) {
       writeTaskJson(join(dir, "task.json"), read.task);
-      notes.push(`Tier: ${read.task.tier} (updated)`);
     }
+    if (read.task.tier) notes.push(`Tier: ${read.task.tier}${tierChanged ? " (updated)" : ""}`);
     if (read.task.branch !== null && branchName !== null && read.task.branch !== branchName) {
       notes.push(`Branch note: task.json records ${read.task.branch}, this checkout is on ${branchName}.`);
     }
@@ -1025,6 +1070,7 @@ async function actionStart(
       const otherCheckout = others[0].pointer.checkout === "." ? "main" : others[0].pointer.checkout;
       notes.push(`Note: also active in session ${others[0].key.slice(0, 8)} at ${otherCheckout}.`);
     }
+    notes.push(startNextLine(dir, read.task.tier, ws, packageRoot, view));
     return {
       ok: true,
       text: [`Adopted ${name}`, "Status: in_progress (already started; this session's pointer was written)", ...notes].join("\n"),
@@ -1078,7 +1124,7 @@ async function actionStart(
     writeOwnPointer(ws, name, branchName, located.checkout);
   }
 
-  // polyrepo 返回文本追加每仓一行分支（按 manifest 顺序）；单仓文本一字不改。
+  // polyrepo 返回文本追加每仓一行分支（按 manifest 顺序）。
   const extra = ws.repos !== undefined ? await repoBranchLines(ws, exec) : [];
   // 任务根在别的 checkout（worktree）时同样给出 Code root 与绝对路径纪律（与收养 / 幂等路径一致）。
   const codeRoot = codeRootNotes(ws, located.checkout);
@@ -1091,6 +1137,7 @@ async function actionStart(
       ...(read.task.tier !== undefined ? [`Tier: ${read.task.tier}`] : []),
       ...extra,
       ...codeRoot,
+      startNextLine(dir, read.task.tier, ws, packageRoot, view),
     ].join("\n"),
   };
 }

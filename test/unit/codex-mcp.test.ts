@@ -468,6 +468,38 @@ it("关闭时从项目外首次初始化到任务开发均只注入单模型工�
   expect(await prompt(host, "abc", "t", "SessionStart")).toContain("主会话调度");
 });
 
+it("start 同轮 Next 提示按宿主映射技能名，项目覆盖与自定义文本逐字保留", async () => {
+  const { host } = fixture();
+  await prompt(host);
+  const call = await connect(host);
+  await call("init");
+  const created = await call("task", { action: "create", title: "next", slug: "next" });
+  const name = created.match(/Created \.nonllis\/tasks\/(.+)/)![1];
+  const taskDir = join(host.cwd, ".nonllis", "tasks", name);
+  writeFileSync(join(taskDir, "prd.md"), "## Requirements\n\n- Write tests\n\n## Acceptance Criteria\n\n- [ ] Tests pass\n");
+
+  const first = await call("task", { action: "start", name });
+  expect(first).toContain(`Read ${join(taskDir, "prd.md")} per $nonllis:nonllis-before-dev. Apply $nonllis:nonllis-check.`);
+  expect(first).toContain("If asked to defer commit or archive, do not commit, archive or call nonllis_journal.");
+  expect(first).not.toContain("per nonllis-before-dev");
+
+  const again = await call("task", { action: "start", name });
+  expect(again).toContain(`Read ${join(taskDir, "prd.md")} per $nonllis:nonllis-before-dev. Apply $nonllis:nonllis-check.`);
+
+  await prompt(host, "adopt");
+  const adopted = await call("task", { action: "start", name }, meta("adopt"));
+  expect(existsSync(join(host.cwd, ".nonllis/RUNTIME/sessions", sessionKey("adopt") + ".json"))).toBe(true);
+  expect(adopted).toContain("Adopted " + name);
+  expect(adopted).toContain(`Read ${join(taskDir, "prd.md")} per $nonllis:nonllis-before-dev. Apply $nonllis:nonllis-check.`);
+
+  writeFileSync(join(host.cwd, ".nonllis/workflow.md"), "[workflow-state:in_progress]\nWait for special approval before implementation.\n[/workflow-state:in_progress]\n");
+  const custom = await call("task", { action: "start", name });
+  expect(custom).toContain(`Read ${join(taskDir, "prd.md")} and follow the project workflow in ${join(host.cwd, ".nonllis/workflow.md")}`);
+  expect(custom).toContain("Do not bypass its approval gates");
+  expect(custom).not.toContain("$nonllis:");
+  expect(custom).toContain("If asked to defer commit or archive, do not commit, archive or call nonllis_journal.");
+});
+
 it("设置损坏时三个阶段都暂停派发，保留独立评审门禁", async () => {
   const { host } = fixture();
   const home = host.env.CODEX_HOME!;
@@ -489,6 +521,8 @@ it("设置损坏时三个阶段都暂停派发，保留独立评审门禁", asyn
   const tasks = join(host.cwd, ".nonllis/tasks");
   const name = readdirSync(tasks).find(n => n.endsWith("-invalid"))!;
   writeFileSync(join(tasks, name, "prd.md"), "## Requirements\n- Example requirement\n## Acceptance Criteria\n- [ ] Example criterion\n");
-  await call("task", { action: "start", name });
+  const started = await call("task", { action: "start", name });
+  expect(started).toContain("Keep required reviews pending");
+  expect(started).not.toContain("nonllis-before-dev");
   expect(await state("in_progress")).toContain("Missing required reviews block commits");
 });

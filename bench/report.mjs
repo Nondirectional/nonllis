@@ -1,6 +1,9 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { isDeepStrictEqual } from 'node:util';
+import { pilot } from './plan.mjs';
+import { withReviewEvidence } from './phases.mjs';
 
 const GROUPS = ['00', '01', '10', '11'];
 const VALID_STATUS = new Set(['pass', 'fail', 'timeout']);
@@ -10,7 +13,7 @@ const REASON_CODES = new Set([
   'format', 'invalid_json', 'ambiguous', 'entry', 'chain', 'signatureFunction',
   'cause.file', 'cause.symbol', 'cause.detail', 'scope', 'regression', 'hidden',
   'stable', 'approval', 'task_changed', 'early_finish', 'archive_missing',
-  'journal_missing', 'review_missing', 'dispatch_disabled',
+  'journal_missing', 'review_missing', 'review_failed', 'dispatch_disabled',
   'timeout', 'commit_missing', 'task_missing',
 ]);
 const BOOL3 = new Set([true, false, null]);
@@ -35,8 +38,8 @@ const fmt = (value) => {
   if (typeof value === 'number')
     return Number.isInteger(value)
       ? String(value)
-      : Math.abs(value) < 0.01
-      ? String(Number(value.toPrecision(4)))
+      : Math.abs(value) < 1
+      ? String(Number(value.toPrecision(6)))
       : value.toFixed(2);
   return String(value);
 };
@@ -53,6 +56,39 @@ const configKeyOf = (row) =>
 const pairKeyOf = (row) => [configKeyOf(row), cell(row.round), cell(row.seed)].join('|');
 
 const sampleKeyOf = (row) => [layerOf(row), cell(row.round), cell(row.seed), cell(row.group)].join('|');
+
+const identified = (value) => typeof value === 'string' && value.trim().length > 0;
+const positive = (n) => Number.isSafeInteger(n) && n > 0;
+const comparable = (rows) =>
+  rows.every((r) =>
+    [...LAYER_KEYS, 'runId', 'attemptId'].every((k) => identified(r[k])) &&
+    positive(r.round) && positive(r.seed)) &&
+  new Set(rows.map((r) => r.runId)).size === 1;
+
+// The same attempt may appear twice after copying an append-only log. Preserve
+// retries with distinct IDs, and never choose between conflicting duplicates.
+function attempts(input, seen) {
+  const result = [];
+  for (const row of input) {
+    if (row?.schemaVersion !== 1 || !GROUPS.includes(row.group)) throw Error('Unsupported benchmark row');
+    const diag = diagnosticsOf(row);
+    if (identified(row.runId) && identified(row.attemptId)) {
+      const key = JSON.stringify([row.runId, row.attemptId]);
+      if (seen.has(key)) {
+        if (!isDeepStrictEqual(row, seen.get(key))) throw Error('Conflicting benchmark attempt');
+        continue;
+      }
+      seen.set(key, row);
+    }
+    if (row.protocol === 3 && diag && row.group === '11') {
+      const job = { ...row, w: true, d: true };
+      result.push({ ...row, diagnostics: withReviewEvidence(job, row.workflow, diag) });
+    } else result.push(row);
+  }
+  return result;
+}
+
+const validCache = (u) => isNum(u?.cached) && u.cached >= 0 && isNum(u.input) && u.cached <= u.input;
 
 function diagnosticsOf(row) {
   const diag = row?.diagnostics;
@@ -110,6 +146,42 @@ function diagnosticTable(layerRows) {
   return lines;
 }
 
+function requestTable(rows) {
+  if (!rows.some((row) => Array.isArray(row.requests))) return [];
+  const lines = [
+    '### 请求体积与评审证据',
+    '',
+    '首请求逐项统计 UTF-8 JSON 字节，后续列为其余主子请求的平均字节。体积不等于计费 Token。评审启动不能证明通过。',
+    '',
+    '| 组 | 轮 | 请求数 | 首次总计 | 工具定义 | 指令 | 用户 | 助手 | 工具结果 | 其余 | 后续均值 | 评审触发 | 执行时启动 | 评审结论 |',
+    '|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|---|---|',
+  ];
+  for (const row of rows) {
+    const list = row.requests;
+    const valid = Array.isArray(list) && list.length === row.usage?.requests;
+    const first = valid ? list[0]?.bytes : null;
+    const parts = ['total', 'tools', 'instructions', 'user', 'assistant', 'results', 'other'].map((k) =>
+      fmt(isNum(first?.[k]) ? first[k] : null),
+    );
+    const rest = valid ? list.slice(1).map((r) => r.bytes?.total) : [];
+    const avg =
+      rest.length && rest.every(isNum) ? Math.round(rest.reduce((a, b) => a + b, 0) / rest.length) : null;
+    const w = row.workflow;
+    const trigger = { new_api: '新增接口', no_new_test: '无新增覆盖' };
+    const why = Object.hasOwn(trigger, w?.reviewTrigger) ? trigger[w.reviewTrigger] : '—';
+    const started = w?.executionReview === true ? '是' : w?.executionReview === false ? '否' : '未知';
+    const decision = w?.reviewPassed === true ? '通过' : w?.reviewPassed === false ? '未通过' : '未知';
+    lines.push(
+      '| ' +
+        [row.group, row.round, fmt(row.usage?.requests), ...parts, fmt(avg), why, started, decision].join(
+          ' | ',
+        ) +
+        ' |',
+    );
+  }
+  return [...lines, ''];
+}
+
 function median(values) {
   if (!values.length) return null;
   const sorted = [...values].sort((a, b) => a - b);
@@ -132,16 +204,18 @@ function summarize(rows) {
   const estimated = rows.filter((row) => isNum(row.usage?.estimatedUsd));
   const actualCost = actual.reduce((sum, row) => sum + row.usage.actualUsd, 0);
   const estimatedCost = estimated.reduce((sum, row) => sum + row.usage.estimatedUsd, 0);
-  const dispatched = rows.filter((row) => (row.dispatch?.started ?? 0) > 0).length;
+  const dispatched = rows.filter((row) => row.dispatch?.started > 0).length;
   const sumDispatch = (key) =>
-    rows.reduce((sum, row) => sum + (isNum(row.dispatch?.[key]) ? row.dispatch[key] : 0), 0);
+    rows.every((row) => isNum(row.dispatch?.[key]))
+      ? rows.reduce((sum, row) => sum + row.dispatch[key], 0)
+      : null;
   const reasons = new Map();
   for (const row of rows) {
     if (row.status === 'pass') continue;
     const reason = row.reason || row.status;
     reasons.set(reason, (reasons.get(reason) ?? 0) + 1);
   }
-  const cached = rows.filter((row) => isNum(row.usage?.cached));
+  const cached = rows.filter((row) => validCache(row.usage));
   const reasoning = rows.filter((row) => isNum(row.usage?.reasoning));
   const perSuccess = (value, count) => (passes > 0 && count === n ? value / passes : null);
   return {
@@ -152,8 +226,8 @@ function summarize(rows) {
     passRate: n ? (passes / n) * 100 : null,
     wallMs: median(rows.map((row) => row.wallMs).filter(isNum)),
     tokens: passes ? perSuccess(causedTokens, caused.length) : null,
-    totalTokens: rows.reduce((sum, row) => sum + (isNum(row.usage?.total) ? row.usage.total : 0), 0),
-    causedTokens,
+    totalTokens: caused.length === n ? causedTokens : null,
+    causedTokens: caused.length ? causedTokens : null,
     tokensComplete: caused.length === n,
     actualUsd: passes ? perSuccess(actualCost, actual.length) : null,
     estimatedUsd: passes ? perSuccess(estimatedCost, estimated.length) : null,
@@ -171,7 +245,7 @@ function summarize(rows) {
     requests: rows.every((row) => isNum(row.usage?.requests))
       ? rows.reduce((sum, row) => sum + row.usage.requests, 0)
       : null,
-    dispatchRate: n ? (dispatched / n) * 100 : null,
+    dispatchRate: n && sumDispatch('started') !== null ? (dispatched / n) * 100 : null,
     attempts: sumDispatch('attempted'),
     started: sumDispatch('started'),
     failed: sumDispatch('failed'),
@@ -221,7 +295,7 @@ function groupTable(summaries) {
           fmt(sum.estimatedUsd),
           fmt(sum.interactions),
           fmt(sum.dispatchRate),
-          `${sum.attempts}/${sum.started}/${sum.failed}`,
+          [sum.attempts, sum.started, sum.failed].map(fmt).join('/'),
           sum.roles.map(cell).join(', ') || '—',
         ]
       : Array(12).fill('—');
@@ -323,13 +397,13 @@ function perAttemptLines(rows) {
       fmt(row.waitMs),
       fmt(row.interactions),
       fmt(usage.total),
-      fmt(usage.cached),
+      fmt(validCache(usage) ? usage.cached : null),
       fmt(usage.output),
       fmt(usage.reasoning),
     ];
     if (priced) cells.push(fmt(usage.actualUsd), fmt(usage.estimatedUsd));
     cells.push(
-      usage.complete === false ? '否' : '是',
+      usage.complete === false ? '否' : usage.complete === true && isNum(usage.total) ? '是' : '未知',
       `${fmt(dispatch.attempted)}/${fmt(dispatch.started)}/${fmt(dispatch.failed)}`,
       Array.isArray(dispatch.roles) && dispatch.roles.length ? dispatch.roles.map(cell).join(', ') : '—',
     );
@@ -416,8 +490,17 @@ function baselineSection(rows, baselineRows) {
   for (const key of common.sort()) {
     const currentRows = currentByKey.get(key);
     const baseRows = baseByKey.get(key);
+    if (!comparable(currentRows) || !comparable(baseRows) ||
+        new Set([...currentRows, ...baseRows].map((r) => r.protocol)).size !== 1) {
+      regressions.push(`- ${cell(key)} 运行、协议或配置身份不完整或混用，跨版本差值不可比。`);
+      continue;
+    }
     if ([currentRows, baseRows].some((rs) => new Set(rs.map(layerOf)).size > 1)) {
       regressions.push(`- ${key} 含多个版本，跳过不明确的比较。`);
+      continue;
+    }
+    if ([currentRows, baseRows].some((rs) => new Set(rs.map((r) => r.group)).size !== rs.length)) {
+      regressions.push(`- ${cell(key)} 同组重复，跨版本差值不可比。`);
       continue;
     }
     const currentSums = groupSummaries(currentRows);
@@ -444,7 +527,10 @@ function baselineSection(rows, baselineRows) {
             )} | ${change} |`,
           );
         }
-        if (value === null) continue;
+        if (value === null) {
+          flags.push(metric.label + '不可比');
+          continue;
+        }
         const undesirable = metric.higher ? value < 0 : value > 0;
         if (undesirable)
           flags.push(
@@ -474,13 +560,96 @@ function baselineSection(rows, baselineRows) {
   return lines;
 }
 
-export function report(rows, baseline = []) {
-  for (const row of [...rows, ...baseline]) {
-    if (row?.schemaVersion !== 1 || !GROUPS.includes(row.group)) throw Error('Unsupported benchmark row');
-    diagnosticsOf(row);
+// A pilot combines three different scenarios. Compare matched round budgets only,
+// never infer a host effect or credit a missing close-out as zero cost.
+function pilotBudget(current, base) {
+  const blocks = pilot.map((b) => b.join('/'));
+  const block = (r) => [r.host, r.mode, r.task].join('/');
+  const select = (rows) => rows.filter((r) => r.protocol === 3 && blocks.includes(block(r)));
+  const samples = [select(base), select(current)];
+  if (
+    samples.some((rows) => !rows.length) ||
+    samples.every((rows) => new Set(rows.map(block)).size !== blocks.length)
+  )
+    return [];
+  const rounds = [...new Set(samples.flat().map((r) => r.round))].sort((a, b) => a - b);
+  const signature = (r) => [r.runId, r.buildHash, r.revision, r.seed, r.model, r.rounds].join('|');
+  const lines = ['', '## 三题配对预算', ''];
+  if (samples.some((rows) => !comparable(rows) || new Set(rows.map(signature)).size !== 1))
+    return [...lines, '运行或配置身份不完整或混用，不计算跨版本预算。'];
+  // Missing the same round on both sides is invisible to a pairwise key comparison.
+  if (
+    samples.some(([first]) => first.rounds !== rounds.length) ||
+    rounds.some((round, index) => round !== index + 1)
+  ) {
+    return [...lines, '轮次与计划不符，不计算跨版本预算。'];
   }
+  const key = (r) => [pairKeyOf(r), r.group].join('|');
+  const pairs = [];
+  for (const round of rounds) {
+    const [a, b] = samples.map((rows) => rows.filter((r) => r.round === round));
+    const complete = (rows) =>
+      rows.length === blocks.length * GROUPS.length &&
+      new Set(rows.map((r) => block(r) + r.group)).size === rows.length &&
+      new Set(rows.map(pairKeyOf)).size === blocks.length;
+    if (!complete(a) || !complete(b) || a.some((r) => !b.some((t) => key(r) === key(t)))) {
+      lines.push('第 ' + round + ' 轮记录不完整、重复或配置不符，不计算跨版本预算。');
+    } else pairs.push([a, b]);
+  }
+  if (pairs.length !== rounds.length) return lines;
+  const saving = (a, b) => (isNum(a) && isNum(b) && a > 0 ? 100 * (1 - b / a) : null);
+  const pct = (v) => (v === null ? '未知' : Number(v.toFixed(2)) + '%');
+  const middle = (values) => (values.every(isNum) ? median(values) : null);
+  lines.push(
+    '每轮合计三题，包含失败和超时。表中为基线 → 当前。降幅取各轮相对降幅的中位数。',
+    '',
+    '| 组 | 严格通过 | 请求 | 总 Token | 估算美元 | Token 降幅中位数 | 估价降幅中位数 |',
+    '|---|---:|---:|---:|---:|---:|---:|',
+  );
+  for (const group of GROUPS) {
+    const groupRows = (rows) => rows.filter((r) => r.group === group);
+    const sums = samples.map((rows) => summarize(groupRows(rows)));
+    const perRound = pairs.map((pair) => pair.map((rows) => summarize(groupRows(rows))));
+    const tokens = (s) => (s.tokensComplete ? s.totalTokens : null);
+    const change = (fn) => pct(middle(perRound.map(([a, b]) => saving(fn(a), fn(b)))));
+    const pair = (fn) => sums.map((s) => fmt(fn(s))).join(' → ');
+    const price = (s) => s.estimatedCost;
+    lines.push(
+      '| ' +
+        [
+          group,
+          pair((s) => s.passes + '/' + s.n),
+          pair((s) => s.requests),
+          pair(tokens),
+          pair((s) => (isNum(price(s)) ? price(s).toFixed(5) : null)),
+          change(tokens),
+          change(price),
+        ].join(' | ') +
+        ' |',
+    );
+  }
+  const finish = (rows) => {
+    const usage = rows
+      .find((r) => r.task === 'feature' && r.group === '11')
+      ?.phases?.find((p) => p.phase === 'finish')?.usage;
+    return usage?.complete === false ? { requests: usage.requests } : usage;
+  };
+  const costs = pairs.map((pair) => pair.map(finish));
+  const requests = [0, 1].map((i) => fmt(middle(costs.map((pair) => pair[i]?.requests))));
+  const reduction = middle(costs.map(([a, b]) => saving(a?.total, b?.total)));
+  lines.push(
+    '',
+    '双开功能题收尾请求中位数 ' + requests.join(' → ') + '，收尾 Token 降幅中位数 ' + pct(reduction) + '。',
+  );
+  return lines;
+}
+
+export function report(input, baseline = []) {
+  // A copied attempt cannot also provide an independent baseline.
+  const seen = new Map();
+  const rows = attempts(input, seen);
   const live = usableRows(rows);
-  const baseLive = usableRows(baseline);
+  const baseLive = usableRows(attempts(baseline, seen));
   const excluded = (rows ?? []).filter((row) => row && row.kind === 'live' && !VALID_STATUS.has(row.status));
   const offlineCount = (rows ?? []).filter((row) => row?.kind === 'offline').length;
   const layers = new Map();
@@ -513,17 +682,26 @@ export function report(rows, baseline = []) {
   const completePairs = [];
   const incompletePairs = [];
   const mixedPairs = [];
+  const repeatedPairs = [];
   for (const [key, byVersion] of pairMap) {
+    if (!comparable([...byVersion.values()].flat())) {
+      headlines.push(`- ${cell(key)} 运行或配置身份不完整或混用，不做配对差值。`);
+      continue;
+    }
+    if (byVersion.size > 1) {
+      mixedPairs.push({ key });
+      continue;
+    }
     for (const [version, pairRows] of byVersion) {
       const groupsInPair = new Set(pairRows.map((row) => row.group));
       const missing = GROUPS.filter((group) => !groupsInPair.has(group));
-      if (missing.length) incompletePairs.push({ key: `${key} @ ${version}`, missing });
+      if (groupsInPair.size !== pairRows.length) repeatedPairs.push(key);
+      else if (missing.length) incompletePairs.push({ key: `${key} @ ${version}`, missing });
       else completePairs.push({ key: `${key} @ ${version}`, rows: pairRows });
     }
-    if (byVersion.size > 1) mixedPairs.push({ key });
   }
   const matched = new Set(completePairs.flatMap((pair) => pair.rows));
-  const lines = [...headlines];
+  const lines = [...headlines, ...pilotBudget(live, baseLive)];
   for (const [layer, layerRows] of [...layers].sort((a, b) => a[0].localeCompare(b[0]))) {
     const sums = groupSummaries(layerRows);
     lines.push(
@@ -545,21 +723,24 @@ export function report(rows, baseline = []) {
         : []),
       '',
     );
+    lines.push(...requestTable(layerRows));
     const resources = resourceLines(sums);
     if (layerRows.some((r) => r.phases?.length)) {
       lines.push(
         '### 阶段与角色',
         '',
-        '| 组 | 轮次 | 阶段 | 毫秒 | 总 Token | 角色用量 |',
-        '|---|---:|---|---:|---:|---|',
+        '| 组 | 轮次 | 阶段 | 毫秒 | 请求 | 输入 | 其中缓存 | 未缓存 | 输出 | 总 Token | 估算美元 | 角色用量 |',
+        '|---|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---|',
       );
       for (const row of layerRows)
         for (const p of row.phases ?? []) {
-          const roles = Object.entries(p.usage?.byRole ?? {}).map(([r, u]) => cell(r) + ' ' + fmt(u.total));
+          const u = p.usage ?? {};
+          const roles = Object.entries(u.byRole ?? {}).map(([role, usage]) => cell(role) + ' ' + fmt(usage.total));
+          const cached = validCache(u) ? u.cached : null;
+          const uncached = cached === null ? null : u.input - cached;
+          const totals = [p.wallMs, u.requests, u.input, cached, uncached, u.output, u.total, u.estimatedUsd];
           lines.push(
-            `| ${row.group} | ${row.round} | ${cell(p.phase)} | ${p.wallMs} | ${fmt(
-              p.usage?.total,
-            )} | ${roles.join('，')} |`,
+            `| ${row.group} | ${row.round} | ${cell(p.phase)} | ${totals.map(fmt).join(' | ')} | ${roles.join('，') || '未知'} |`,
           );
         }
     }
@@ -581,6 +762,7 @@ export function report(rows, baseline = []) {
     for (const pair of mixedPairs)
       lines.push(`- ${pair.key}：同一区组含不同 revision/buildHash，不作为完整区组，不做差值。`);
   }
+  for (const key of repeatedPairs) lines.push(`- ${cell(key)} 同组重复，不做配对差值。`);
   const trace = live.filter((r) => r.task === 'trace');
   if (trace.length) {
     lines.push('', '## 只读任务流程核对', '', '业务得分与流程合规分别统计。');

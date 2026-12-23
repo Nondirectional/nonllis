@@ -1,6 +1,6 @@
 ---
 name: researcher
-description: 只读代码调研员。定位实际生效的实现、调用链和配置来源，返回可复核的证据与查证边界。
+description: 只读追踪实现、调用链和配置，报告证据与边界。
 include: [subagent-conduct]
 tools: read, bash, grep, find, ls
 thinking: max

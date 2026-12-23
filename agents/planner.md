@@ -1,6 +1,6 @@
 ---
 name: planner
-description: 只读技术规划员。将需求拆为可派发、可验收的步骤，识别依赖、并行写入冲突和集成风险。
+description: 只读拆解任务，列出依赖、写入边界和验收步骤。
 include: [subagent-conduct]
 tools: read, bash, grep, find, ls
 thinking: max

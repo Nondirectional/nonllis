@@ -81,8 +81,8 @@ export function renderDelegateContext(ctx: DelegateContext): string {
     return "Dispatch paths unsafe or too long. Verify absolute paths before delegation.";
   }
   lines.push(task.status === "planning"
-    ? "Planning: read-only delegation only. Main session saves research/ reports."
-    : "Default read-only. Specify exclusive writable files for implementation. For review add boundaries, changed files and check commands/results.");
-  lines.push("Add goal, acceptance criteria and verification. Sub-agents must not delegate, manage lifecycle or write to git.");
+    ? "Planning: read-only delegation only. Main saves research/."
+    : "Default read-only. Worker: exclusive writable files. Review: boundaries, changed files and check commands/results.");
+  lines.push("Include goal and checks. No nested dispatch, lifecycle or git writes.");
   return lines.join("\n");
 }

@@ -32,6 +32,8 @@ import { canonicalPath, fallbackWorkspace, relativeCheckout, repoViewsFor, resol
 import { readAllPointers } from "../../extensions/nonllis/pointers.ts";
 import { makePolyrepo } from "../fixtures/polyrepo.ts";
 
+const progressBlock = "[workflow-state:in_progress]\nWait for approval.\n[/workflow-state:in_progress]\n";
+
 /** 每个用例独立的临时项目根 + 假 package 根（带 prd.md 模板）。 */
 function makeRoot(): { root: string; packageRoot: string; cleanup: () => void } {
   const root = join(tmpdir(), `nonllis-test-tasks-${process.pid}-${Math.random().toString(36).slice(2)}`);
@@ -39,6 +41,7 @@ function makeRoot(): { root: string; packageRoot: string; cleanup: () => void } 
   mkdirSync(join(root, ".nonllis", "tasks"), { recursive: true });
   mkdirSync(join(root, ".nonllis", "RUNTIME"), { recursive: true });
   mkdirSync(join(packageRoot, "templates"), { recursive: true });
+  writeFileSync(join(packageRoot, "workflow.md"), progressBlock);
   writeFileSync(
     join(packageRoot, "templates", "prd.md"),
     "# <title>\n\n## Goal\n\n<一句话>\n\n## Requirements\n\n- \n\n## Acceptance Criteria\n\n- [ ] \n",
@@ -153,6 +156,8 @@ describe("nonllis_task full lifecycle", () => {
     fillPrd(s.root, name);
     const started = await runTaskAction({ action: "start", name }, s.root, s.packageRoot, notGitExec);
     expect(started.ok).toBe(true);
+    if (started.ok) expect(started.text).toContain(`Read ${join(s.root, ".nonllis", "tasks", name, "prd.md")} per nonllis-before-dev. Apply nonllis-check.`);
+    if (started.ok) expect(started.text).not.toContain("$nonllis:");
     const startedTask = readTask(s.root, name);
     expect(startedTask.status).toBe("in_progress");
     // 非 git 仓库：branch 为 null 而不是报错（design §9 错误矩阵最后一行）
@@ -742,6 +747,7 @@ async function createStartedTask(
 function packageRootOf(_root: string): string {
   const packageRoot = mkdtempSync(join(tmpdir(), `nonllis-test-wt-pkg-${process.pid}-`));
   mkdirSync(join(packageRoot, "templates"), { recursive: true });
+  writeFileSync(join(packageRoot, "workflow.md"), progressBlock);
   writeFileSync(
     join(packageRoot, "templates", "prd.md"),
     "# <title>\n\n## Goal\n\n<一句话>\n\n## Requirements\n\n- \n\n## Acceptance Criteria\n\n- [ ] \n",
@@ -786,6 +792,7 @@ describe("worktree：start 收养（R3）", () => {
     if (adopted.ok) {
       expect(adopted.text).toContain(`Adopted ${name}`);
       expect(adopted.text).toContain("Branch note: task.json records main, this checkout is on feat/wt.");
+      expect(adopted.text).toContain(`Read ${join(wt, ".nonllis", "tasks", name, "prd.md")} per nonllis-before-dev. Apply nonllis-check.`);
     }
     // 指针落在 repoRoot（主 checkout）的 sessions/ 下，指向 worktree
     const pointerFile = join(repo.main, ".nonllis", "RUNTIME", "sessions", "s-wt.json");
@@ -817,6 +824,7 @@ describe("worktree：start 收养（R3）", () => {
       expect(adopted.text).toContain(`Code root: ${wt}`);
       expect(adopted.text).toContain("use absolute paths under Code root");
       expect(adopted.text).not.toContain("start a session");
+      expect(adopted.text).toContain(`Read ${join(wt, ".nonllis", "tasks", name, "prd.md")} per nonllis-before-dev. Apply nonllis-check.`);
     }
   });
 
@@ -1046,7 +1054,10 @@ describe("worktree：AC2 收养后的状态与幂等（R3）", () => {
       repo.exec,
     );
     expect(again.ok).toBe(true);
-    if (again.ok) expect(again.text).toContain("pointer unchanged");
+    if (again.ok) {
+      expect(again.text).toContain("pointer unchanged");
+      expect(again.text).toContain(`Read ${join(repo.main, ".nonllis", "tasks", name, "prd.md")} per nonllis-before-dev. Apply nonllis-check.`);
+    }
     expect(readFileSync(pointerFile, "utf8")).toBe(before);
   });
 
@@ -2171,7 +2182,11 @@ describe("任务档位（tier，任务 12-14-tier-task-flow）", () => {
     expect(started.ok).toBe(true);
     // 字节完全不变：R6「旧任务不迁移」
     expect(readFileSync(taskJsonFile(s.root, name), "utf8")).toBe(before);
-    if (started.ok) expect(started.text).not.toContain("Tier:");
+    if (started.ok) {
+      expect(started.text).not.toContain("Tier:");
+      expect(started.text).toContain("Next: Default normal.");
+      expect(started.text).toMatch(/defer commit or archive.*do not commit, archive or call nonllis_journal/);
+    }
   });
 
   it("start 可升档：normal → large 写盘并标注 (updated)", async () => {
@@ -2527,5 +2542,55 @@ describe("WIP 检查点守卫", () => {
 
     const archived = await runTaskAction({ action: "archive", name }, s.root, s.packageRoot, notGitExec);
     expect(archived.ok).toBe(true);
+  });
+});
+
+describe("start 的下一步提示服从项目工作流", () => {
+  async function task() {
+    const { root, packageRoot } = makeRoot();
+    cleanedDirs.push(root, packageRoot);
+    const created = await runTaskAction({ action: "create", title: "demo" }, root, packageRoot, notGitExec);
+    expect(created.ok).toBe(true);
+    const name = readActiveTask(root)!.name;
+    fillPrd(root, name);
+    return { root, packageRoot, name };
+  }
+
+  it.each(["override", "local", "both", "missing"])("%s 下启动、重复与收养均保留审批和暂缓收尾要求", async (kind) => {
+    const { root, packageRoot, name } = await task();
+    const project = join(root, ".nonllis/workflow.md");
+    const local = join(root, ".nonllis/workflow.local.md");
+    const builtin = join(packageRoot, "workflow.md");
+    if (kind === "override" || kind === "both") writeFileSync(project, progressBlock);
+    if (kind === "local" || kind === "both") writeFileSync(local, "Extra approval gate.");
+    if (kind === "missing") writeFileSync(builtin, "# Missing block");
+    for (const key of ["test", "test", "other"]) {
+      const result = await runTaskActionRaw({ action: "start", name }, fallbackWorkspace(root, key), packageRoot, notGitExec);
+      if (!result.ok) throw Error(result.error);
+      const { text } = result;
+      if (key === "other") expect(text).toContain("Adopted " + name);
+      expect(text).toContain(`Read ${join(root, ".nonllis", "tasks", name, "prd.md")}`);
+      expect(text).toContain(existsSync(project) ? project : builtin);
+      if (existsSync(local)) expect(text).toContain(local);
+      if (kind === "missing") expect(text).toContain("[nonllis-warning] Resolve the missing in_progress");
+      expect(text).toContain("Do not bypass its approval gates");
+      expect(text).toContain("defer commit or archive");
+      expect(text).not.toMatch(/nonllis-before-dev|nonllis-check/);
+    }
+  });
+
+  it("按关闭派发对应的文件判断缺块，读取失败也保留已写入的指针", async () => {
+    const { root, packageRoot, name } = await task();
+    const start = () => runTaskActionRaw({ action: "start", name }, wsFor(root), packageRoot, notGitExec, { delegation: "off" });
+    const solo = await start();
+    if (!solo.ok) throw Error(solo.error);
+    expect(solo.text).toContain(join(packageRoot, "workflow-solo.md"));
+    expect(solo.text).toContain("[nonllis-warning]");
+    mkdirSync(join(root, ".nonllis/workflow.md"));
+    const unreadable = await start();
+    if (!unreadable.ok) throw Error(unreadable.error);
+    expect(unreadable.text).toContain("[nonllis-warning] Cannot read workflow");
+    expect(unreadable.text).not.toContain("nonllis-before-dev");
+    expect(readActiveTask(root)?.name).toBe(name);
   });
 });

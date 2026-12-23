@@ -19,7 +19,7 @@ import { describeLine, runLineAction, sessionView, toolWorkspace } from "./sessi
 import type { ExecFn } from "./git.ts";
 import { runInit, type InitOptions, type ReposManifestInput } from "./init.ts";
 import { runJournal, type JournalParams } from "./journal.ts";
-import { runTaskAction, type TaskActionParams } from "./tasks.ts";
+import { runTaskAction, type StartView, type TaskActionParams } from "./tasks.ts";
 import { runWorktreeAction, type WorktreeParams } from "./worktree.ts";
 import type { Workspace } from "./workspace.ts";
 
@@ -44,71 +44,65 @@ function stringEnum<T extends readonly string[]>(
 /** `nonllis_init` 的参数 schema（repos / lines 补缺与校验在 init.ts / repos-config.ts）。 */
 export const initParameters = Type.Object({
   repos: Type.Optional(Type.Array(Type.Object({
-    id: Type.String({ description: "repo id, ^[a-z0-9-]+$ (e.g. backend)" }),
-    path: Type.String({ description: "repo dir relative to the discipline root (e.g. backend)" }),
-    label: Type.Optional(Type.String({ description: "display name; defaults to id" })),
-  }), { description: "polyrepo: member repos under the discipline root; omit for a single-repo project" })),
+    id: Type.String({ description: "^[a-z0-9-]+$" }),
+    path: Type.String({ description: "Relative to discipline root" }),
+    label: Type.Optional(Type.String({ description: "Defaults to id" })),
+  }), { description: "Polyrepo only" })),
   lines: Type.Optional(Type.Object({
-    dir: Type.Optional(Type.String({ description: "line container dir relative to the discipline root (e.g. lines); default lines" })),
-    env: Type.Optional(Type.String({ description: "env var name that names the line explicitly (e.g. NONLLIS_LINE)" })),
+    dir: Type.Optional(Type.String({ description: "Default lines" })),
+    env: Type.Optional(Type.String({ description: "Line env var" })),
     repos: Type.Optional(Type.Array(Type.Object({
-      id: Type.String({ description: "member repo id (must be declared in repos)" }),
-      path: Type.Optional(Type.String({ description: "subdir under <lines.dir>/<line>/; defaults to the member repo path" })),
+      id: Type.String({ description: "Member id" }),
+      path: Type.Optional(Type.String({ description: "Under <dir>/<line>, default repo path" })),
     }))),
-  }, { description: "customer-line config; omit = multiple repos without lines" })),
+  }, { description: "Requires repos" })),
 });
 
 export const lineParameters = Type.Object({
   action: stringEnum(["list", "current", "use", "clear"] as const),
-  line: Type.Optional(Type.String({ description: "Required only for use. Select an existing customer line for this session." })),
+  line: Type.Optional(Type.String({ description: "Existing line for use" })),
 });
 
 /** `nonllis_task` 的参数 schema。 */
 export const taskParameters = Type.Object({
   action: stringEnum(["create", "start", "finish", "archive", "list", "current", "status"] as const),
-  line: Type.Optional(Type.String({ description: "create only: assign this task to an existing customer line without changing the session default." })),
-  title: Type.Optional(Type.String({ description: "create 时必填：任务标题" })),
+  line: Type.Optional(Type.String({ description: "create only, task-local line" })),
+  title: Type.Optional(Type.String({ description: "Required to create" })),
   name: Type.Optional(
-    Type.String({ description: "start/finish/archive 的目标任务目录名；finish/current 可省略（取 active）" }),
+    Type.String({ description: "Task dir, default active" }),
   ),
   slug: Type.Optional(
-    Type.String({
-      description:
-        "create 可选：目录名 slug（不含日期，MM-DD- 前缀由工具自动加），默认由 title 生成",
-    }),
+    Type.String({ description: "create 不含日期，MM-DD- 前缀由工具自动加。默认取 title" }),
   ),
-  parent: Type.Optional(Type.String({ description: "create 可选：父任务目录名（仅记录）" })),
+  parent: Type.Optional(Type.String({ description: "create parent dir" })),
   tier: Type.Optional(
     Type.Union(
       [Type.Literal("trivial"), Type.Literal("normal"), Type.Literal("large")],
-      {
-        description:
-          "create/start 可选：任务档位。trivial 不写 design、不派独立 reviewer（主模型逐行复核 diff）；large 强制按 ≤45 分钟切片；只能升不能降。省略时 start 推断（prd 的 Tier: 声明 > design.md 存在 → large > normal），永不推断 trivial",
-      },
+      { description: "create/start: raise only. Explicit trivial. Default PRD Tier > design.md (large) > normal." },
     ),
   ),
 });
 
 /** `nonllis_journal` 的参数 schema。 */
 export const journalParameters = Type.Object({
-  title: Type.String({ description: "条目标题（也是无任务时的 Task 行）" }),
-  summary: Type.String({ description: "一句话摘要" }),
-  commits: Type.Optional(Type.String({ description: "逗号分隔的 commit oid；省略 = planning session" })),
-  decisions: Type.Optional(Type.Array(Type.String(), { description: "决策清单（可选）" })),
-  tests: Type.Optional(Type.Array(Type.String(), { description: "测试清单（可选）" })),
-  next: Type.Optional(Type.Array(Type.String(), { description: "下一步清单（可选）" })),
-  task: Type.Optional(Type.String({ description: "任务目录名；省略取 active 指针，无 active 则用 title" })),
+  title: Type.String(),
+  summary: Type.String({ description: "One sentence" }),
+  commits: Type.Optional(Type.String({ description: "Verified OIDs, comma-separated. Omit for planning." })),
+  decisions: Type.Optional(Type.Array(Type.String())),
+  tests: Type.Optional(Type.Array(Type.String())),
+  next: Type.Optional(Type.Array(Type.String())),
+  task: Type.Optional(Type.String({ description: "Task dir, default active or title" })),
 });
 
 /** `nonllis_worktree` 的参数 schema。 */
 export const worktreeParameters = Type.Object({
   action: stringEnum(["up", "merge", "down", "status"] as const),
-  task: Type.Optional(Type.String({ description: "任务目录名；省略取本会话 active 指针" })),
-  slug: Type.Optional(Type.String({ description: "显式 slug（默认由任务名去 MM-DD- 前缀推导）" })),
-  base: Type.Optional(Type.String({ description: "up 的基线分支/提交；默认主 checkout 当前分支" })),
-  force: Type.Optional(Type.Boolean({ description: "up：清空目录残留；down：允许拆 in_progress / 脏 / 未提交任务目录的 worktree，或清理未注册残留。内建模式会强删未合流分支，须先明确确认" })),
-  allow_dirty: Type.Optional(Type.Boolean({ description: "merge：允许 worktree 有未提交改动" })),
-  no_hook: Type.Optional(Type.Boolean({ description: "merge/down：跳过项目 hook，用内建 git 行为" })),
+  task: Type.Optional(Type.String({ description: "Task dir, default active" })),
+  slug: Type.Optional(Type.String({ description: "Default task without MM-DD-" })),
+  base: Type.Optional(Type.String({ description: "up: default main checkout branch" })),
+  force: Type.Optional(Type.Boolean({ description: "Confirm first. up clears stale dir. down may delete dirty/active trees, unregistered dirs and unmerged branches." })),
+  allow_dirty: Type.Optional(Type.Boolean({ description: "merge with dirty tree" })),
+  no_hook: Type.Optional(Type.Boolean({ description: "Skip merge/down hook" })),
 });
 
 /** 按工具名索引的参数 schema（pi 的 defineTool 直接取用，保证与 toolDefinitions 同源）。 */
@@ -130,52 +124,27 @@ export interface ToolDefinition {
 export const toolDefinitions: ToolDefinition[] = [
   {
     name: "nonllis_init",
-    description: [
-      "Initialize the nonllis workflow skeleton in this project (.nonllis/ with spec/tasks/workspace/RUNTIME",
-      "plus a managed NONLLIS block in AGENTS.md). Idempotent: existing files are never overwritten.",
-      "Pass repos (and optionally lines) to generate .nonllis/repos.json for polyrepo projects",
-      "(discipline root + member git repos + customer lines); omit for single-repo.",
-      "The extension picks up the new .nonllis/ directory automatically from the next turn — no /reload needed.",
-    ].join(" "),
+    description: "Initialize .nonllis/ and AGENTS.md. Preserves existing files. Active next turn.",
     inputSchema: initParameters,
   },
   {
     name: "nonllis_line",
-    description: "List customer lines, show current code roots, use a session default or clear it. For 设置 NONLLIS_LINE=sf call use with line sf, then continue the pending request immediately. No restart or shell export needed.",
+    description: "List/select/clear customer lines and show code roots. To set NONLLIS_LINE=sf, call use with line sf and continue immediately.",
     inputSchema: lineParameters,
   },
   {
     name: "nonllis_task",
-    description: [
-      "Manage the nonllis task lifecycle for this project (.nonllis/tasks/).",
-      "Actions: create (make task dir + prd.md template, set active; needs title; pass line for a single customer task from the project root),",
-      "start (gate: prd.md must contain real Requirements and Acceptance Criteria; sets in_progress, records branch;",
-      "adopts an already in_progress task when this session has no pointer),",
-      "finish (clear this session's active-task pointer), archive (mark completed, move to tasks/archive/YYYY-MM/;",
-      "main checkout only), list (tasks newest first, * marks this session's task; cross-checkout view),",
-      "current (show this session's active task), status (doctor: checkouts, tasks, pointers, anomalies across worktrees).",
-    ].join(" "),
+    description: "create(title) before edits. start(name) after PRD approval or to adopt. finish clears pointer. archive moves completed task in main. status diagnoses.",
     inputSchema: taskParameters,
   },
   {
     name: "nonllis_journal",
-    description: [
-      "Append a session entry to the project journal (.nonllis/workspace/non/journal-N.md) and update its index.md",
-      "(current-status / active-documents / session-history blocks). Rotates to a new Part automatically at ~2000 lines.",
-      "Commit oids are verified with git before anything is written — an unresolvable oid fails the whole entry.",
-    ].join(" "),
+    description: "Journal after archive or by explicit request only. Updates index. Invalid OIDs rejected.",
     inputSchema: journalParameters,
   },
   {
     name: "nonllis_worktree",
-    description: [
-      "Manage the task worktrees declared by .nonllis/worktree.json (path/branch templates + optional up/merge/down hooks).",
-      "Actions: up (create the worktree and branch, move the task dir into it, point this session's pointer at the task in the worktree;",
-      "needs hooks.up when create is \"hook\"), merge (merge the task branch into the main checkout, then point this session at the task),",
-      "down (retire the worktree; refuses in_progress tasks, dirty worktrees and uncommitted task dirs unless force; built-in mode deletes merged branches and force can delete unmerged branches),",
-      "status (config, worktrees, checks, anomalies).",
-      "up/merge/down must run in the main checkout; the task dir moves with the branch and is never copied.",
-    ].join(" "),
+    description: "status anywhere. Main checkout only for up, merge, down. Single repo moves task on up. Polyrepo keeps task and pointer, merges each member into its line checkout.",
     inputSchema: worktreeParameters,
   },
 ];
@@ -187,6 +156,7 @@ export interface ToolContext {
   exec: ExecFn;
   packageRoot: string;
   signal?: AbortSignal;
+  startView?: StartView;
 }
 
 /** 业务结果：失败时只回错误文本，由宿主统一包装成 isError。 */
@@ -282,6 +252,7 @@ async function executeBoundTool(name: string, params: Record<string, unknown>, c
         ctx.ws,
         ctx.packageRoot,
         ctx.exec,
+        ctx.startView,
       );
       return result.ok ? { ok: true, text: result.text } : { ok: false, error: result.error };
     }

@@ -4,7 +4,32 @@ import { join } from 'node:path';
 import { symlinkSync } from 'node:fs';
 import { getCase } from '../cases.mjs';
 import { box, snapshot } from '../box.mjs';
-import { grade, approval, mayApprove, phases } from '../phases.mjs';
+import { grade, approval, mayApprove, phases, diagnose, reviewTrigger } from '../phases.mjs';
+
+test('a pre-approved normal fix has no new test coverage, unlike a fix with unspecified tier', () => {
+  const job = { task: 'fix', mode: 'execute', w: true, d: true };
+  assert.equal(reviewTrigger(job), 'no_new_test');
+  assert.equal(reviewTrigger({ ...job, task: 'feature' }), 'new_api');
+  for (const patch of [{ d: false }, { w: false }, { mode: 'full' }, { task: 'trace' }])
+    assert.equal(reviewTrigger({ ...job, ...patch }), null);
+  for (const task of ['fix', 'feature']) {
+    const run = (executionReview, reviewPassed, earlyClose = false) =>
+      diagnose(
+        { ...job, task },
+        { scope: true, hidden: true, regression: true },
+        { taskTool: true, earlyClose, earlyCommit: false, executionReview, reviewPassed },
+      );
+    assert.equal(run(false).business, true);
+    assert.deepEqual(run(false).reasons, ['review_missing']);
+    assert.equal(run(undefined).process, null);
+    assert.equal(run(true, null).process, null);
+    assert.equal(run(true, null, true).process, false);
+    assert.equal(run(true, false).process, false);
+    assert.deepEqual(run(true, false).reasons, ['review_failed']);
+    assert.equal(run(true, true).process, true);
+  }
+});
+
 test('only the exact in-scope PRD can be approved', () => {
   const expected = approval(getCase('fix'));
   const dir = '.nonllis/tasks/01-01-fix/';
@@ -183,6 +208,7 @@ test('only applicable delivery evidence affects process compliance', async () =>
   const complete = {
     ...evidence,
     executionReview: true,
+    reviewPassed: true,
     finishCommit: true,
     archived: true,
     finishJournal: true,

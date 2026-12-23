@@ -83,8 +83,6 @@ describe("buildStateSection", () => {
       [
         "Status: no_task",
         "Next: No active task. Call nonllis_task create first.",
-        "",
-        "No active task. Call nonllis_task create first.",
       ].join("\n") + "\n",
     );
   });
@@ -116,8 +114,6 @@ describe("buildStateSection", () => {
         `Task: ${name} (演示任务)`,
         "Artifacts: prd.md, design.md",
         "Next: Task is in planning. Write prd.md and get approval.",
-        "",
-        "Task is in planning. Write prd.md and get approval.",
       ].join("\n") + "\n",
     );
   });
@@ -164,16 +160,80 @@ describe("buildStateSection", () => {
     cleanedDirs.push(root);
     const delegated = buildState(root, process.cwd());
     const solo = buildState(root, process.cwd(), true);
-    // The former single-line blocks appeared in full both in Next and in the body.
     for (const [text, previousLength] of [[delegated, 729], [solo, 531]] as const) {
       expect(text.length).toBeLessThan(previousLength);
       expect(text).toContain("Next: No active task.\n");
       expect(text.split(FORMAT_RULE)).toHaveLength(2);
       expect(text.split("verify the named task and PRD before start")).toHaveLength(2);
       expect(text.split("call nonllis_task create first")).toHaveLength(2);
+      expect(text.trim().split("\n").filter((line) => line.startsWith("Next:"))).toHaveLength(1);
+      expect(text.split("No active task.")).toHaveLength(2);
     }
     expect(delegated).toContain("delegate even one lookup");
     expect(solo).toContain("investigate directly without creating a task.");
+  });
+
+  it("真实默认内置 workflow：三档与缺档都只出一次 Next，按档位裁剪 in_progress", () => {
+    const cases: Array<{ tier?: string }> = [{ tier: "trivial" }, { tier: "normal" }, { tier: "large" }, {}];
+    for (const { tier } of cases) {
+      const root = makeRoot();
+      cleanedDirs.push(root);
+      const name = "12-23-tier-next";
+      const dir = join(root, ".nonllis", "tasks", name);
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(
+        join(dir, "task.json"),
+        JSON.stringify({
+          name, title: "tier next", status: "in_progress",
+          created_at: "2026-12-23", completed_at: null, branch: "main", parent: null, notes: "",
+          ...(tier !== undefined ? { tier } : {}),
+        }) + "\n",
+        "utf8",
+      );
+      writePointerFile(root, name);
+
+      const text = buildState(root, process.cwd());
+      const rows = text.trim().split("\n");
+      expect(rows.filter((line) => line.startsWith("Next:")), tier ?? "missing").toHaveLength(1);
+      expect(text.split("Implementation allowed.")).toHaveLength(2);
+      const expected = tier === "trivial" || tier === "normal" || tier === "large" ? tier : "normal";
+      expect(rows.some((line) => /^- `\w+`/.test(line))).toBe(true);
+      expect(rows.filter((line) => /^- `(trivial|normal|large)`/.test(line))).toHaveLength(1);
+      expect(rows.find((line) => /^- `(trivial|normal|large)`/.test(line))).toContain(`\`${expected}\``);
+      expect(text).toContain("Self-check: review every diff line and new file, run full checks");
+      expect(text).toContain("Missing, failed or cancelled reviews stay pending and block commits.");
+    }
+  });
+
+  it("项目覆盖与 workflow.local.md 原样保留，不套用内置去重和档位裁剪", () => {
+    const root = makeRoot();
+    cleanedDirs.push(root);
+    const name = "12-23-override";
+    const dir = join(root, ".nonllis", "tasks", name);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(
+      join(dir, "task.json"),
+      JSON.stringify({
+        name, title: "override", status: "in_progress",
+        created_at: "2026-12-23", completed_at: null, branch: "main", parent: null, notes: "",
+        tier: "trivial",
+      }) + "\n",
+      "utf8",
+    );
+    writePointerFile(root, name);
+    writeFileSync(
+      join(root, ".nonllis", "workflow.md"),
+      "[workflow-state:in_progress]\nProject only line.\n- `trivial`: project trivial\n- `normal`: project normal\n- `large`: project large\n[/workflow-state:in_progress]",
+      "utf8",
+    );
+    writeFileSync(join(root, ".nonllis", "workflow.local.md"), "Local - `large`: local large", "utf8");
+
+    const text = buildState(root, process.cwd());
+    expect(text).toContain("Next: Project only line.\n\nProject only line.\n");
+    expect(text).toContain("- `trivial`: project trivial");
+    expect(text).toContain("- `normal`: project normal");
+    expect(text).toContain("- `large`: project large");
+    expect(text).toContain("Local - `large`: local large");
   });
 
   it("缺当前状态的块 → Next 行可见报错", () => {

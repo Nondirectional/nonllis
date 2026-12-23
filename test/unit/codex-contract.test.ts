@@ -131,6 +131,12 @@ describe("工具定义与 pi 注册（参数枚举与必填项一致性）", () 
 
     const worktree = byName.get("nonllis_worktree")!;
     expect(worktree.required).toEqual(["action"]);
+    expect(worktree.properties.force.description).toMatch(/Confirm first.*clears stale.*dirty.*unregistered dirs.*unmerged/);
+    expect(toolDefinitions.find((item) => item.name === "nonllis_worktree")?.description)
+      .toMatch(/status anywhere.*Main checkout only.*Polyrepo keeps task and pointer.*each member into its line checkout/);
+    expect(task.properties.slug.description).toMatch(/不含日期.*MM-DD-.*自动加/);
+    expect(toolDefinitions.find((item) => item.name === "nonllis_journal")?.description)
+      .toContain("after archive or by explicit request only");
     expect(worktree.properties.action).toEqual({
       type: "string",
       enum: ["up", "merge", "down", "status"],

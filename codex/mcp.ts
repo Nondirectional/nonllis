@@ -37,7 +37,12 @@ export function createServer(host: Host) {
       if (!bound.ws && name !== "nonllis_init") throw new Error("No .nonllis directory. Run nonllis_init first.");
       if (name === "nonllis_init") await checkInit(bound, turn.key, args, host.env);
       signal.throwIfAborted();
-      const result = await executeTool(name, args, { ...bound, packageRoot: host.packageRoot, signal });
+      const result = await executeTool(name, args, {
+        ...bound, packageRoot: host.packageRoot, signal,
+        ...(name === "nonllis_task" && args.action === "start"
+          ? { startView: { delegation: delegateMode("codex", host.env), skillPrefix: "$nonllis:" } }
+          : {}),
+      });
       if (!result.ok) throw new Error(result.error);
       if (name === "nonllis_init") {
         const after = await bind(host.cwd, turn.key, host.env);

@@ -7,5 +7,5 @@ export const codexDispatch = [
   enabledNotice,
   dispatchPolicy,
   ...roleGuidelines("acp_"),
-  "派发时使用 Codex 原生子线程，支持时关闭历史复制。详细步骤见 $acp-delegate。记录分工与线程的对应关系，补充信息优先发回原线程，独立评审使用全新上下文。",
+  "用原生子线程，支持时 fork_context=false。记录分工，补充发原线程，评审另开新线程。见 $acp-delegate。",
 ].join("\n");

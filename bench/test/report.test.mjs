@@ -10,11 +10,12 @@ import { report } from '../report.mjs';
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const LAYER = 'codex|execute|fix|cfg-a|v1|b1|qwen-local';
 
+let sequence = 0;
 function makeRow(overrides = {}) {
   return {
     schemaVersion: 1,
     runId: 'run-1',
-    attemptId: 'a-1',
+    attemptId: 'sample-' + ++sequence,
     kind: 'live',
     host: 'codex',
     mode: 'execute',
@@ -49,15 +50,113 @@ function makeRow(overrides = {}) {
   };
 }
 
+test('request detail keeps missing bytes and actual review conclusions unknown', () => {
+  const bytes = { total: 15, tools: 3, instructions: 2, user: 2, results: 1, assistant: 4, other: 3 };
+  const row = makeRow({
+    requests: [{ bytes }, { bytes: { ...bytes, total: 60, other: 48 } }],
+    workflow: { reviewTrigger: 'no_new_test', executionReview: true, reviewPassed: null },
+  });
+  assert.match(
+    report([row]),
+    /00 \| 1 \| 2 \| 15 \| 3 \| 2 \| 2 \| 4 \| 1 \| 3 \| 60 \| 无新增覆盖 \| 是 \| 未知/,
+  );
+  assert.match(report([{ ...row, requests: [{ bytes }, { bytes: null }] }]), /未知 \| 无新增覆盖/);
+  assert.doesNotMatch(report([makeRow()]), /请求体积与评审证据/);
+});
+
 function fourGroups(overrides = {}) {
   return ['00', '01', '10', '11'].map((group) =>
     makeRow({
       group,
-      attemptId: `a-${group}`,
       ...(overrides[group] ?? {}),
     }),
   );
 }
+
+test('phase totals include cached inputs exactly once and preserve small charges', () => {
+  const usage = { ...makeRow().usage, estimatedUsd: 0.01578, byRole: { main: { total: 150 } } };
+  const phase = { phase: 'execute', wallMs: 30, usage };
+  const row = makeRow({ phases: [phase] });
+  assert.match(report([row]), /execute \| 30 \| 2 \| 100 \| 20 \| 80 \| 50 \| 150 \| 0.01578 \| main 150/);
+  usage.cached = null;
+  assert.match(report([row]), /execute \| 30 \| 2 \| 100 \| 未知 \| 未知/);
+});
+
+test('pilot budget uses complete paired rounds, includes failures and does not credit missing finish', () => {
+  const suite = (buildHash, costs) =>
+    costs.flatMap((total, i) =>
+      ['fix', 'trace', 'feature'].flatMap((task) =>
+        fourGroups().map((row) => ({
+          ...row,
+          protocol: 3,
+          buildHash,
+          task,
+          round: i + 1,
+          rounds: costs.length,
+          status: row.group === '11' ? 'fail' : 'pass',
+          host: task === 'fix' ? 'codex' : 'pi',
+          mode: task === 'feature' ? 'full' : 'execute',
+          usage: { ...row.usage, total, estimatedUsd: total / 1000 },
+          phases: task === 'feature' ? [{ phase: 'finish', usage: { total, requests: 6 } }] : [],
+        })),
+      ),
+    );
+  const base = suite('old', [100, 100, 100]);
+  const now = suite('new', [110, 50, 70]);
+  const copied = base.map((r) => ({ ...r, usage: { ...r.usage, total: 25 } }));
+  assert.throws(() => report(copied, base), /Conflicting benchmark attempt/);
+  assert.doesNotMatch(report(base, base), /降幅中位数 0%/);
+  assert.match(
+    report(now, base),
+    /11 \| 0\/9 → 0\/9 \| 18 → 18 \| 900 → 690 \| 0.90000 → 0.69000 \| 30% \| 30%/,
+  );
+  assert.match(report(now, base), /收尾请求中位数 6 → 6，收尾 Token 降幅中位数 30%/);
+  assert.match(report(now.slice(1), base), /不计算跨版本预算/);
+  assert.equal(report([...now, now[0]], base), report(now, base));
+  assert.throws(() => report([...now, { ...now[0], status: 'fail' }], base), /Conflicting benchmark attempt/);
+  assert.match(report([...now, { ...now[0], attemptId: 'retry' }], base), /不计算跨版本预算/);
+  for (const key of ['configHash', 'seed', 'runId', 'buildHash', 'revision', 'attemptId']) {
+    const missingId = (rows) => rows.map((r) => ({ ...r, [key]: undefined }));
+    const invalid = report(missingId(now), missingId(base));
+    assert.match(invalid, /身份不完整或混用，不计算跨版本预算/);
+    assert.match(invalid, /身份不完整或混用，跨版本差值不可比/);
+    assert.match(invalid, /_无四组齐全的配对。_/);
+    assert.doesNotMatch(invalid, /降幅中位数 30%/);
+  }
+  const mixed = now.map((r,i) => i ? r : { ...r, runId: 'other' });
+  assert.match(report(mixed, base), /身份不完整或混用，不计算跨版本预算/);
+  assert.match(
+    report(
+      now.map((r) => ({ ...r, configHash: 'different' })),
+      base,
+    ),
+    /不计算跨版本预算/,
+  );
+  assert.match(report(now.slice(0, 24), base.slice(0, 24)), /轮次与计划不符/);
+  assert.match(
+    report(
+      now.filter((r) => r.task !== 'trace'),
+      base,
+    ),
+    /不计算跨版本预算/,
+  );
+  const partial = now.map((r) => ({ ...r, usage: { ...r.usage, complete: false, estimatedUsd: null } }));
+  assert.match(report(partial, base), /900 → 未知 .*0.90000 → 未知 .*未知 .*未知/);
+  const split = (rows) => rows.map((r, i) => (i ? r : { ...r, configHash: 'split' }));
+  assert.match(report(split(now), split(base)), /不计算跨版本预算/);
+  now.find((r) => r.group === '11' && r.task === 'feature').phases = [];
+  assert.match(report(now, base), /收尾 Token 降幅中位数 未知/);
+});
+
+test('repeated samples keep raw costs but cannot contribute to paired deltas', () => {
+  const rows = fourGroups();
+  const duplicate = [...rows, { ...rows[0], attemptId: 'repeat' }];
+  const md = report(duplicate, rows.map((r) => ({ ...r, runId: 'baseline' })));
+  assert.match(md, /同组重复，不做配对差值/);
+  assert.match(md, /同组重复，跨版本差值不可比/);
+  assert.match(md, /_无四组齐全的配对。_/);
+  assert.match(md, /repeat/);
+});
 
 function section(md, heading) {
   const start = md.indexOf(heading);
@@ -412,7 +511,7 @@ test('分层汇总不跨宿主、模式、题目或版本合并，同层多轮�
       Object.fromEntries(
         ['00', '01', '10', '11'].map((group) => [
           group,
-          { round, seed, attemptId: `r${round}-${group}`, ...(overrides[group] ?? {}) },
+          { round, seed, attemptId: `r${round}-${seed}-${group}`, ...(overrides[group] ?? {}) },
         ]),
       ),
     );
@@ -543,6 +642,7 @@ test('incomplete rounds never bias within-layer effects', () => {
   const other = first.map((row) => ({
     ...row,
     round: 2,
+    attemptId: `second-${row.group}`,
     wallMs: row.wallMs + 1000,
     status: row.group === '11' ? 'invalid' : 'pass',
   }));
@@ -555,7 +655,7 @@ test('incomplete rounds never bias within-layer effects', () => {
 });
 test('relative-to-control differences cancel a common slowdown', () => {
   const cur = fourGroups({ 11: { wallMs: 1300 } });
-  const base = cur.map((r) => ({ ...r, wallMs: r.wallMs + 5000, revision: 'previous' }));
+  const base = cur.map((r) => ({ ...r, runId: 'previous', wallMs: r.wallMs + 5000, revision: 'previous' }));
   assert.match(report(cur, base), /11 \| 耗时中位数\(ms\) \| \+300ms \| \+300ms \| 0ms/);
   for (const [a, b] of [
     [cur, base.slice(1)],
@@ -609,4 +709,30 @@ test('拒绝未知版本诊断和非白名单原因码', () => {
     () => report([], [makeRow({ diagnostics: diag(2, true, null, null, []) })]),
     /Unsupported benchmark diagnostics/,
   );
+});
+
+test('frozen protocol 3 rows with launch evidence alone keep review compliance unknown', () => {
+  const row = makeRow({
+    protocol: 3, group: '11', diagnostics: diag(1, true, null, true, []),
+    workflow: { executionReview: true, reviewPassed: null, reviewTrigger: 'no_new_test' },
+  });
+  assert.match(section(report([row]), '### 分项诊断'), /不适用 \| 未知 \| 0\/0\/1/);
+  assert.equal(row.diagnostics.process, true);
+  const failed = { ...row, workflow: { ...row.workflow, reviewPassed: false } };
+  assert.match(report([failed]), /review_failed×1/);
+  assert.match(section(report([{ ...row, protocol: 2 }]), '### 分项诊断'), /不适用 \| 1\/1/);
+});
+
+test('missing usage and dispatch never read as zero or comparable, invalid cache has no delta', () => {
+  const rows = fourGroups().map(row => ({
+    ...row, usage: undefined, dispatch: undefined,
+    phases: [{ phase: 'execute', wallMs: 100, usage: { requests: 3, input: 5, cached: 6 } }],
+  }));
+  const md = report(rows, rows.map((r) => ({ ...r, runId: 'baseline' })));
+  assert.match(md, /总 Token 未知（有效 未知）/);
+  assert.match(md, /未知\/未知\/未知/);
+  assert.match(md, /execute \| 100 \| 3 \| 5 \| 未知 \| 未知/);
+  assert.match(md, /每成功任务 Token不可比/);
+  assert.doesNotMatch(md, /未发现通过率、Token 或耗时退化/);
+  assert.match(section(md, '## 单次运行明细'), /未知 \| 未知\/未知\/未知/);
 });

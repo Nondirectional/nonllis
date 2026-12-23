@@ -29,6 +29,6 @@ export function delegateMode(host: DelegateHost, env = process.env): DelegateMod
 
 export function modeNotice(mode: DelegateMode): string {
   if (mode === "on") return "";
-  if (mode === "off") return "Delegation: off. 当前设置覆盖此前的 nonllis 调度规则。仅用主模型，保留审批要求。所有档位逐行自检并完整验证，通过后可按授权提交和收尾，日志记录自检。";
+  if (mode === "off") return "Delegation: off. 当前设置覆盖此前的 nonllis 调度规则。仅用主模型，保留审批要求。所有档位逐行自检并完整验证，仅在获准收尾并归档后记自检日志。";
   return "[nonllis-warning] " + mode.warning + "。暂停派发，保留原有独立评审要求，修复设置后重启。";
 }

@@ -288,12 +288,18 @@ export function buildStateSection(input: StateInput): string {
           : ` (in worktree ${taskCheckoutRel})`;
   }
 
-  // Next 行 + 面包屑正文来自 workflow.md 的当前状态块；缺块可见报错，不静默兜底
-  const block = workflow.blocks.get(status);
-  const nextLine =
-    block === undefined
-      ? `[missing workflow-state:${status} block in ${workflow.file}]`
-      : firstNonEmptyLine(block) ?? "(empty workflow-state block)";
+  // Next 行 + 面包屑正文来自 workflow.md 的当前状态块；缺块可见报错，不静默兜底。
+  // 内置块的档位分支只按当前档位精简，项目覆盖与 workflow.local.md 始终保留原文。
+  const block = workflow.source === "package"
+    ? narrowWorkflowBlock(workflow.blocks.get(status), status, taskTier ?? "normal")
+    : workflow.blocks.get(status);
+  // 首行已在 Next 展示。只有内置块能省去这一行，项目覆盖应保留完整正文。
+  const trimmed = block?.trim();
+  const [first, ...rest] = trimmed?.split("\n") ?? [];
+  const body = workflow.source === "package" ? rest.join("\n").trim() : trimmed;
+  const nextLine = block === undefined
+    ? `[missing workflow-state:${status} block in ${workflow.file}]`
+    : first?.trim() || "(empty workflow-state block)";
 
   const lines: string[] = [];
   // env 指向不存在的线目录：提示放首行（在 Stale pointer 之前），不改后续状态判定。
@@ -350,8 +356,8 @@ export function buildStateSection(input: StateInput): string {
   lines.push("");
 
   // 面包屑块正文（trim 掉块标签留下的首尾空白行）
-  if (block !== undefined) {
-    lines.push(block.trim());
+  if (body) {
+    lines.push(body);
     lines.push("");
   }
   // workflow.local.md（项目特例追加，design.md D4）原样跟在面包屑之后
@@ -361,6 +367,23 @@ export function buildStateSection(input: StateInput): string {
   }
 
   return lines.join("\n").trimEnd() + "\n";
+}
+
+/** 只按当前档位精简内置 in_progress 块，保留通用规则与命中档位的分支。 */
+function narrowWorkflowBlock(
+  block: string | undefined,
+  status: string,
+  tier: Tier,
+): string | undefined {
+  if (block === undefined || status !== "in_progress") return block;
+  const tierLine = /^- `(trivial|normal|large)`/;
+  const kept: string[] = [];
+  for (const line of block.split("\n")) {
+    const match = tierLine.exec(line);
+    if (match !== null && match[1] !== tier) continue;
+    kept.push(line);
+  }
+  return kept.join("\n");
 }
 
 /**
@@ -403,17 +426,6 @@ function buildOthersLine(ws: Workspace, ownTask: string | null): string | null {
     shown.push(`+${rows.length - 3} more`);
   }
   return `Others: ${shown.join(", ")}`;
-}
-
-/** 取文本第一个非空行（`Next:` 行的来源）。 */
-function firstNonEmptyLine(text: string): string | null {
-  for (const line of text.split("\n")) {
-    const trimmed = line.trim();
-    if (trimmed !== "") {
-      return trimmed;
-    }
-  }
-  return null;
 }
 
 // ---------------------------------------------------------------------------

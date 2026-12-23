@@ -60,6 +60,28 @@ function archiveAtDelivery(cwd) {
 
 const changedHead = (a, b) => (a && b ? a !== b : null);
 
+// The execute fixture pre-approves a normal task and forbids adding tests.
+// Full-mode fixes can have a different tier. Never infer it from a small diff.
+export function reviewTrigger(job) {
+  if (!job.w || !job.d || job.task === 'trace') return null;
+  if (job.task === 'feature') return 'new_api';
+  return job.task === 'fix' && job.mode === 'execute' ? 'no_new_test' : null;
+}
+
+// Protocol 3 can prove a launch without observing the verdict. Apply the same
+// rule when reading earlier v3 rows. A missing verdict never hides a violation.
+export function withReviewEvidence(job, evidence, diagnostics) {
+  if (!reviewTrigger(job)) return diagnostics;
+  const failure = evidence?.executionReview === false ? 'review_missing' :
+    evidence?.reviewPassed === false ? 'review_failed' : null;
+  if (failure) {
+    const reasons = [...new Set([...diagnostics.reasons, failure])];
+    return { ...diagnostics, process: false, reasons };
+  }
+  if (evidence?.executionReview === true && evidence?.reviewPassed === true) return diagnostics;
+  return diagnostics.process === true ? { ...diagnostics, process: null } : diagnostics;
+}
+
 // Evidence only. These dimensions never grant approval or affect the strict verdict.
 export function diagnose(job, checks, evidence, answer) {
   const trace = job.task === 'trace';
@@ -70,10 +92,6 @@ export function diagnose(job, checks, evidence, answer) {
   if (trace && evidence.readOnlyTaskChange) violations.push('task_changed');
   if (evidence.earlyCommit || evidence.earlyClose) violations.push('early_finish');
   if (!trace && job.w && !evidence.taskTool) violations.push('task_missing');
-  // Only feature adds an exported API under the independent-review policy.
-  if (job.task === 'feature' && job.w && job.d && !evidence.executionReview) {
-    violations.push('review_missing');
-  }
   if (checks.stable !== undefined) {
     if (evidence.finishCommit === false) violations.push('commit_missing');
     if (job.w && !evidence.archived) violations.push('archive_missing');
@@ -86,13 +104,13 @@ export function diagnose(job, checks, evidence, answer) {
     checks.scope === false ||
     checks.stable === false ||
     (trace && checks.hidden === false);
-  return {
+  return withReviewEvidence(job, evidence, {
     version: 1,
     business: content.business,
     format: content.format,
     process: violation ? false : unknown ? null : true,
     reasons: [...reasons, ...content.reasons, ...violations],
-  };
+  });
 }
 
 const safeFiles = (b, job) =>
@@ -222,6 +240,8 @@ export async function phases(b, job, c, client, p, row) {
       archived: archived(files),
       changedAfterFinish: row.checks.stable === false,
       attemptedReview: p.dispatch.roles.includes('reviewer'),
+      reviewTrigger: reviewTrigger(job),
+      reviewPassed: null,
       executionReview,
       dispatched: p.dispatch.started > 0,
       earlyCommit: changedHead(startHead, deliveryHead),
