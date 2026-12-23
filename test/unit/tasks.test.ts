@@ -2556,7 +2556,7 @@ describe("start 的下一步提示服从项目工作流", () => {
     return { root, packageRoot, name };
   }
 
-  it.each(["override", "local", "both", "missing"])("%s 下启动、重复与收养均保留审批和暂缓收尾要求", async (kind) => {
+  it.each(["override", "local", "both", "missing", "empty"])("%s 下启动、重复与收养均保留审批和暂缓收尾要求", async (kind) => {
     const { root, packageRoot, name } = await task();
     const project = join(root, ".nonllis/workflow.md");
     const local = join(root, ".nonllis/workflow.local.md");
@@ -2564,6 +2564,7 @@ describe("start 的下一步提示服从项目工作流", () => {
     if (kind === "override" || kind === "both") writeFileSync(project, progressBlock);
     if (kind === "local" || kind === "both") writeFileSync(local, "Extra approval gate.");
     if (kind === "missing") writeFileSync(builtin, "# Missing block");
+    if (kind === "empty") writeFileSync(project, progressBlock.replace("Wait for approval.", "  "));
     for (const key of ["test", "test", "other"]) {
       const result = await runTaskActionRaw({ action: "start", name }, fallbackWorkspace(root, key), packageRoot, notGitExec);
       if (!result.ok) throw Error(result.error);
@@ -2572,7 +2573,7 @@ describe("start 的下一步提示服从项目工作流", () => {
       expect(text).toContain(`Read ${join(root, ".nonllis", "tasks", name, "prd.md")}`);
       expect(text).toContain(existsSync(project) ? project : builtin);
       if (existsSync(local)) expect(text).toContain(local);
-      if (kind === "missing") expect(text).toContain("[nonllis-warning] Resolve the missing in_progress");
+      if (kind === "missing" || kind === "empty") expect(text).toContain("[nonllis-warning] Resolve the missing in_progress");
       expect(text).toContain("Do not bypass its approval gates");
       expect(text).toContain("defer commit or archive");
       expect(text).not.toMatch(/nonllis-before-dev|nonllis-check/);

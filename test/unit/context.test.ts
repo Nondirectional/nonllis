@@ -70,7 +70,7 @@ function buildState(root: string, packageRoot: string, solo = false): string {
   });
 }
 
-const FORMAT_RULE = "Use only the requested output format. Omit extra commentary.";
+const FORMAT_RULE = "Answer directly in requested format.";
 
 describe("buildStateSection", () => {
   it("no_task：状态行 + no_task 面包屑块", () => {
@@ -82,6 +82,7 @@ describe("buildStateSection", () => {
     expect(text).toBe(
       [
         "Status: no_task",
+        "Spec index: .nonllis/spec/index.md",
         "Next: No active task. Call nonllis_task create first.",
       ].join("\n") + "\n",
     );
@@ -162,9 +163,9 @@ describe("buildStateSection", () => {
     const solo = buildState(root, process.cwd(), true);
     for (const [text, previousLength] of [[delegated, 729], [solo, 531]] as const) {
       expect(text.length).toBeLessThan(previousLength);
-      expect(text).toContain("Next: No active task.\n");
+      expect(text).toContain("Next: No active task.");
       expect(text.split(FORMAT_RULE)).toHaveLength(2);
-      expect(text.split("verify the named task and PRD before start")).toHaveLength(2);
+      expect(text.split("Verify named task and PRD before handoff start")).toHaveLength(2);
       expect(text.split("call nonllis_task create first")).toHaveLength(2);
       expect(text.split("限单仓单层、至多两文件，不改契约和核心不变量")).toHaveLength(2);
       expect(text.split("For other edits, call nonllis_task create first")).toHaveLength(2);
@@ -173,7 +174,7 @@ describe("buildStateSection", () => {
       expect(text.split("No active task.")).toHaveLength(2);
     }
     expect(delegated).toContain("delegate even one lookup");
-    expect(solo).toContain("investigate directly without creating a task.");
+    expect(solo).not.toContain("delegate");
   });
 
   it("真实默认内置 workflow：三档与缺档都只出一次 Next，按档位裁剪 in_progress", () => {
@@ -200,14 +201,14 @@ describe("buildStateSection", () => {
       expect(rows.filter((line) => line.startsWith("Next:")), tier ?? "missing").toHaveLength(1);
       expect(text.split("Implementation allowed.")).toHaveLength(2);
       expect(text).toContain('`nonllis_task` `action: "close"`');
-      expect(text).toContain("see /nonllis-finish");
+      expect(text).toContain("/nonllis-finish for");
       expect(text).not.toContain('outcome: "passed"');
       const expected = tier === "trivial" || tier === "normal" || tier === "large" ? tier : "normal";
       expect(rows.some((line) => /^- `\w+`/.test(line))).toBe(true);
       expect(rows.filter((line) => /^- `(trivial|normal|large)`/.test(line))).toHaveLength(1);
       expect(rows.find((line) => /^- `(trivial|normal|large)`/.test(line))).toContain(`\`${expected}\``);
-      expect(text).toContain("Self-check: review every diff line and new file, run full checks");
-      expect(text).toContain("Missing, failed or cancelled reviews stay pending and block commits.");
+      expect(text).toContain("Run full checks. Self-check every diff line and new file");
+      expect(text).toContain("Missing, failed, cancelled or stale required reviews stay pending and block commits and close-out.");
     }
   });
 
@@ -271,17 +272,17 @@ describe("buildStateSection", () => {
     );
   });
 
-  it("stale 指针：清理 + 段首提示行，状态按 no_task", () => {
+  it("stale 指针：保留 + 段首提示行，状态按 no_task", () => {
     const root = makeRoot();
     cleanedDirs.push(root);
     const packageRoot = makePackageRoot();
     writePointerFile(root, "99-99-ghost");
 
     const text = buildState(root, packageRoot);
-    expect(text).toContain("Stale pointer cleared: 99-99-ghost");
+    expect(text).toContain("Stale pointer ignored: 99-99-ghost");
     expect(text).toContain("Status: no_task");
-    // 指针文件已被删除
-    expect(require("node:fs").existsSync(join(root, ".nonllis", "RUNTIME", "active-task"))).toBe(false);
+    expect(buildState(root, packageRoot)).toBe(text);
+    expect(readFileSync(join(root, ".nonllis", "RUNTIME", "active-task"), "utf8").trim()).toBe("99-99-ghost");
   });
 
   it("task.json 损坏 → [nonllis-warning] 段", () => {

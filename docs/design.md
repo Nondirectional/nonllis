@@ -233,9 +233,10 @@ index.ts ──→ workspace.ts   （双根解析：checkoutRoot / repoRoot / is
 **`nonllis_state`（每轮）**
 
 ```
-Stale pointer cleared: <name>     ← 仅当本轮清掉了失效指针
+Stale pointer ignored: <name> (read-only snapshot)   ← 核对失效指针后再编辑
 Stale pointer ignored: <name> (its task directory lives in another checkout)  ← 镜像指向别的 checkout 的活任务时
 Status: no_task | planning | in_progress
+Spec index: .nonllis/spec/index.md  ← 无任务时每轮给出
 Task: <name> (<title>) [(in worktree <rel> | in the main checkout)]  ← no_task 时省略；任务目录在别的 checkout 时带括号注
 Code root: <绝对路径 | id=<abs>, …>   ← 任务根 ≠ 会话 checkout（单仓）或 task.json.worktree_path（polyrepo）时；紧跟 Task 行
 Others: <task> (<status>, <checkout>), …     ← 其他会话的活任务，按任务名排序，最多 3 条 +N more；无则省略
@@ -243,7 +244,7 @@ Artifacts: prd.md, design.md, research   ← 任务目录实际存在的产物�
 Next: <一行下一步>               ← 来自 workflow.md 面包屑块首行
 
 <面包屑块正文（[workflow-state:STATUS] 内容）>
-<本会话派发摘要，on 提供自有任务路径，review 仅在实施期提供>
+<本会话任务路径、规范入口、客户线和代码根，允许派发时附交接信息>
 <workflow.local.md 内容，若存在>
 ```
 
@@ -280,10 +281,10 @@ Workflow: package default
 - state 段的 polyrepo 增量：`configError`（manifest 非法）→ 整段替换为 `[nonllis-warning]`（见下）；`lineWarning`（env 指向不存在的线目录）→ 只在段**首行**加 `Line ignored: …`；`Others:` 行的线标签（`12-10-x (in_progress, main, hy)`）来自该任务自己的 `task.json.line`，不是本会话的线，任务无 `line` 字段时不加标签。
 - 读取失败（文件缺失/JSON 损坏）→ section 文本为 `<nonllis-warning>` 段，说明哪个文件、什么问题、建议命令。
 - review 与 on 共用 workflow.md 的独立评审门槛。review 渲染内置状态块时去掉各行从 `On only:` 开始的可选调度指引，保留项目覆盖和本地追加。
-- 关闭派发时使用 workflow-solo.md 的三个状态块，保留项目覆盖、任务和规范信息，省略派发摘要。
-- workflow.md 缺当前 status 的块 → `Next:` 行写 `[missing workflow-state:<status> block in <file>]`，其余照常。
+- 关闭派发时使用 workflow-solo.md，保留项目覆盖和任务路径。配置异常时用 review_pending 替换实施摘要，保留独立评审门禁。
+- workflow.md 缺当前 status 的块 → `Next:` 行写 `[missing workflow-state:<status> block in <file>]`，提示先恢复再操作。空块同样暂停。
 
-两端通过 `runtime.ts` 的 `renderState` 读取 `delegate/context.ts` 的只读快照。派发摘要从 `Active task:` 开始，带绝对 PRD、可选设计、规范入口、客户线和独立的 `Dispatch paths:` 代码根列表。该列表不改变原有 `Code root:` 行的出现条件。单仓使用实际任务所在 checkout。多仓的任务和规范留在纪律根，代码优先取任务树，否则按有效客户线解析成员仓，与规范路由共用路径。路径超长时提示核实，禁止截断后使用。仅主会话补充目标、独占写入文件、验收标准和证据。镜像不产生派发摘要，其他会话持有的镜像不能授权接管。
+两端通过 `runtime.ts` 的 `renderState` 读取 `delegate/context.ts` 的只读快照。自有任务摘要从 `Active task:` 开始，带绝对 PRD、可选设计、规范入口、客户线和代码根列表。on 以及 review 实施期用 `Dispatch paths:`，其余用 `Code paths:`。该列表不改变原有 `Code root:` 行的出现条件。单仓使用实际任务所在 checkout。多仓的任务和规范留在纪律根，代码优先取任务树，否则按有效客户线解析成员仓，与规范路由共用路径。路径超长时提示核实，禁止截断后使用。仅主会话补充目标、独占写入文件、验收标准和证据。镜像不产生派发摘要，其他会话持有的镜像不能授权接管。
 
 ### 3.4 workflow.md 解析（`workflow.ts`）
 
@@ -535,28 +536,27 @@ Answer questions and investigate without a task. Verify explicit handoffs first.
 - Implementers run lint/typecheck/tests. Send one brief with boundary, changed files, commands, results and gaps to the independent `reviewer`. Verify the evidence and resolve only gaps. Reuse approval only for unchanged scope, diff, dependencies and evidence. After changes, implementers retest and resubmit for fresh independent review. Missing, failed or cancelled reviews stay pending and block commits. For self-check, the main session reviews every diff line and records the conclusion in the journal.
 
 [workflow-state:no_task]
-No active task.
-Answer simple questions directly. No task creation needed. On only: For read-only work, delegate even one lookup to `researcher` when it saves total cost.
-For an explicit handoff, verify the named task and PRD before start. 仅无任务、项目允许且明确低风险的小改可免建任务、审批、归档和日志。限单仓单层、至多两文件，不改契约和核心不变量，不触发大改。先读规范，逐行自检并全量验证，提交须另获授权。存疑或超界先停，保留并说明改动，建任务获批再继续。禁止拆单。 For other edits, call nonllis_task create first, load nonllis-brainstorm and write prd.md. Use only the requested output format. Omit extra commentary.
+No active task. Answer directly in requested format. On only: delegate even one lookup to `researcher` when it saves total cost.
+Verify named task and PRD before handoff start. 仅无任务、项目允许的明确低风险小改免任务、审批、归档和日志。限单仓单层、至多两文件，不改契约和核心不变量，不触发大改。先读规范，逐行自检并全量验证，提交须另获授权。存疑或超界先停，保留并说明改动，建任务获批再继续。禁止拆单。 For other edits, call nonllis_task create first, load nonllis-brainstorm.
 [/workflow-state:no_task]
 
 [workflow-state:planning]
-Planning only. Main session writes task artifacts. No product edits. Use nonllis-brainstorm for open questions and save reports in research/. On only: When it saves total cost, delegate even one investigation to read-only `researcher` via acp_delegate. Use `planner` for steps or `oracle` for trade-offs as needed.
-`trivial`: PRD Goal, Requirements and Acceptance Criteria only. Otherwise add design.md for a new interface, data structure change or trade-off across ≥3 modules. For `large`, slice ## Plan into ≤45-minute units with verification commands.
-Show the PRD and get approval before nonllis_task start. Approval covers necessary local commits within scope.
+Planning only. Main writes task artifacts only. No product edits. Load nonllis-brainstorm before planning. Stop if unavailable. On only: When it saves total cost, delegate even one investigation to read-only `researcher` via acp_delegate.
+Show PRD and get approval before nonllis_task start. Approval covers local commits within scope.
 [/workflow-state:planning]
 
 [workflow-state:in_progress]
-Implementation allowed. Main session owns lifecycle and git writes. Load nonllis-before-dev first, then nonllis-check. Only raise tiers.
-Implementers run lint/typecheck/tests. On only: When it saves total cost, delegate even one approved implementation or test to `worker` via acp_delegate.
-Self-check: review every diff line and new file, run full checks, fix defects and journal the conclusion.
+Implementation allowed. Main owns lifecycle/git. Load nonllis-before-dev before edits, nonllis-check for checks/review. Stop if unavailable. Only raise tiers. Get approval for scope changes.
+Run full checks. Self-check every diff line and new file unless independent review required. On only: When it saves total cost, delegate even one approved implementation or test to `worker` via acp_delegate.
 - `trivial`: no design or independent review.
-- `normal` (default if Tier is missing): require independent read-only `reviewer` for ≥2 top-level directories, invariants, new public interfaces/tool signatures, diff > 300 lines or no added test coverage. Otherwise self-check as above.
+- `normal` (default): require independent read-only `reviewer` for ≥2 top-level directories, invariants, new public interfaces/tool signatures, diff > 300 lines or no added test coverage.
 - `large`: verify each ≤45-minute Plan slice. Always require independent read-only `reviewer`.
-Send scope, files, check results and gaps once. Reviewers report only. Implementers fix, retest and resubmit for fresh review. Missing, failed or cancelled reviews stay pending and block commits.
-Squash `wip:` before merge. Never amend or push. After checks pass, run nonllis-update-spec. Include task files in one work commit by default, split by logical change or add fixes as needed. Use `Task: <name>` in each body. Get approval for scope changes. Use absolute code roots. If asked to defer, stop before commit, archive and journal. Otherwise merge worktrees in main (nonllis_worktree merge or git merge --no-ff). Check clean task paths and full work OIDs (%H). Run `nonllis_task` `action: "close"` once in main with name, summary, tests and review (see /nonllis-finish). Separate archive and journal for manual recovery only.
+Implementers fix, retest and resubmit. Missing, failed, cancelled or stale required reviews stay pending and block commits and close-out.
+Load nonllis-update-spec before commit, /nonllis-finish for `nonllis_task` `action: "close"` once in main after merge. Use `Task: <name>` in each work commit. Squash `wip:` before merge or archive. Never amend or push. If asked to defer, stop before commit, archive and journal.
 [/workflow-state:in_progress]
 ```
+
+每轮只取当前阶段的内置摘要。进入规划、开发、检查、规范沉淀和收尾时分别加载 nonllis-brainstorm、nonllis-before-dev、nonllis-check、nonllis-update-spec 和 nonllis-finish。规划、执行和评审技能各自包含该阶段的派发细节。恢复后按当前状态重新读取缺失材料。项目覆盖块及本地追加规则仍按原样注入。
 
 **行数预算按注入面算，不按全文算**：三个 `[workflow-state:*]` 块正文合计 ≤15 行——它们每轮真进上下文，需要控制长度；块以外的段落按需读取，全文预算 ≤80 行。曾按「全文 ≤70 行」表述，导致给常驻注入面加规则时被误判为越界。项目覆盖时只需保留三个块；`workflow.local.md` 内容追加在面包屑之后，适合放"本项目提交前必须跑 `pnpm lint:py`"之类规则。
 
@@ -597,7 +597,7 @@ off 与 review 由主会话调研、规划、实现与验证。下文的可选�
 | cwd 下无 `.nonllis/` | 不注入任务状态，开启派发时可单独使用，模型管理始终保留，不自动初始化 |
 | `.nonllis/` 存在但 `tasks/`、`workspace/` 缺失 | 注入 warning 段，建议 `/nonllis-init` |
 | task.json 损坏 | 该任务在 `list` 中标 `broken`；active 指向它时注入 warning |
-| active-task 指向不存在目录 | 视为 `no_task`，并在 section 中加一行 `Stale pointer cleared: <name>`，同时删除指针 |
+| active-task 指向不存在目录 | 按 `no_task` 显示 `Stale pointer ignored: <name>`，两端都保留指针 |
 | workflow.md 缺当前 status 块 | `Next:` 行提示缺块；不中断 |
 | prd.md 未通过 start 校验 | 工具返回 isError + 缺哪一节 |
 | journal 命令的 oid 无法解析 | 整条命令报错，不写文件 |
@@ -606,7 +606,7 @@ off 与 review 由主会话调研、规划、实现与验证。下文的可选�
 | `archive` 时任务目录只在某个 linked worktree | `ok:false`，提示 `git merge --no-ff <branch>` 后再归档；不自动搬副本 |
 | 同一任务目录在多个 checkout 且 task.json 不一致 | `status` 报 `duplicate task dir: …; task.json differs: <fields>` |
 | 任务目录未被任何 commit 跟踪 | `status` 报 `untracked task dir:`；`in_progress` 时另报 `task dir not in any branch history:` |
-| 指针目标目录不存在 | `readActiveTask` 判 stale 并清本会话指针 + 注入 `Stale pointer cleared`；镜像指向别的 checkout 的活任务时只注入 `Stale pointer ignored: …`、不动共享镜像；`status` 报 `pointer target missing` |
+| 指针目标目录不存在 | 注入只读，提示 `Stale pointer ignored`。经核验的工具可清本会话指针，保留其他 checkout 仍使用的镜像。`status` 报 `pointer target missing` |
 | 主工作树不可解析（非 git / prune / bare） | 降级单根（`repoRoot = checkoutRoot`），注入不出现 worktree 标记，守卫不触发 |
 | `.nonllis/worktree.json` 缺失 | `nonllis_worktree` 的动作返回 `no .nonllis/worktree.json …` + schema 位置；`status` 仍可跑并只报告配置缺失 |
 | `worktree.json` 非法（JSON/字段/占位符/路径逃逸） | `ok:false` + 点名出错的字段；不跑 hook、不写盘 |

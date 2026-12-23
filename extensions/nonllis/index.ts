@@ -257,7 +257,7 @@ export default function nonllisExtension(pi: ExtensionAPI): void {
     // 否则「把项目接上 nonllis」这种自主初始化在 run 中没有入口。执行时以 ctx.cwd 为项目根。
     pi.registerTool(nonllisInitTool);
     if (root !== null) {
-      // 文档：session_start 内注册工具即时生效，无需 /reload
+      // 默认会话不保证有 tool_search。保留静态入口，避免切线或恢复时丢失工具。
       pi.registerTool(nonllisTaskTool);
       pi.registerTool(nonllisLineTool);
       pi.registerTool(nonllisJournalTool);

@@ -351,7 +351,7 @@ async function smoke(jiti) {
     assert(existsSync(join(outside, ".nonllis/tasks")));
     await realRpc(args, requests, "solo", outside);
     const solo = await checkMode(cwd, "Delegation: off.");
-    assert.match(solo, /investigate directly/);
+    assert.match(solo, /Investigate directly/);
     assert.doesNotMatch(solo, /delegate even one/);
     assert.match(solo, /限单仓单层、至多两文件，不改契约和核心不变量/);
     assert.match(solo, /提交须另获授权/);
@@ -456,6 +456,12 @@ async function realRpc(args, requests, model, workspace = cwd) {
         await until(phase, () => events.filter(e => e.type === "agent_settled").length === index + 2, 10000);
         const prompt = JSON.stringify(requests[start].messages);
         assert(prompt.includes("Status: " + phase));
+        assert(prompt.includes("Active task: .nonllis/tasks/" + name));
+        assert(prompt.includes(index ? "nonllis-before-dev" : "nonllis-brainstorm"));
+        if (index) {
+          assert.match(prompt, /stop before commit, archive and journal/);
+          assert.match(prompt, /Squash `wip:` before merge or archive/);
+        }
         if (independent) {
           assert.match(prompt, /主会话调度/);
           assert.doesNotMatch(prompt, /Delegation: off/);

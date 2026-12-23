@@ -3,7 +3,7 @@
  * 以及 pi 适配层与共享层同源（description、参数、注入文本、初始化结果）。
  */
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -23,6 +23,7 @@ const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 
 const cleanedDirs: string[] = [];
 afterEach(() => {
+  vi.unstubAllEnvs();
   while (cleanedDirs.length > 0) {
     rmSync(cleanedDirs.pop()!, { recursive: true, force: true });
   }
@@ -146,7 +147,7 @@ describe("工具定义与 pi 注册（参数枚举与必填项一致性）", () 
     expect(worktree.required).toEqual(["action"]);
     expect(worktree.properties.force.description).toMatch(/Confirm first.*clears stale.*dirty.*unregistered dirs.*unmerged/);
     expect(toolDefinitions.find((item) => item.name === "nonllis_worktree")?.description)
-      .toMatch(/status anywhere.*Main checkout only.*Polyrepo keeps task and pointer.*each member into its line checkout/);
+      .toMatch(/status anywhere.*Main checkout only.*up moves task except in polyrepo.*merges members into line checkouts/);
     expect(task.properties.slug.description).toMatch(/不含日期.*MM-DD-.*自动加/);
     expect(toolDefinitions.find((item) => item.name === "nonllis_journal")?.description)
       .toContain("after archive or by explicit request only");
@@ -337,6 +338,7 @@ describe("runtime 共享注入与 pi 适配同源", () => {
   });
 
   it("pi 的 before_agent_start 注入与 renderState / renderStartup 逐字节一致", async () => {
+    vi.stubEnv("PI_CODING_AGENT_DIR", makeTempDir("nonllis-pi-home-"));
     const dir = makeTempDir("nonllis-codex-contract-runtime-");
     mkdirSync(join(dir, ".nonllis"), { recursive: true });
     const { pi, handlers } = makeMockPi();
@@ -374,6 +376,26 @@ describe("runtime 共享注入与 pi 适配同源", () => {
     );
     expect(secondSections.nonllis_startup).toBeUndefined();
     expect(secondSections.nonllis_state).toBe(sections.nonllis_state);
+
+    // 恢复后首轮重新显示启动信息，后续轮不依赖它。观察过期指针不能清掉会话或镜像。
+    const sessions = join(dir, ".nonllis/RUNTIME/sessions");
+    mkdirSync(sessions, { recursive: true });
+    const pointer = join(sessions, "sess-runtime.json");
+    const mirror = join(sessions, "../active-task");
+    const stale = JSON.stringify({ task: "gone", checkout: ".", branch: null });
+    writeFileSync(pointer, stale);
+    writeFileSync(mirror, "gone");
+    const ctx = { cwd: dir, sessionManager: { getSessionId: () => "sess-runtime" } };
+    await handlers.session_start({ reason: "resume" }, ctx);
+    for (const first of [true, false]) {
+      const restored: Record<string, string> = {};
+      await handlers.before_agent_start({ systemPromptOptions: { sections: restored } }, ctx);
+      expect(Boolean(restored.nonllis_startup)).toBe(first);
+      expect(restored.nonllis_state).toContain("Stale pointer ignored: gone");
+      expect(restored.nonllis_state).toContain("Spec index: .nonllis/spec/index.md");
+      expect(readFileSync(pointer, "utf8")).toBe(stale);
+      expect(readFileSync(mirror, "utf8")).toBe("gone");
+    }
   });
 
   it("makeExecFn 仍按调用方 cwd 优先（pi 适配保留原契约）", async () => {

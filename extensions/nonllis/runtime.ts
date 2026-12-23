@@ -133,13 +133,13 @@ export async function renderState(
   ws: Workspace,
   exec: ExecFn,
   packageRoot: string,
-  options: { readOnly?: boolean; delegation?: DelegateMode } = {},
+  options: { delegation?: DelegateMode } = {},
 ): Promise<string> {
   const view = sessionView(ws);
   if (view && !view.ok) return `[nonllis-warning] ${view.error}`;
   if (view) ws = view.ws;
   // 项目覆盖的 workflow.md 优先，回退 package 内置；缺块由 context 可见报错
-  const { delegation = "on", readOnly } = options;
+  const { delegation = "on" } = options;
   const solo = delegation === "off" || typeof delegation === "object";
   const workflow = resolveWorkflow(ws.checkoutRoot, packageRoot, WORKFLOW_STATUSES, solo);
   // review 与 on 共用分档评审和收尾规则。只裁掉包内标记的可选派发指引，项目覆盖原样保留。
@@ -160,13 +160,12 @@ export async function renderState(
   // git 查询期间可能发生切换或归档。按最新指针渲染，丢弃旧任务的环境与规范。
   const current = before && "task" in before ? readDelegateContext(ws) : before;
   if (current && "warning" in current) return `[nonllis-warning]\n${current.warning}\n`;
-  if (current && (delegation === "on" || (delegation === "review" && current.task.status === "in_progress"))) {
-    const summary = renderDelegateContext(current);
-    workflow.local = workflow.local ? `${summary}\n\n${workflow.local}` : summary;
-  }
+  // 路径是恢复任务所需的状态。只在允许派发时附带交接说明。
+  const dispatch = delegation === "on" || (delegation === "review" && current?.task.status === "in_progress");
+  const taskPaths = current ? renderDelegateContext(current, dispatch) : undefined;
   const unchanged = before && "task" in before && before.dir === current?.dir &&
     before.worktreePath === current.worktreePath && before.line === current.line;
-  return buildStateSection({ ws, workflow, ...(unchanged ? extras : {}), readOnly });
+  return buildStateSection({ ws, workflow, ...(unchanged ? extras : {}), taskPaths });
 }
 
 /**

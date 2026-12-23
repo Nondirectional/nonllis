@@ -61,7 +61,7 @@ export function readDelegateContext(ws: Workspace): DelegateContext | { warning:
 }
 
 /** 只给路径与任务特有约束；共享派发规则归 guidance，避免同轮重复。 */
-export function renderDelegateContext(ctx: DelegateContext): string {
+export function renderDelegateContext(ctx: DelegateContext, dispatch = true): string {
   const { task, dir, root, repos, line } = ctx;
   const design = join(dir, "design.md");
   const paths = repos?.map(repo => {
@@ -74,13 +74,14 @@ export function renderDelegateContext(ctx: DelegateContext): string {
     ...(existsSync(design) ? [`Design: ${design}`] : []),
     `Spec index: ${join(root, ".nonllis/spec/index.md")}`,
     ...(repos ? [`Customer line: ${line ?? "(none)"}`] : []),
-    `Dispatch paths: ${paths?.join(", ") ?? root}`,
+    `${dispatch ? "Dispatch paths" : "Code paths"}: ${paths?.join(", ") ?? root}`,
   ];
   // Codex Hook 还需容纳状态块、启动信息和项目追加规则，给路径留出固定预算。
   if (lines.some(text => /[\x00-\x1f\u2028\u2029]/.test(text)) || lines.join("\n").length > 1800) {
+    if (!dispatch) return "Code paths unsafe or too long. Verify absolute paths before editing.";
     return "Dispatch paths unsafe or too long. Verify absolute paths before delegation.";
   }
-  if (task.status === "planning") {
+  if (dispatch && task.status === "planning") {
     lines.push("Planning: read-only delegation only. Main saves research/.");
   }
   return lines.join("\n");

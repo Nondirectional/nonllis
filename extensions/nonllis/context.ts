@@ -6,8 +6,8 @@
  *   自己再包一层会变成双层标签。
  * - 文本只由盘上状态决定：不含时间戳、随机值；状态不变则字节不变（PRD §3.1 注入稳定性）。
  * - 可见降级：
- *   - active 指针指向不存在的目录 → 视为 no_task，段首加一行 `Stale pointer cleared: <name>`
- *     （指针本身已在 readActiveTask 里删除，design.md §9）。
+ *   - active 指针指向不存在的目录 → 视为 no_task，段首加一行 `Stale pointer ignored: <name>`
+ *     （只读快照保留指针，见 design.md §9）。
  *   - active 任务的 task.json 损坏 → 整段替换为 [nonllis-warning]，说清哪个文件、什么问题、建议命令。
  *   - polyrepo（design.md §3）：startup 多一行 Line: 与每成员仓一行 Repo:（替代纪律根的 Branch:）；
  *     state 多 configError / lineWarning 两种可见降级。单仓形态逐字节不变（既有完整快照是护栏）。
@@ -154,8 +154,8 @@ export interface WorktreeEnvInput {
 }
 
 export interface StateInput {
-  /** 未核对当前轮次的宿主只能观察 stale，不能在注入时清理指针。 */
-  readOnly?: boolean;
+  /** 会话任务的已核实路径，与项目追加规则分开。 */
+  taskPaths?: string;
   /** 一次会话的工作区视图（checkout 根 + 主 checkout 根 + sessionKey）。 */
   ws: Workspace;
   /** 已解析的 workflow（来自 resolveWorkflow）。 */
@@ -191,7 +191,7 @@ export function buildWorktreeEnvLine(env: WorktreeEnvInput): string | null {
  * 构造每轮注入的状态段。
  *
  * 形态（design.md §3.3）：
- *   Stale pointer cleared: <name>   ← 仅当本轮清掉了失效指针
+ *   Stale pointer ignored: <name>   ← 仅当本轮忽略失效指针
  *   Status: no_task | planning | in_progress
  *   Task: <name> (<title>)          ← no_task 时省略
  *   Artifacts: prd.md, design.md    ← 任务目录实际存在的产物
@@ -206,7 +206,6 @@ export function buildStateSection(input: StateInput): string {
   const { ws, workflow } = input;
 
   // manifest（repos.json）非法是最高优先级的可见降级：整段替换为 warning。
-  // 必须放在 readActiveTask 之前——后者会删掉 stale 指针，配置坏时不应还有副作用。
   if (ws.configError !== undefined) {
     return buildWarning([
       `repos.json is invalid: ${ws.configError}`,
@@ -214,12 +213,12 @@ export function buildStateSection(input: StateInput): string {
     ]);
   }
 
-  const active = readActiveTask(ws, { readOnly: input.readOnly });
+  const active = readActiveTask(ws, { readOnly: true });
   if (active?.conflict) return buildWarning([active.conflict]);
 
   // 只读模式保留失效指针，避免 Hook 在工具核对目录和客户线之前改变项目，
   // 状态按 no_task 继续，不算损坏
-  const staleCleared = active !== null && active.stale ? active.name : null;
+  const staleName = active !== null && active.stale ? active.name : null;
   // 指针失效但任务其实活在别的 checkout（worktree）→ 只在本 checkout 视为无任务，不谎称已清理
   const staleShared = active !== null && active.stale && active.sharedElsewhere === true;
 
@@ -298,22 +297,20 @@ export function buildStateSection(input: StateInput): string {
   const [first, ...rest] = trimmed?.split("\n") ?? [];
   const body = workflow.source === "package" ? rest.join("\n").trim() : trimmed;
   const nextLine = block === undefined
-    ? `[missing workflow-state:${status} block in ${workflow.file}]`
-    : first?.trim() || "(empty workflow-state block)";
+    ? `[missing workflow-state:${status} block in ${workflow.file}] Stop and restore it before acting.`
+    : first?.trim() || `(empty workflow-state block) Stop and restore ${status} in ${workflow.file} before acting.`;
 
   const lines: string[] = [];
   // env 指向不存在的线目录：提示放首行（在 Stale pointer 之前），不改后续状态判定。
   if (ws.lineWarning !== undefined) {
     lines.push(`Line ignored: ${ws.lineWarning}`);
   }
-  if (staleCleared !== null) {
-    lines.push(
-      input.readOnly ? `Stale pointer ignored: ${staleCleared} (read-only snapshot)` : staleShared
-        ? `Stale pointer ignored: ${staleCleared} (its task directory lives in another checkout)`
-        : `Stale pointer cleared: ${staleCleared}`,
-    );
+  if (staleName !== null) {
+    const reason = staleShared ? "its task directory lives in another checkout" : "read-only snapshot";
+    lines.push(`Stale pointer ignored: ${staleName} (${reason}). Verify task before editing.`);
   }
   lines.push(`Status: ${status}`);
+  if (status === "no_task") lines.push(`Spec index: ${SPEC_INDEX}`);
   // 未定线会话跟随 active 任务的线（`spec/polyrepo.md` §注入契约）：任务在线目录 →
   // 每轮声明会话当前线，spec 分层与代码落点由既有契约（shared 通用规范 + lines/<line> 业务契约）驱动。
   // 有线会话 / 无 active / 平铺任务不出现本行（state 段字节不变）；finish 清指针后自然消失。
@@ -360,6 +357,7 @@ export function buildStateSection(input: StateInput): string {
     lines.push(body);
     lines.push("");
   }
+  if (input.taskPaths) lines.push(input.taskPaths, "");
   // workflow.local.md（项目特例追加，design.md D4）原样跟在面包屑之后
   if (workflow.local !== null) {
     lines.push(workflow.local.trim());

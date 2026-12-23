@@ -126,7 +126,7 @@ async function check() {
     const other = await turn([]);
     assert.match(other.state, /Status: no_task/);
     assert.equal(other.messages.filter(m => m.includes("主会话调度")).length, 1);
-    assert.match(other.state, /explicit handoff, verify the named task and PRD before start/);
+    assert.match(other.state, /Verify named task and PRD before handoff start/);
     assert.match(other.state, /限单仓单层、至多两文件，不改契约和核心不变量/);
     assert.match(other.state, /提交须另获授权/);
     assert.doesNotMatch(other.state, /^Active task:/m);
@@ -141,6 +141,7 @@ async function check() {
     assert(requests.length >= 3, "CLI skipped compaction");
     const restored = requests.at(-1).input.filter((m) => m.role === "developer").flatMap((m) => m.content.map((c) => c.text));
     assert(restored.some((m) => m.includes("主会话调度") && m.includes("Checkout: main") && m.includes("Status: in_progress")), "compact did not refresh the task state");
+    assert(restored.some(m => m.includes("Status: in_progress") && m.includes("Squash `wip:` before merge or archive")));
     const fork = await turn([], { fork: a.id });
     assert.notEqual(fork.id, a.id);
     assert.match(fork.state, /Status: no_task/);
@@ -156,6 +157,7 @@ async function check() {
       const latest = requests.at(-1).input.filter(m => m.role === "developer")
         .flatMap(m => m.content.map(c => c.text)).filter(s => s.includes("Current nonllis snapshot")).at(-1);
       assert.match(latest, /Delegation: off/);
+      assert.match(latest, /Squash `wip:` before merge or archive/);
       assert.doesNotMatch(latest, /Dispatch paths:|acp_reviewer|主会话调度/);
       rmSync(marker);
       console.log("✓ single-model resume and compaction");
@@ -169,6 +171,11 @@ async function check() {
         .flatMap(m => m.content.map(c => c.text)).filter(s => s.includes("Current nonllis snapshot")).at(-1);
       assert.match(reviewLatest, /Delegation: review\./);
       assert.match(reviewLatest, /acp_reviewer/);
+      assert.match(reviewLatest, /Squash `wip:` before merge or archive/);
+      assert.match(reviewLatest, /stay pending and block commits and close-out/);
+      assert.match(reviewLatest, /stop before commit, archive and journal/);
+      assert.match(reviewLatest, /\$nonllis:nonllis-check/);
+      assert(reviewLatest.includes("Active task: .nonllis/tasks/" + name));
       assert.doesNotMatch(reviewLatest, /主会话调度|Use Codex agents for host-specific delegation|On only:|acp_researcher|acp_worker/);
       rmSync(reviewMarker);
       console.log("✓ review-mode resume and compaction");

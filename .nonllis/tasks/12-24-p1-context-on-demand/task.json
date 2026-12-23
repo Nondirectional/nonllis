@@ -1,0 +1,12 @@
+{
+  "name": "12-24-p1-context-on-demand",
+  "title": "P1 精简每轮上下文，按需加载工作流规则和工具",
+  "status": "in_progress",
+  "created_at": "2026-12-24",
+  "completed_at": null,
+  "branch": "main",
+  "parent": "12-24-lightweight-roadmap",
+  "notes": "",
+  "tier": "large",
+  "tier_base": "large"
+}

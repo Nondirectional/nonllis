@@ -43,7 +43,7 @@ export async function runHook(event: Record<string, unknown>, host: Host) {
     if (name === "UserPromptSubmit" || event.source === "compact") {
       parts.push(latest);
       if (name === "UserPromptSubmit" && ws.repos) parts.push(await renderStartup(ws, exec, host.packageRoot));
-      parts.push(await renderState(ws, exec, host.packageRoot, { readOnly: true, delegation }),
+      parts.push(await renderState(ws, exec, host.packageRoot, { delegation }),
         delegation === "on" ? mapping : skillMapping);
     }
     return { hookSpecificOutput: { hookEventName: name, additionalContext: bounded(parts.join("\n")) } };

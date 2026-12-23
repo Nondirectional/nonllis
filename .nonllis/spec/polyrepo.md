@@ -115,7 +115,7 @@ repos.json is invalid: <error>
 Fix or remove .nonllis/repos.json — until then nonllis runs in single-repo mode.
 ```
 
-- 线环境变量指向不存在的目录 → state 段**首行**加 `Line ignored: NONLLIS_LINE=<v> is not a line directory under lines/`（与 `Stale pointer cleared:` 同级的提示行）。
+- 线环境变量指向不存在的目录 → state 段**首行**加 `Line ignored: NONLLIS_LINE=<v> is not a line directory under lines/`（与 `Stale pointer ignored:` 同级的提示行）。
 
 ### 稳定性
 

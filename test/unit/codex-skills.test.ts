@@ -279,8 +279,10 @@ describe("Codex skills 构建：宿主适配", () => {
   it("五角色按原生名派发，保持工作流门禁和跨宿主日志格式", () => {
     const workflow = read(pluginRoot, "workflow.md");
     const blocks = parseWorkflowBlocks(workflow);
+    expect(blocks.get("planning")).toContain("$nonllis:nonllis-brainstorm");
+    expect(blocks.get("planning")).toContain("acp_researcher");
     for (const role of ["researcher", "planner", "oracle"]) {
-      expect(blocks.get("planning")).toContain("acp_" + role);
+      expect(workflow).toContain("acp_" + role);
       expect(read(pluginRoot, skillPath("nonllis-brainstorm"))).toContain("acp_" + role);
     }
     for (const role of ["worker", "reviewer"]) expect(blocks.get("in_progress")).toContain("acp_" + role);

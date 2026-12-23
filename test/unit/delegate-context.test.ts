@@ -3,6 +3,7 @@ import { afterEach, expect, it } from "vitest";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { sessionKey } from "../../codex/session.ts";
 import { runHook } from "../../codex/hooks.ts";
 import { codexDispatch, enabledNotice } from "../../codex/guidance.ts";
@@ -46,7 +47,7 @@ function fixture() {
 
 it("无指针、共享镜像、墓碑、坏任务和过期指针均不派发，不借用另一窗口", async () => {
   const { dot, ws, pointer, task, dir } = fixture();
-  const state = () => renderState(ws, noGit, process.cwd(), { readOnly: true });
+  const state = () => renderState(ws, noGit, process.cwd());
   expect(await state()).not.toContain("Active task:");
   expect(await state()).toContain("限单仓单层、至多两文件，不改契约和核心不变量");
   expect(await state()).toContain("For other edits, call nonllis_task create first");
@@ -102,6 +103,62 @@ it("Pi 和 Codex 只读快照同源，规划只读，执行规则不重复，设
   expect(hook.hookSpecificOutput?.additionalContext?.length).toBeLessThan(5000);
 });
 
+it.each(["pi", "codex"])("%s 内置摘要可独立恢复，异常不授权自检，正文小于原始字节预算", async host => {
+  const { tmp, dot, ws, root, task, pointer, dir } = fixture();
+  const pkg = host === "pi" ? process.cwd() : join(tmp, "plugin");
+  if (host === "codex") {
+    const url = pathToFileURL(join(process.cwd(), "codex/skills.mjs")).href;
+    (await import(url)).buildSkills(process.cwd(), pkg);
+  }
+  const state = (delegation: "review" | "off" | { warning: string } = "review") =>
+    renderState(ws, noGit, pkg, { delegation });
+  const bytes = (text: string) => Buffer.byteLength(text.slice(text.indexOf("Next: ")).split("\nActive task:")[0].trim());
+  const empty = await state();
+  expect(empty).toContain("Spec index: .nonllis/spec/index.md");
+  expect(bytes(empty)).toBeLessThan(host === "pi" ? 648 : 657);
+
+  pointer();
+  task(dir, { status: "planning" });
+  const plan = await state();
+  expect(plan).toContain("No product edits");
+  expect(plan).toContain("approval before nonllis_task start");
+  expect(plan).toContain("Active task: .nonllis/tasks/sample");
+  expect(plan).toContain("Code paths: " + root);
+  expect(plan).not.toMatch(/Dispatch paths:|read-only delegation/);
+
+  task(dir, { tier: "normal" });
+  const active = await state();
+  expect(await state()).toBe(active);
+  expect(bytes(active)).toBeLessThan(host === "pi" ? 1359 : 1398);
+  expect(active).toContain("independent read-only");
+  expect(active).toContain("stay pending and block commits and close-out");
+  expect(active).not.toMatch(/worker|On only:/);
+  for (const skill of ["before-dev", "check", "update-spec", "finish"]) {
+    expect(active).toContain((host === "pi" ? "" : "$nonllis:") + "nonllis-" + skill);
+  }
+  const solo = await state("off");
+  expect(solo).toContain("Code paths: " + root);
+  expect(solo).toContain("review every diff line");
+  const on = await renderState(ws, noGit, pkg, { delegation: "on" });
+  for (const text of [active, solo, on]) {
+    expect(text).toContain("stop before commit, archive and journal");
+    expect(text).toContain("Squash `wip:` before merge or archive");
+  }
+  const pending = await state({ warning: "invalid" });
+  expect(pending).toContain("Missing required reviews block commits and close-out");
+  expect(pending).toContain("Active task: .nonllis/tasks/sample");
+  expect(pending).not.toMatch(/Implementation allowed|self-check|Dispatch paths:/);
+
+  put(join(dot, "workflow.local.md"), "Local On only: keep");
+  for (const body of ["", "[workflow-state:in_progress]\n   \n[/workflow-state:in_progress]"]) {
+    put(join(dot, "workflow.md"), body);
+    const broken = await state();
+    expect(broken).toMatch(/Next: .*Stop and restore/);
+    expect(broken).toContain("Local On only: keep");
+    expect(broken).not.toContain("Implementation allowed");
+  }
+});
+
 it("单仓用任务所在 worktree 的 PRD 和规范，长路径整段降级", async () => {
   const { tmp, ws, task, pointer } = fixture();
   const wt = join(tmp, "other checkout");
@@ -113,6 +170,10 @@ it("单仓用任务所在 worktree 的 PRD 和规范，长路径整段降级", a
   expect(text).toContain("Spec index: " + join(wt, ".nonllis/spec/index.md"));
   expect(text).toContain("Dispatch paths: " + wt);
   expect(text.match(/^Code root:/gm)).toHaveLength(1);
+  const solo = await renderState(ws, noGit, process.cwd(), { delegation: "off" });
+  expect(solo).toContain("Code paths: " + wt);
+  expect(solo).toContain("Spec index: " + join(wt, ".nonllis/spec/index.md"));
+  expect(solo).toMatch(/^Code root:/m);
   const deep = "../" + "long-path/".repeat(65) + "wt";
   pointer("pi", deep);
   task(join(ws.repoRoot, deep, ".nonllis/tasks", name));
@@ -136,7 +197,7 @@ it("未定线接续时按实际线和 manifest 查规范，任务树只改变成
   const exec: ExecFn = async (_, args, options) => ({
     code: 0, stderr: "", stdout: args[0] === "status" && options?.cwd === backend ? " M api.ts\n" : "",
   });
-  const state = () => renderState(ws, exec, process.cwd(), { readOnly: true });
+  const state = () => renderState(ws, exec, process.cwd());
   const text = await state();
   expect(text).toContain("Active task: .nonllis/tasks/lines/hy/sample");
   expect(text).toContain("Customer line: hy");
@@ -153,6 +214,10 @@ it("未定线接续时按实际线和 manifest 查规范，任务树只改变成
   expect(tree).toContain("backend=" + join(root, "trees/wt/backend"));
   expect(tree).not.toContain("main checkout fallback");
   expect(tree).not.toContain("trees/wt/frontend");
+  const solo = await renderState(ws, exec, process.cwd(), { delegation: "off" });
+  expect(solo).toContain("Customer line: hy");
+  expect(solo).toContain("Code paths: backend=" + join(root, "trees/wt/backend"));
+  expect(solo).not.toContain("Dispatch paths:");
   task(dir, { worktree_path: "../bad" });
   expect(await state()).not.toContain("Active task:");
   task(dir, { line: "other" });
@@ -174,7 +239,7 @@ it("子集任务树只派发和查询参与建树的仓，缺失时不回退到�
   const state = () => renderState(ws, async (_, args, options) => {
     queried.add(options!.cwd!);
     return { code: 0, stderr: "", stdout: args[0] === "status" ? " M api.ts\n" : "" };
-  }, process.cwd(), { readOnly: true });
+  }, process.cwd());
   const missing = await state();
   expect(missing).toContain("Missing task worktree checkout for backend");
   expect(missing).not.toMatch(/^(Dispatch paths|Code root):/m);

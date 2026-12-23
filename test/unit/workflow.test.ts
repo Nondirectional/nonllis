@@ -163,7 +163,7 @@ describe("默认工作流的实际注入", () => {
   it("PRD 按范围授权，工作提交可拆合，归档保留任务归属", () => {
     expect(blocks.get("planning")).toContain("local commits within scope");
     const progress = blocks.get("in_progress")!;
-    expect(progress).toContain("split by logical change");
+    expect(text).toContain("split independently reversible changes");
     expect(progress).toContain("Task: <name>");
     expect(progress).toContain("approval for scope changes");
     expect(text).not.toMatch(/commit_plan|confirmCommits|commits=|work commit count/);
@@ -171,14 +171,15 @@ describe("默认工作流的实际注入", () => {
 
   it("单项调研无需建任务，规划只派只读调研，获批后可下放单项实现", () => {
     expect(text).toMatch(/With an active task,.*Active task:.*PRD/);
-    expect(blocks.get("no_task")).toMatch(/simple questions directly.*No task creation needed.*On only:.*even one lookup.*researcher.*total cost/i);
-    expect(blocks.get("no_task")).toContain("Use only the requested output format. Omit extra commentary.");
+    expect(blocks.get("no_task")).toMatch(/No active task.*Answer directly.*On only:.*even one lookup.*researcher.*total cost/i);
+    expect(blocks.get("no_task")).toContain("Answer directly in requested format.");
     expect(blocks.get("planning")).toMatch(/total cost.*even one investigation.*read-only .researcher/);
     expect(blocks.get("in_progress")).toMatch(/total cost.*even one approved implementation or test.*worker/);
   });
 
   it("规划只读，执行按档位评审，修复与复验交回实现者", () => {
-    expect(blocks.get("planning")).toMatch(/read-only .*researcher.*planner.*oracle/);
+    expect(blocks.get("planning")).toMatch(/No product edits.*Load nonllis-brainstorm.*read-only .*researcher/);
+    expect(text).toMatch(/researcher.*planner.*oracle/);
     const progress = blocks.get("in_progress")!;
     expect(progress).toMatch(/trivial.*no design or independent review/);
     expect(progress).toMatch(/normal.*≥2 top-level directories.*invariants.*public interfaces.*300.*test coverage/);
@@ -209,8 +210,8 @@ describe("默认工作流的实际注入", () => {
   it("常驻 in_progress 块只保留 close 概要，详细评审字段留在 finish 技能", () => {
     const progress = blocks.get("in_progress")!;
     expect(progress).toContain('`nonllis_task` `action: "close"`');
-    expect(progress).toContain("see /nonllis-finish");
-    expect(progress).toContain("manual recovery only");
+    expect(progress).toContain("/nonllis-finish for");
+    expect(text).toContain("manual recovery");
     expect(progress).not.toContain('outcome: "passed"');
     expect(progress).not.toContain("review.commits");
     expect(progress).not.toContain("review.source");
@@ -221,7 +222,7 @@ it("单模型内置状态块覆盖三个阶段，保留审批、切片和验证�
   const blocks = parseWorkflowBlocks(readFileSync(join(process.cwd(), "workflow-solo.md"), "utf8"));
   expect([...blocks.keys()]).toEqual(["no_task", "planning", "in_progress", "review_pending"]);
   expect([...blocks.values()].join("")).not.toMatch(/acp_|reviewer|delegate|dispatch/);
-  expect(blocks.get("no_task")).toContain("Use only the requested output format. Omit extra commentary.");
+  expect(blocks.get("no_task")).toContain("Answer directly in requested format.");
   expect(blocks.get("no_task")).toContain("限单仓单层、至多两文件，不改契约和核心不变量");
   expect(blocks.get("no_task")).toContain("For other edits, call nonllis_task create first");
   expect(blocks.get("no_task")).not.toContain("For new edits, call nonllis_task create first");
@@ -230,7 +231,7 @@ it("单模型内置状态块覆盖三个阶段，保留审批、切片和验证�
   expect(blocks.get("in_progress")).toMatch(/every tier.*review every diff line.*full checks.*retest.*journal/);
   expect(blocks.get("in_progress")).toContain("Task: <name>");
   expect(blocks.get("in_progress")).toContain('`nonllis_task` `action: "close"`');
-  expect(blocks.get("in_progress")).toContain("see `/nonllis-finish`");
+  expect(blocks.get("in_progress")).toContain("/nonllis-finish for");
   expect(blocks.get("in_progress")).not.toContain('outcome: "passed"');
   expect(blocks.get("in_progress")).not.toContain("review.source");
 });

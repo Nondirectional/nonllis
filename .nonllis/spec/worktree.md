@@ -43,7 +43,7 @@ max-lines: 160
 - Codex 使用 `cx-` 加线程 ID 的完整 SHA-256 小写十六进制摘要，pi 沿用原键。镜像指向其他会话持有的任务时，两个宿主都按无任务处理，须显式指定名称接管。无持有者的旧镜像保持兼容。见 [Codex CLI](./codex-cli.md)。
 - `task: null` 是**墓碑**：本会话已清空，禁止再回退到镜像（否则 `finish` 后会继承别的会话刚写的任务）。
 - `archive` 清掉指向该任务的会话文件与镜像，保留其他客户线仍有同名活动目录的会话文件。`finish` 只清本会话。
-- Codex Hook 的只读快照不会写墓碑或删除镜像。失效指针清理由工作区校验通过的工具调用处理。
+- Pi 与 Codex 渲染快照时不写墓碑或删除镜像。用 `readActiveTask(ws, { readOnly: true })`，直接调用 `readActiveTask(ws)` 可能写盘。失效指针清理由工作区校验通过的工具调用处理。
 - 边界：worktree 会话的 stale 清理会往 `<repoRoot>/.nonllis/RUNTIME/` 写自己的墓碑（只写自己的 key，不改别人的）——这是「仓库级 RUNTIME + 会话级分片」的预期行为，不是越界写主 checkout 的工作树。
 
 ## 任务根 vs 代码根
@@ -75,7 +75,7 @@ pi 的会话 cwd 在构造时定死、没有 setter（`newSession` / `fork` 也�
 | 主仓会话持有 worktree 任务（`up` 后常态） | 指针 `checkout` 指向 worktree，注入 `Task: (in worktree <rel>)` + `Code root: <绝对路径>`；`start` 幂等返回也带 `Code root:` |
 | polyrepo task.json 带 `worktree_path` | 注入 `Code root: <id>=<纪律根>/<worktree_path>/<path>, …`；绝对路径 / 含 `..` → 不出本行 |
 | 同一任务已被别的会话持有 | 收养成功 + `Note: also active in session <key8>` |
-| 指针目标目录在两个 checkout 都找不到 | 判 stale，清本会话指针，注入 `Stale pointer cleared`；若该任务被别的会话认领，只注入 `Stale pointer ignored: …`、不动共享镜像 |
+| 指针目标目录在两个 checkout 都找不到 | 判 stale，注入 `Stale pointer ignored` 并提示编辑前核实。只读时保留会话文件与共享镜像 |
 | 注入里的任务目录在别的 checkout | `Task:` 行追加 `(in worktree <rel>)`；在主 checkout 则写 `(in the main checkout)` |
 | 主工作树不可解析（非 git / prune / bare） | 降级单根，注入不出 `Checkout:` worktree 标记，守卫不触发 |
 | 裸仓（bare + linked worktree） | 无主工作树 → 同样降级单根（否则收口指令指向一个没有工作树的路径） |

@@ -265,7 +265,7 @@ export interface ActiveTask {
 
 /**
  * 读本会话 active 指针并处理 stale：目录在本 checkout 与指针记录的 checkout 都找不到
- * → 清掉本会话指针并返回 stale=true（design.md §9：视为 no_task，注入 "Stale pointer cleared"）。
+ * → 返回 stale=true。仅显式操作可清本会话指针，状态注入只读（design.md §9）。
  *
  * worktree 支持：任务目录可能只存在于 worktree（指针由那边的会话写入），因此先看本 checkout，
  * 再看指针记录的 checkout——不能因为「主仓里没有这个目录」就把别人的活任务当成 stale。
@@ -926,7 +926,7 @@ function startNextLine(
     const workflow = resolveWorkflow(ws.checkoutRoot, packageRoot, ["in_progress"], delegation === "off");
     const local = join(ws.checkoutRoot, ".nonllis", "workflow.local.md");
     const files = workflow.local === null ? workflow.file : `${workflow.file} and ${local}`;
-    if (workflow.missing.length) {
+    if (!workflow.blocks.get("in_progress")?.trim()) {
       return `${next} and follow the project workflow in ${files}. [nonllis-warning] Resolve the missing in_progress block first. Do not bypass its approval gates. ${defer}`;
     }
     if (workflow.source === "project" || workflow.local !== null) {

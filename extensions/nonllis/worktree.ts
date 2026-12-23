@@ -1067,7 +1067,7 @@ async function actionDown(
   removeWorktreeState(ws.repoRoot, name);
 
   // 本会话指针若正指向被拆掉的 worktree（up 后直接 down force 放弃任务）→ 清掉，
-  // 否则下一轮注入会出 "Stale pointer cleared"、status 报 pointer target missing 的噪音。
+  // 否则下一轮注入会出 "Stale pointer ignored"、status 报 pointer target missing 的噪音。
   const own = readOwnPointer(ws);
   if (
     own !== null &&

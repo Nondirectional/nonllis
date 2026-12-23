@@ -56,24 +56,21 @@ Answer questions and investigate without a task. Verify explicit handoffs first.
 - Implementers run lint/typecheck/tests. Send one brief with boundary, changed files, commands, results and gaps to the independent `reviewer`. Verify the evidence and resolve only gaps. Reuse approval only for unchanged scope, diff, dependencies and evidence. After changes, implementers retest and resubmit for fresh independent review. Missing, failed or cancelled reviews stay pending and block commits. For self-check, the main session reviews every diff line and records the conclusion in the journal.
 
 [workflow-state:no_task]
-No active task.
-Answer simple questions directly. No task creation needed. On only: For read-only work, delegate even one lookup to `researcher` when it saves total cost.
-For an explicit handoff, verify the named task and PRD before start. 仅无任务、项目允许且明确低风险的小改可免建任务、审批、归档和日志。限单仓单层、至多两文件，不改契约和核心不变量，不触发大改。先读规范，逐行自检并全量验证，提交须另获授权。存疑或超界先停，保留并说明改动，建任务获批再继续。禁止拆单。 For other edits, call nonllis_task create first, load nonllis-brainstorm and write prd.md. Use only the requested output format. Omit extra commentary.
+No active task. Answer directly in requested format. On only: delegate even one lookup to `researcher` when it saves total cost.
+Verify named task and PRD before handoff start. 仅无任务、项目允许的明确低风险小改免任务、审批、归档和日志。限单仓单层、至多两文件，不改契约和核心不变量，不触发大改。先读规范，逐行自检并全量验证，提交须另获授权。存疑或超界先停，保留并说明改动，建任务获批再继续。禁止拆单。 For other edits, call nonllis_task create first, load nonllis-brainstorm.
 [/workflow-state:no_task]
 
 [workflow-state:planning]
-Planning only. Main session writes task artifacts. No product edits. Use nonllis-brainstorm for open questions and save reports in research/. On only: When it saves total cost, delegate even one investigation to read-only `researcher` via acp_delegate. Use `planner` for steps or `oracle` for trade-offs as needed.
-`trivial`: PRD Goal, Requirements and Acceptance Criteria only. Otherwise add design.md for a new interface, data structure change or trade-off across ≥3 modules. For `large`, slice ## Plan into ≤45-minute units with verification commands.
-Show the PRD and get approval before nonllis_task start. Approval covers necessary local commits within scope.
+Planning only. Main writes task artifacts only. No product edits. Load nonllis-brainstorm before planning. Stop if unavailable. On only: When it saves total cost, delegate even one investigation to read-only `researcher` via acp_delegate.
+Show PRD and get approval before nonllis_task start. Approval covers local commits within scope.
 [/workflow-state:planning]
 
 [workflow-state:in_progress]
-Implementation allowed. Main session owns lifecycle and git writes. Load nonllis-before-dev first, then nonllis-check. Only raise tiers.
-Implementers run lint/typecheck/tests. On only: When it saves total cost, delegate even one approved implementation or test to `worker` via acp_delegate.
-Self-check: review every diff line and new file, run full checks, fix defects and journal the conclusion.
+Implementation allowed. Main owns lifecycle/git. Load nonllis-before-dev before edits, nonllis-check for checks/review. Stop if unavailable. Only raise tiers. Get approval for scope changes.
+Run full checks. Self-check every diff line and new file unless independent review required. On only: When it saves total cost, delegate even one approved implementation or test to `worker` via acp_delegate.
 - `trivial`: no design or independent review.
-- `normal` (default if Tier is missing): require independent read-only `reviewer` for ≥2 top-level directories, invariants, new public interfaces/tool signatures, diff > 300 lines or no added test coverage. Otherwise self-check as above.
+- `normal` (default): require independent read-only `reviewer` for ≥2 top-level directories, invariants, new public interfaces/tool signatures, diff > 300 lines or no added test coverage.
 - `large`: verify each ≤45-minute Plan slice. Always require independent read-only `reviewer`.
-Send scope, files, check results and gaps once. Reviewers report only. Implementers fix, retest and resubmit for fresh review. Missing, failed or cancelled reviews stay pending and block commits.
-Squash `wip:` before merge. Never amend or push. After checks pass, run nonllis-update-spec. Include task files in one work commit by default, split by logical change or add fixes as needed. Use `Task: <name>` in each body. Get approval for scope changes. Use absolute code roots. If asked to defer, stop before commit, archive and journal. Otherwise merge worktrees in main (nonllis_worktree merge or git merge --no-ff). Check clean task paths and full work OIDs (%H). Run `nonllis_task` `action: "close"` once in main with name, summary, tests and review (see /nonllis-finish). Separate archive and journal for manual recovery only.
+Implementers fix, retest and resubmit. Missing, failed, cancelled or stale required reviews stay pending and block commits and close-out.
+Load nonllis-update-spec before commit, /nonllis-finish for `nonllis_task` `action: "close"` once in main after merge. Use `Task: <name>` in each work commit. Squash `wip:` before merge or archive. Never amend or push. If asked to defer, stop before commit, archive and journal.
 [/workflow-state:in_progress]

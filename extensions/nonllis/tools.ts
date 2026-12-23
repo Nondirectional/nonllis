@@ -68,29 +68,29 @@ export const lineParameters = Type.Object({
 export const taskParameters = Type.Object({
   action: stringEnum(["create", "start", "finish", "archive", "close", "list", "current", "status"] as const),
   summary: Type.Optional(Type.String({ description: "close: one sentence" })),
-  tests: Type.Optional(Type.Array(Type.String({ description: "Command + verified pass, e.g. npm test passed" }))),
+  tests: Type.Optional(Type.Array(Type.String({ description: "Command + verified pass" }))),
   decisions: Type.Optional(Type.Array(Type.String())),
   next: Type.Optional(Type.Array(Type.String())),
   review: Type.Optional(Type.Object({
     kind: stringEnum(["self", "independent"] as const),
     outcome: Type.Literal("passed"),
-    source: Type.Optional(Type.String({ description: "Independent review thread or report" })),
-    conclusion: Type.String({ description: "Reviewed scope and explicit passing result" }),
-    commits: Type.Array(Type.String({ description: "Full reviewed work OID (%H), including task files" })),
+    source: Type.Optional(Type.String({ description: "Independent thread/report" })),
+    conclusion: Type.String({ description: "Scope + explicit pass" }),
+    commits: Type.Array(Type.String({ description: "Full work OID (%H), include task commits" })),
   })),
-  line: Type.Optional(Type.String({ description: "create only, task-local line" })),
+  line: Type.Optional(Type.String({ description: "create: task line" })),
   title: Type.Optional(Type.String({ description: "Required to create" })),
   name: Type.Optional(
-    Type.String({ description: "Task dir, required for close" }),
+    Type.String({ description: "Task dir (close required)" }),
   ),
   slug: Type.Optional(
-    Type.String({ description: "create 不含日期，MM-DD- 前缀由工具自动加。默认取 title" }),
+    Type.String({ description: "不含日期，MM-DD- 自动加。默认 title" }),
   ),
   parent: Type.Optional(Type.String({ description: "create parent dir" })),
   tier: Type.Optional(
     Type.Union(
       [Type.Literal("trivial"), Type.Literal("normal"), Type.Literal("large")],
-      { description: "create/start: raise only. Explicit trivial. Default PRD Tier > design.md (large) > normal." },
+      { description: "Raise only. Explicit trivial. PRD Tier > design.md (large) > normal." },
     ),
   ),
 });
@@ -99,17 +99,17 @@ export const taskParameters = Type.Object({
 export const journalParameters = Type.Object({
   title: Type.String(),
   summary: Type.String({ description: "One sentence" }),
-  commits: Type.Optional(Type.String({ description: "Verified OIDs, comma-separated. Omit for planning." })),
+  commits: Type.Optional(Type.String({ description: "Verified OIDs (CSV), omit for planning." })),
   decisions: Type.Optional(Type.Array(Type.String())),
   tests: Type.Optional(Type.Array(Type.String())),
   next: Type.Optional(Type.Array(Type.String())),
-  task: Type.Optional(Type.String({ description: "Task dir, default active or title" })),
+  task: Type.Optional(Type.String({ description: "Default active or title" })),
 });
 
 /** `nonllis_worktree` 的参数 schema。 */
 export const worktreeParameters = Type.Object({
   action: stringEnum(["up", "merge", "down", "status"] as const),
-  task: Type.Optional(Type.String({ description: "Task dir, default active" })),
+  task: Type.Optional(Type.String({ description: "Default active task" })),
   slug: Type.Optional(Type.String({ description: "Default task without MM-DD-" })),
   base: Type.Optional(Type.String({ description: "up: default main checkout branch" })),
   force: Type.Optional(Type.Boolean({ description: "Confirm first. up clears stale dir. down may delete dirty/active trees, unregistered dirs and unmerged branches." })),
@@ -136,29 +136,29 @@ export interface ToolDefinition {
 export const toolDefinitions: ToolDefinition[] = [
   {
     name: "nonllis_init",
-    description: "Initialize .nonllis/ and AGENTS.md. Preserves existing files. Active next turn.",
+    description: "Init .nonllis/ and AGENTS.md without overwrite. Active next turn.",
     inputSchema: initParameters,
   },
   {
     name: "nonllis_line",
-    description: "List/select/clear customer lines and show code roots. To set NONLLIS_LINE=sf, call use with line sf and continue immediately.",
+    description: "Customer lines and roots. use sets the session line immediately.",
     inputSchema: lineParameters,
   },
   {
     name: "nonllis_task",
-    description: "create formal task. start after approval or to adopt. close in main once after committing work + task files. " +
-      "Required: name, summary, tests[], review {kind, outcome:'passed', conclusion, commits:[all full work OIDs], source if independent}. " +
-      "Archives, journals and commits close-out. finish clears pointer. archive only moves task.",
+    description: "start after PRD approval or to adopt. After work + task commits, close in main once " +
+      "with name, summary, tests[], review (all work OIDs, source if independent). " +
+      "Commits archive + journal. Manual recovery: finish clears pointer, archive moves task.",
     inputSchema: taskParameters,
   },
   {
     name: "nonllis_journal",
-    description: "Journal after archive or by explicit request only. Updates index. Invalid OIDs rejected.",
+    description: "Journal + index after archive or by explicit request only.",
     inputSchema: journalParameters,
   },
   {
     name: "nonllis_worktree",
-    description: "status anywhere. Main checkout only for up, merge, down. Single repo moves task on up. Polyrepo keeps task and pointer, merges each member into its line checkout.",
+    description: "status anywhere. Main checkout only otherwise. up moves task except in polyrepo. Polyrepo merges members into line checkouts.",
     inputSchema: worktreeParameters,
   },
 ];

@@ -17,12 +17,13 @@ function closedSchema(schema: object): Tool["inputSchema"] {
 }
 
 const tools: Tool[] = toolDefinitions.map(({ name, description, inputSchema }) => ({
-  name, description: name === "nonllis_init" ? "Initialize nonllis in this Codex working directory. Existing files are preserved. Pass repos and optional lines for polyrepo." : description,
+  name, description: name === "nonllis_init" ? "Init here without overwrite. Polyrepo: repos, optional lines." : description,
   inputSchema: closedSchema(inputSchema),
 }));
 
 export function createServer(host: Host) {
   const server = new Server({ name: "nonllis", version: "0.2.4" }, { capabilities: { tools: {} } });
+  // 列表请求可能先于线程绑定。静态暴露恢复入口，每次调用再验证当前轮次。
   server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools }));
   server.setRequestHandler(CallToolRequestSchema, async ({ params }, { signal }) => {
     try {
