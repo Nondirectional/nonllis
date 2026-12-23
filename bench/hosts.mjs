@@ -1,0 +1,227 @@
+import { cpSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { createInterface } from 'node:readline';
+import { pi, root, write } from './box.mjs';
+import { codexDispatch } from '../codex/guidance.ts';
+import { roleNames } from '../delegate/models.mjs';
+
+const url = 'http://127.0.0.1:38471/v1';
+const json = JSON.stringify;
+function codex(box, { model, w, d }) {
+  const {
+    setup,
+    home,
+    cwd,
+    env: { CODEX_HOME: dir },
+  } = box;
+  write(
+    join(dir, 'config.toml'),
+    `analytics.enabled = false
+${d && !w ? 'developer_instructions = ' + json(codexDispatch) : ''}
+check_for_update_on_startup = false
+approval_policy = "never"
+sandbox_mode = "danger-full-access"
+projects.${json(cwd)}.trust_level = "trusted"
+model_provider = "bench"
+model = ${json(model)}
+model_reasoning_effort = "low"
+agents.enabled = ${d}
+model_context_window = 128000
+[model_providers.bench]
+name = "Benchmark"
+base_url = "${url}"
+wire_api = "responses"
+request_max_retries = 0
+stream_max_retries = 0
+`,
+  );
+  if (d) {
+    write(
+      join(dir, 'acp-delegate.json'),
+      json(Object.fromEntries(roleNames.map((role) => [role, { model, model_reasoning_effort: 'low' }]))),
+    );
+    setup(process.execPath, join(root, 'codex/delegate/cli.mjs'), 'install');
+  }
+  if (w) {
+    const market = join(home, 'market');
+    cpSync(join(root, 'dist/codex'), market, { recursive: true });
+    const config = join(market, 'plugins/nonllis/.mcp.json');
+    const transport = JSON.parse(readFileSync(config, 'utf8'));
+    transport.mcpServers.nonllis.default_tools_approval_mode = 'approve';
+    writeFileSync(config, json(transport));
+    setup('codex', 'plugin', 'marketplace', 'add', market);
+    setup('codex', 'plugin', 'add', 'nonllis@nonllis-local');
+  }
+  return (msg, thread) => [
+    'codex',
+    'exec',
+    ...(thread ? ['resume'] : ['-s', 'danger-full-access']),
+    '--json',
+    '--skip-git-repo-check',
+    ...(w ? ['--dangerously-bypass-hook-trust'] : []),
+    ...(thread ? [thread] : []),
+    msg,
+  ];
+}
+function piArgs(box, { model, w, d }) {
+  const dir = box.env.PI_CODING_AGENT_DIR;
+  write(
+    join(dir, 'models.json'),
+    json({
+      providers: {
+        bench: {
+          baseUrl: url,
+          api: 'openai-completions',
+          apiKey: 'fixture',
+          models: [
+            {
+              id: model,
+              reasoning: true,
+              contextWindow: 128000,
+              maxTokens: 8192,
+              compat: { supportsUsageInStreaming: true, supportsReasoningEffort: true },
+            },
+          ],
+        },
+      },
+    }),
+  );
+  write(join(dir, 'settings.json'), json({ retry: { enabled: false }, defaultThinkingLevel: 'low' }));
+  if (d)
+    for (const role of roleNames) {
+      write(
+        join(dir, 'agents', role + '.md'),
+        `---
+name: ${role}
+description: ${role}
+model: bench/${model}
+thinking: low
+---
+<!-- nonllis:use-builtin -->
+`,
+      );
+    }
+  const args = [
+    process.execPath,
+    pi,
+    '--mode',
+    'rpc',
+    '--no-session',
+    '--model',
+    'bench/' + model,
+    '--thinking',
+    'low',
+    '-ne',
+  ];
+  if (w) args.push('-e', join(root, 'extensions/nonllis/index.ts'), '--skill', join(root, 'skills'));
+  if (d) args.push('-e', join(root, 'extensions/delegate/index.ts'));
+  return () => args;
+}
+export function prepare(box, job, files, task) {
+  const { cwd, env, setup } = box;
+  const git = (...args) => setup('git', ...args);
+  git('init', '-q', '-b', 'main');
+  git('config', 'user.name', 'Fixture');
+  git('config', 'user.email', 'fixture@example.invalid');
+  for (const [path, data] of Object.entries(files)) write(join(cwd, path), data);
+  if (job.w) {
+    setup(process.execPath, join(root, 'dist/cli.mjs'), 'init');
+    if (!job.d)
+      write(
+        join(job.host === 'pi' ? env.PI_CODING_AGENT_DIR : env.CODEX_HOME, 'nonllis-delegate.disabled'),
+        'nonllis delegate off\n',
+      );
+    if (task) {
+      const dir = join(cwd, '.nonllis/tasks', task.name);
+      write(
+        join(dir, 'task.json'),
+        json({
+          name: task.name,
+          title: job.task,
+          status: 'in_progress',
+          created_at: '2026-01-01',
+          completed_at: null,
+          branch: 'main',
+          parent: null,
+          notes: '',
+          tier: 'normal',
+          tier_base: 'normal',
+        }),
+      );
+      write(join(dir, 'prd.md'), task.prd);
+    }
+  }
+  git('add', '.');
+  git('commit', '-qm', 'fixture');
+  return job.host === 'pi' ? piArgs(box, job) : codex(box, job);
+}
+
+// A Pi RPC session persists across approval turns. Codex resumes its own thread.
+export function session(box, host, args, signal, debug = false, onTool) {
+  let child, thread, finished;
+  function stop() {
+    if (child?.pid) {
+      try {
+        process.kill(-child.pid, 'SIGKILL');
+      } catch {}
+    }
+  }
+  signal.addEventListener('abort', stop);
+  function start(msg) {
+    child = box.launch(host, args(msg, thread));
+    child.stdin.on('error', () => {});
+    child.stderr.on('data', (b) => {
+      if (debug) process.stderr.write(b);
+    });
+    const lines = createInterface({ input: child.stdout });
+    let failed = false,
+      answer = '';
+    child.on('error', () => finished?.reject(Error('host-spawn')));
+    child.on('close', (code) => {
+      child = null;
+      if (host === 'codex' && !code && !failed && answer) finished?.resolve(answer);
+      else finished?.reject(Error('host-exit'));
+    });
+    lines.on('line', (line) => {
+      let e;
+      try {
+        e = JSON.parse(line);
+      } catch {
+        return;
+      }
+      if (debug)
+        console.error(
+          e.type,
+          e.item?.type === 'error' ? e.item.message : e.item?.type ?? '',
+          e.error?.message ?? e.message?.errorMessage ?? '',
+        );
+      if (host === 'pi') onTool?.(e);
+      if (e.type === 'thread.started') thread = e.thread_id;
+      if (e.type === 'item.completed' && e.item.type === 'agent_message') answer = e.item.text;
+      if (e.type === 'turn.failed') failed = true;
+      if (e.type === 'message_end' && e.message.role === 'assistant') {
+        failed = e.message.stopReason === 'error';
+        answer = e.message.content
+          .filter((c) => c.type === 'text')
+          .map((c) => c.text)
+          .join('');
+      }
+      if (e.type === 'response' && e.success === false) finished?.reject(Error('rpc-rejected'));
+      if (e.type === 'agent_settled') {
+        if (failed || !answer) finished?.reject(Error('host-exit'));
+        else finished?.resolve(answer);
+        answer = '';
+      }
+    });
+  }
+  function turn(msg) {
+    signal.throwIfAborted();
+    return new Promise((resolve, reject) => {
+      finished = { resolve, reject };
+      if (!child) start(msg);
+      if (host === 'pi') child.stdin.write(json({ type: 'prompt', message: msg }) + '\n');
+      else child.stdin.end();
+    });
+  }
+  return { turn, stop };
+}

@@ -1,0 +1,142 @@
+const FIELDS = ['input', 'cached', 'output', 'reasoning'];
+
+function count(value) {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null;
+}
+
+function parseUsage(raw, api) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const inputDetails = api === 'responses' ? raw.input_tokens_details : raw.prompt_tokens_details;
+  const outputDetails = api === 'responses' ? raw.output_tokens_details : raw.completion_tokens_details;
+  const input = count(api === 'responses' ? raw.input_tokens : raw.prompt_tokens);
+  const output = count(api === 'responses' ? raw.output_tokens : raw.completion_tokens);
+  return {
+    input,
+    cached: count(inputDetails?.cached_tokens),
+    output,
+    reasoning: count(outputDetails?.reasoning_tokens),
+    complete: input !== null && output !== null,
+  };
+}
+
+function parsePrices(prices) {
+  if (!prices || typeof prices !== 'object' || typeof prices.version !== 'string' || !prices.version.trim())
+    return null;
+  const input = count(prices.input);
+  const output = count(prices.output);
+  const cached = prices.cached === undefined ? null : count(prices.cached);
+  if (input === null || output === null || (prices.cached !== undefined && cached === null)) return null;
+  return { input, output, cached };
+}
+
+function estimateUsd(counts, rates) {
+  if (!rates || !counts || counts.input === null || counts.output === null) return null;
+  if (rates.cached === null) {
+    return (counts.input * rates.input + counts.output * rates.output) / 1_000_000;
+  }
+  if (counts.cached === null || counts.cached > counts.input) return null;
+  const uncached = counts.input - counts.cached;
+  return (uncached * rates.input + counts.cached * rates.cached + counts.output * rates.output) / 1_000_000;
+}
+
+function estimateKnownUsd(records, rates) {
+  return records.reduce((sum, record) => {
+    const estimate = record.conflict ? null : estimateUsd(record.counts, rates);
+    return sum === null || estimate === null ? null : sum + estimate;
+  }, 0);
+}
+
+function aggregate(records, rates, free) {
+  const known = {};
+  const values = {};
+  for (const field of FIELDS) {
+    const present = records
+      .map((record) => record.counts?.[field])
+      .filter((value) => value !== null && value !== undefined);
+    known[field] = present.length ? present.reduce((sum, value) => sum + value, 0) : null;
+    values[field] = records.every(
+      (record) => record.counts?.[field] !== null && record.counts?.[field] !== undefined,
+    )
+      ? known[field]
+      : null;
+  }
+  const complete = records.every((record) => !record.conflict && record.counts?.complete);
+  values.total = complete ? values.input + values.output : null;
+  values.requests = records.length;
+  values.complete = complete;
+  values.actualUsd = free ? 0 : null;
+  values.estimatedUsd = complete ? estimateKnownUsd(records, rates) : null;
+  if (!values.complete) {
+    values.known = {
+      input: known.input ?? null,
+      cached: known.cached ?? null,
+      output: known.output ?? null,
+      reasoning: known.reasoning ?? null,
+      total: known.input !== null && known.output !== null ? known.input + known.output : null,
+    };
+  }
+  return values;
+}
+
+/**
+ * 按本地请求 ID 归并主子线程的最终累计 usage，统一 Responses / Chat 口径并计价。
+ * 缓存 token 是输入的子集，推理 token 是输出的子集；缺失字段保留 null，不补零。
+ */
+export function meter(events, { free = false, prices = null } = {}) {
+  if (!Array.isArray(events)) throw new TypeError('meter: events must be an array');
+  const rates = parsePrices(prices);
+  const requests = new Map();
+  let malformed = 0;
+
+  for (const event of events) {
+    if (
+      !event ||
+      typeof event !== 'object' ||
+      Array.isArray(event) ||
+      typeof event.id !== 'string' ||
+      event.id === '' ||
+      (event.api !== 'responses' && event.api !== 'chat')
+    ) {
+      malformed += 1;
+      continue;
+    }
+    const role = typeof event.role === 'string' ? event.role : '';
+    let record = requests.get(event.id);
+    if (!record) {
+      record = { api: event.api, role, counts: null, conflict: false };
+      requests.set(event.id, record);
+    } else if (record.api !== event.api || record.role !== role) {
+      record.conflict = true;
+    }
+    const counts = parseUsage(event.usage, event.api);
+    if (counts) record.counts = counts;
+  }
+
+  const records = [...requests.values()];
+  const byRole = Object.create(null);
+  for (const record of records) {
+    (byRole[record.role] ??= []).push(record);
+  }
+  const breakdown = {};
+  for (const [role, roleRecords] of Object.entries(byRole)) {
+    breakdown[role] = aggregate(roleRecords, rates, free);
+  }
+
+  if (records.length === 0) {
+    return {
+      input: 0,
+      cached: 0,
+      output: 0,
+      reasoning: 0,
+      total: 0,
+      requests: 0,
+      complete: malformed === 0,
+      actualUsd: free ? 0 : null,
+      estimatedUsd: rates && malformed === 0 ? 0 : null,
+      byRole: breakdown,
+    };
+  }
+  const result = aggregate(records, rates, free);
+  if (malformed > 0) result.complete = false;
+  return { ...result, byRole: breakdown };
+}

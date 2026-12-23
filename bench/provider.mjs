@@ -1,0 +1,263 @@
+import { createServer } from 'node:http';
+import { once } from 'node:events';
+import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { roleNames } from '../delegate/models.mjs';
+
+const signature = roleNames.map((role) => [
+  role,
+  readFileSync(new URL('../agents/' + role + '.md', import.meta.url), 'utf8')
+    .split('---\n')[2]
+    .trim()
+    .split('\n')[0],
+]);
+const json = JSON.stringify;
+
+function scenario(api, spawn, text) {
+  const id = randomUUID();
+  if (api === 'chat') {
+    const delta = spawn
+      ? {
+          tool_calls: [
+            {
+              index: 0,
+              id,
+              type: 'function',
+              function: {
+                name: 'acp_delegate',
+                arguments: json({ agent: 'researcher', task: 'Briefly reply OK', async: false }),
+              },
+            },
+          ],
+        }
+      : { content: text };
+    return (
+      'data: ' +
+      json({
+        id,
+        object: 'chat.completion.chunk',
+        choices: [
+          { index: 0, delta: { role: 'assistant', ...delta }, finish_reason: spawn ? 'tool_calls' : 'stop' },
+        ],
+        usage: { prompt_tokens: 20, completion_tokens: 5 },
+      }) +
+      '\n\ndata: [DONE]\n\n'
+    );
+  }
+  const item = spawn
+    ? {
+        type: 'function_call',
+        namespace: 'multi_agent_v1',
+        name: 'spawn_agent',
+        call_id: 'call_' + id,
+        arguments: json({ agent_type: 'acp_researcher', fork_context: false, message: 'Reply OK' }),
+        id: 'fc_' + id,
+        status: 'completed',
+      }
+    : {
+        type: 'message',
+        role: 'assistant',
+        status: 'completed',
+        id: 'msg_' + id,
+        content: [{ type: 'output_text', text }],
+      };
+  const response = { id: 'resp_' + id, object: 'response' };
+  return [
+    { type: 'response.created', response: { ...response, status: 'in_progress', output: [] } },
+    { type: 'response.output_item.done', output_index: 0, item },
+    {
+      type: 'response.completed',
+      response: {
+        ...response,
+        status: 'completed',
+        output: [item],
+        usage: { input_tokens: 20, output_tokens: 5, total_tokens: 25 },
+      },
+    },
+  ]
+    .map((e) => 'event: ' + e.type + '\ndata: ' + json(e) + '\n\n')
+    .join('');
+}
+
+export function inspect(body) {
+  const context = json([
+    body.instructions,
+    ...(body.messages ?? body.input).filter((m) => ['system', 'developer'].includes(m.role)),
+  ]);
+  const tools = (body.tools ?? []).map((t) => t.name ?? t.function?.name);
+  const role = signature.find(([, s]) => context.includes(s))?.[0] ?? 'main';
+  return {
+    role,
+    workflow: tools.includes('nonllis_task') || tools.includes('mcp__nonllis'),
+    state: /Status: (no_task|planning|in_progress)/.test(context),
+    agents: tools.includes('multi_agent_v1') || tools.includes('acp_delegate'),
+    guidance: context.includes('主会话调度'),
+    effort: body.reasoning_effort ?? body.reasoning?.effort ?? null,
+  };
+}
+// Pi resumes an existing transcript under a new runId. Its first request already
+// contains prior tool results, so the transcript shape is not a launch signal.
+export function piRuns(dispatch) {
+  const calls = new Map(),
+    runs = new Map(),
+    provisional = [];
+  const normalize = (value) => (typeof value === 'string' ? value.trim().toLowerCase() : undefined);
+  function launched(role) {
+    dispatch.roles.push(roleNames.includes(role) ? role : 'unknown');
+    dispatch.started++;
+  }
+  return (e) => {
+    if (e.type === 'child_request') {
+      const role = normalize(e.role);
+      // A sync tool returns its runId only on completion. Match the delegated
+      // task in memory, never persist it. Identical pending calls prove only
+      // one launch until distinct runIds arrive, in either completion order.
+      const candidates = [...calls.entries()]
+        .filter(([, c]) => c.sync && c.role === role && (e.task === undefined || c.task === e.task))
+        .map(([id]) => id);
+      if (!candidates.length || provisional.some((ids) => candidates.some((id) => ids.has(id)))) return;
+      provisional.push(new Set(candidates));
+      launched(role);
+      return;
+    }
+    if (e.toolName !== 'acp_delegate') return;
+    const id = e.toolCallId;
+    if (e.type === 'tool_execution_start') {
+      const previous = runs.get(e.args?.resumeFrom);
+      calls.set(id, {
+        role: normalize(e.args?.agent) ?? previous?.role,
+        task: (typeof e.args?.task === 'string' && e.args.task.trim()) || previous?.task,
+        sync: e.args?.async === false,
+      });
+      return;
+    }
+    if (e.type !== 'tool_execution_end') return;
+    const args = calls.get(id);
+    calls.delete(id);
+    const d = e.result?.details;
+    if (!d?.runId || runs.has(d.runId) || e.isError) return;
+    const role = normalize(d.agent) ?? args?.role;
+    runs.set(d.runId, { role, task: args?.task });
+    const linked = provisional.findIndex((ids) => ids.has(id));
+    if (linked >= 0) provisional.splice(linked, 1);
+    else launched(role);
+  };
+}
+
+function observePiChild(messages, role, onTool) {
+  const content = messages.findLast((m) => m.role === 'user')?.content;
+  const text = Array.isArray(content) ? content.map((part) => part.text ?? '').join('') : content;
+  const marker = '</acp-delegate-task>';
+  const end = typeof text === 'string' ? text.indexOf(marker) : -1;
+  if (end < 0 || !text.slice(0, end).includes('直接作为结果返回给主会话')) return;
+  onTool({ type: 'child_request', role, task: text.slice(end + marker.length).trim() });
+}
+export async function provider(socket, job, signal) {
+  const events = [],
+    dispatch = { attempted: 0, started: 0, failed: 0, roles: [] };
+  const state = { events, dispatch, phase: 'execute', actions: [], observed: null, fault: null };
+  state.onTool = piRuns(dispatch);
+  const abort = new AbortController();
+  const active = AbortSignal.any([signal, abort.signal]);
+  const server = createServer(async (req, res) => {
+    try {
+      const api = job.host === 'pi' ? 'chat' : 'responses';
+      const path = api === 'chat' ? '/v1/chat/completions' : '/v1/responses';
+      if (req.method !== 'POST' || req.url !== path) throw Error('unsupported-route');
+      let buf = '';
+      req.setEncoding('utf8');
+      for await (const chunk of req) {
+        buf += chunk;
+        if (buf.length > 8e6) throw Error('request-size');
+      }
+      const body = JSON.parse(buf);
+      if (body.model !== job.model) throw Error('wrong-model');
+      const obs = inspect(body);
+      const child = obs.role !== 'main';
+      if (job.debug) console.error(job.host, job.group, obs);
+      if (!state.observed) state.observed = obs;
+      if (child && (!job.d || obs.state || obs.guidance || obs.agents)) throw Error('child-leak');
+      if (
+        !child &&
+        (obs.workflow !== job.w || obs.agents !== job.d || obs.guidance !== job.d || obs.state !== job.w)
+      )
+        throw Error('arm-mismatch');
+      if (obs.effort !== 'low') throw Error('wrong-effort');
+      if (events.length >= job.limit) throw Error('request-limit');
+      const event = { api, id: randomUUID(), role: obs.role, phase: state.phase, usage: null };
+      events.push(event);
+      if (api === 'chat' && child) observePiChild(body.messages, obs.role, state.onTool);
+      if (
+        api === 'responses' &&
+        child &&
+        !(body.messages ?? body.input).some(
+          (m) => m.role === 'assistant' || m.role === 'tool' || m.type === 'function_call_output',
+        )
+      ) {
+        dispatch.roles.push(obs.role);
+        dispatch.started++;
+      }
+      state.progress?.();
+      let raw;
+      if (job.kind === 'offline') {
+        if (!child && events.length > 1 && job.d && !dispatch.started) {
+          // Keep the parent alive while the native host starts the child.
+          for (let i = 0; i < 100 && !dispatch.started; i++) await new Promise((r) => setTimeout(r, 50));
+        }
+        raw = scenario(api, job.d && events.length === 1, state.phase === 'plan' ? 'READY' : 'OK');
+      } else {
+        const upstream = await fetch(job.endpoint + path, {
+          method: 'POST',
+          signal: active,
+          redirect: 'error',
+          headers: {
+            'content-type': 'application/json',
+            ...(process.env.BENCH_KEY ? { authorization: 'Bearer ' + process.env.BENCH_KEY } : {}),
+          },
+          body: json(body),
+        });
+        if (!upstream.ok) throw Error('upstream-' + upstream.status);
+        raw = await upstream.text();
+      }
+      const calls = new Map();
+      for (const line of raw.split('\n')) {
+        if (!line.startsWith('data:') || line.slice(5).trim() === '[DONE]') continue;
+        const packet = JSON.parse(line.slice(5));
+        const output = packet.response ?? packet;
+        if (output.model && output.model !== job.model) throw Error('response-model');
+        if (output.usage) event.usage = output.usage;
+        if (packet.type === 'response.output_item.done' && packet.item.type === 'function_call')
+          calls.set(packet.item.call_id, packet.item.name);
+        for (const c of packet.choices?.[0]?.delta?.tool_calls ?? [])
+          if (c.function?.name) calls.set(c.index, c.function.name);
+      }
+      for (const name of calls.values()) {
+        if (name === 'spawn_agent' || name === 'acp_delegate') dispatch.attempted++;
+        if (/^nonllis_(task|journal|init)$/.test(name)) state.actions.push(name);
+      }
+      state.progress?.();
+      if (job.debug) console.error([...calls.values()], event.usage?.total_tokens);
+      res.writeHead(200, { 'content-type': 'text/event-stream' });
+      res.end(raw);
+    } catch (e) {
+      state.fault ??=
+        /^(unsupported-route|wrong-model|child-leak|arm-mismatch|wrong-effort|request-limit|upstream-\d+|response-model)$/.test(
+          e.message,
+        )
+          ? e.message
+          : 'provider-error';
+      if (job.debug) console.error(state.fault);
+      res.writeHead(400);
+      res.end('benchmark request rejected');
+    }
+  });
+  server.listen(socket);
+  await once(server, 'listening');
+  state.close = () => {
+    abort.abort();
+    server.closeAllConnections();
+    server.close();
+    dispatch.failed = Math.max(0, dispatch.attempted - dispatch.started);
+  };
+  return state;
+}

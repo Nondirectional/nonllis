@@ -1,0 +1,570 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+const GROUPS = ['00', '01', '10', '11'];
+const VALID_STATUS = new Set(['pass', 'fail', 'timeout']);
+const LAYER_KEYS = ['host', 'mode', 'task', 'configHash', 'revision', 'buildHash', 'model'];
+const METRICS = [
+  { key: 'passRate', label: '通过率', unit: 'pp', higher: true },
+  { key: 'wallMs', label: '耗时中位数(ms)', unit: 'ms', higher: false },
+  { key: 'tokens', label: '每成功任务 Token', unit: 'tok', higher: false },
+  { key: 'actualUsd', label: '每成功任务实付(USD)', unit: 'USD', higher: false },
+  { key: 'estimatedUsd', label: '每成功任务估算(USD)', unit: 'USD', higher: false },
+  { key: 'interactions', label: '交互中位数', unit: '次', higher: false },
+];
+const COMPARE_METRICS = METRICS.filter((item) => ['passRate', 'tokens', 'wallMs'].includes(item.key));
+
+const isNum = (value) => typeof value === 'number' && Number.isFinite(value);
+const cell = (value) =>
+  String(value ?? '?')
+    .replaceAll('|', '\\|')
+    .replaceAll('\n', ' ');
+const fmt = (value) => {
+  if (value === null || value === undefined) return '未知';
+  if (typeof value === 'number')
+    return Number.isInteger(value)
+      ? String(value)
+      : Math.abs(value) < 0.01
+      ? String(Number(value.toPrecision(4)))
+      : value.toFixed(2);
+  return String(value);
+};
+const fmtSigned = (value, unit = '') => {
+  if (value === null || value === undefined) return '未知';
+  return `${value > 0 ? '+' : ''}${fmt(value)}${unit}`;
+};
+const layerOf = (row) => LAYER_KEYS.map((key) => cell(row[key])).join('|');
+
+const configKeyOf = (row) =>
+  LAYER_KEYS.filter((key) => !['revision', 'buildHash'].includes(key))
+    .map((key) => cell(row[key]))
+    .join('|');
+const pairKeyOf = (row) => [configKeyOf(row), cell(row.round), cell(row.seed)].join('|');
+
+const sampleKeyOf = (row) => [layerOf(row), cell(row.round), cell(row.seed), cell(row.group)].join('|');
+
+function median(values) {
+  if (!values.length) return null;
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+}
+
+function usableRows(rows) {
+  return (rows ?? []).filter(
+    (row) => row && typeof row === 'object' && row.kind === 'live' && VALID_STATUS.has(row.status),
+  );
+}
+
+function summarize(rows) {
+  const n = rows.length;
+  const passes = rows.filter((row) => row.status === 'pass').length;
+  const caused = rows.filter((row) => isNum(row.usage?.total) && row.usage.complete !== false);
+  const causedTokens = caused.reduce((sum, row) => sum + row.usage.total, 0);
+  const actual = rows.filter((row) => isNum(row.usage?.actualUsd));
+  const estimated = rows.filter((row) => isNum(row.usage?.estimatedUsd));
+  const actualCost = actual.reduce((sum, row) => sum + row.usage.actualUsd, 0);
+  const estimatedCost = estimated.reduce((sum, row) => sum + row.usage.estimatedUsd, 0);
+  const dispatched = rows.filter((row) => (row.dispatch?.started ?? 0) > 0).length;
+  const sumDispatch = (key) =>
+    rows.reduce((sum, row) => sum + (isNum(row.dispatch?.[key]) ? row.dispatch[key] : 0), 0);
+  const reasons = new Map();
+  for (const row of rows) {
+    if (row.status === 'pass') continue;
+    const reason = row.reason || row.status;
+    reasons.set(reason, (reasons.get(reason) ?? 0) + 1);
+  }
+  const cached = rows.filter((row) => isNum(row.usage?.cached));
+  const reasoning = rows.filter((row) => isNum(row.usage?.reasoning));
+  const perSuccess = (value, count) => (passes > 0 && count === n ? value / passes : null);
+  return {
+    n,
+    passes,
+    fails: rows.filter((row) => row.status === 'fail').length,
+    timeouts: rows.filter((row) => row.status === 'timeout').length,
+    passRate: n ? (passes / n) * 100 : null,
+    wallMs: median(rows.map((row) => row.wallMs).filter(isNum)),
+    tokens: passes ? perSuccess(causedTokens, caused.length) : null,
+    totalTokens: rows.reduce((sum, row) => sum + (isNum(row.usage?.total) ? row.usage.total : 0), 0),
+    causedTokens,
+    tokensComplete: caused.length === n,
+    actualUsd: passes ? perSuccess(actualCost, actual.length) : null,
+    estimatedUsd: passes ? perSuccess(estimatedCost, estimated.length) : null,
+    actualCost: actual.length === n ? actualCost : null,
+    estimatedCost: estimated.length === n ? estimatedCost : null,
+    priceComplete: actual.length === n && estimated.length === n,
+    priceKnown: actual.length > 0 || estimated.length > 0,
+    interactions: median(rows.map((row) => row.interactions).filter(isNum)),
+    waitMs: median(rows.map((row) => row.waitMs).filter(isNum)),
+    simulatedWait: rows.some((row) => isNum(row.waitMs) && row.waitMs > 0),
+    cached: cached.length === n ? cached.reduce((sum, row) => sum + row.usage.cached, 0) : null,
+    reasoning: reasoning.length === n ? reasoning.reduce((sum, row) => sum + row.usage.reasoning, 0) : null,
+    inputComplete: rows.every((row) => isNum(row.usage?.input)),
+    outputComplete: rows.every((row) => isNum(row.usage?.output)),
+    requests: rows.every((row) => isNum(row.usage?.requests))
+      ? rows.reduce((sum, row) => sum + row.usage.requests, 0)
+      : null,
+    dispatchRate: n ? (dispatched / n) * 100 : null,
+    attempts: sumDispatch('attempted'),
+    started: sumDispatch('started'),
+    failed: sumDispatch('failed'),
+    roles: [
+      ...new Set(rows.flatMap((row) => (Array.isArray(row.dispatch?.roles) ? row.dispatch.roles : []))),
+    ].sort(),
+    reasons: [...reasons].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])),
+  };
+}
+
+function emptyGroups() {
+  return Object.fromEntries(GROUPS.map((group) => [group, []]));
+}
+
+function groupSummaries(rows) {
+  const byGroup = emptyGroups();
+  for (const row of rows) byGroup[row.group]?.push(row);
+  return Object.fromEntries(GROUPS.map((group) => [group, summarize(byGroup[group])]));
+}
+
+function delta(summary, base, key) {
+  const value = summary?.[key];
+  const reference = base?.[key];
+  return isNum(value) && isNum(reference) ? value - reference : null;
+}
+
+function interaction(summaries, key) {
+  const values = GROUPS.map((group) => summaries[group]?.[key]);
+  return values.every(isNum) ? values[3] - values[2] - values[1] + values[0] : null;
+}
+
+function groupTable(summaries) {
+  const head =
+    '| 组 | 样本 | 通过 | 失败/超时 | 通过率 | 耗时中位数 | 每成功Token | 每成功实付 | 每成功估算 | 交互中位数 | 派发率 | 派发 尝试/启动/失败 | 角色 |';
+  const lines = [head, '|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|---|'];
+  for (const group of GROUPS) {
+    const sum = summaries[group];
+    const cells = sum
+      ? [
+          sum.n,
+          sum.passes,
+          `${sum.fails}/${sum.timeouts}`,
+          fmt(sum.passRate),
+          fmt(sum.wallMs),
+          fmt(sum.tokens),
+          fmt(sum.actualUsd),
+          fmt(sum.estimatedUsd),
+          fmt(sum.interactions),
+          fmt(sum.dispatchRate),
+          `${sum.attempts}/${sum.started}/${sum.failed}`,
+          sum.roles.map(cell).join(', ') || '—',
+        ]
+      : Array(12).fill('—');
+    lines.push(`| ${group} | ${cells.join(' | ')} |`);
+  }
+  return lines;
+}
+
+function summaryTable(summaries) {
+  const lines = [
+    '| 指标 | 00 | 01 | 10 | 11 | W(10−00) | W(11−01) | D(01−00) | D(11−10) | 交互 |',
+    '|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|',
+  ];
+  for (const metric of METRICS) {
+    const cells = GROUPS.map((group) => fmt(summaries[group]?.[metric.key]));
+    const diffs = [
+      delta(summaries['10'], summaries['00'], metric.key),
+      delta(summaries['11'], summaries['01'], metric.key),
+      delta(summaries['01'], summaries['00'], metric.key),
+      delta(summaries['11'], summaries['10'], metric.key),
+      interaction(summaries, metric.key),
+    ].map((value) => fmtSigned(value, metric.unit));
+    lines.push(`| ${metric.label} | ${cells.join(' | ')} | ${diffs.join(' | ')} |`);
+  }
+  return lines;
+}
+
+function resourceLines(summaries) {
+  const priced = GROUPS.some(
+    (group) => summaries[group]?.actualCost > 0 || summaries[group]?.estimatedCost > 0,
+  );
+  const lines = [];
+  for (const group of GROUPS) {
+    const sum = summaries[group];
+    if (!sum || !sum.n) continue;
+    const issues = [];
+    if (!sum.tokensComplete) issues.push('Token 不完整');
+    if (!sum.priceComplete) issues.push(sum.priceKnown ? '部分价格未知' : '未知价格');
+    if (!sum.inputComplete || !sum.outputComplete) issues.push('输入/输出明细缺失');
+    if (sum.cached === null) issues.push('缓存明细缺失');
+    if (sum.reasoning === null) issues.push('推理明细缺失');
+    if (sum.requests === null) issues.push('请求数缺失');
+    const parts = [
+      `- ${group}：总 Token ${fmt(sum.totalTokens)}（有效 ${fmt(sum.causedTokens)}），缓存 ${fmt(
+        sum.cached,
+      )}，推理 ${fmt(sum.reasoning)}，请求 ${fmt(sum.requests)}，等待中位数 ${fmt(sum.waitMs)} ms${
+        sum.simulatedWait ? '（含模拟交互等待）' : ''
+      }`,
+    ];
+    if (priced) parts.push(`实付 ${fmt(sum.actualCost)} USD，估算 ${fmt(sum.estimatedCost)} USD`);
+    else if (sum.actualCost === 0 && sum.estimatedCost === null) parts.push('调用费为 0，未提供估算价表');
+    if (issues.length) parts.push(`数据缺口：${issues.join('、')}`);
+    if (sum.reasons.length)
+      parts.push(`失败原因：${sum.reasons.map(([reason, count]) => `${cell(reason)}×${count}`).join('、')}`);
+    lines.push(parts.join('；'));
+  }
+  return lines;
+}
+
+function perAttemptLines(rows) {
+  if (!rows.length) return ['_无有效样本_'];
+  const priced = rows.some(
+    (row) =>
+      (isNum(row.usage?.actualUsd) && row.usage.actualUsd !== 0) ||
+      (isNum(row.usage?.estimatedUsd) && row.usage.estimatedUsd !== 0),
+  );
+  const head = [
+    '| 分层 | 轮次/种子 | 组 | attemptId | 状态 | 原因 | 墙钟(ms) | 等待(ms) | 交互 | 总Token | 缓存 | 输出 | 推理 |',
+  ];
+  const align = ['|---|---|---|---|---|---|---:|---:|---:|---:|---:|---:|---:|'];
+  if (priced) {
+    head[0] += ' 实际USD | 估算USD |';
+    align[0] += '---:|---:|';
+  }
+  head[0] += ' 完整 | 派发 尝试/启动/失败 | 角色 |';
+  align[0] += '---|---|---|';
+  const lines = [...head, ...align];
+  const sorted = [...rows].sort(
+    (a, b) =>
+      sampleKeyOf(a).localeCompare(sampleKeyOf(b)) ||
+      String(a.attemptId ?? '').localeCompare(String(b.attemptId ?? '')),
+  );
+  for (const row of sorted) {
+    const usage = row.usage ?? {};
+    const dispatch = row.dispatch ?? {};
+    const cells = [
+      cell(layerOf(row)),
+      `${cell(row.round)}/${cell(row.seed)}`,
+      cell(row.group),
+      cell(row.attemptId),
+      cell(row.status),
+      cell(row.reason || '—'),
+      fmt(row.wallMs),
+      fmt(row.waitMs),
+      fmt(row.interactions),
+      fmt(usage.total),
+      fmt(usage.cached),
+      fmt(usage.output),
+      fmt(usage.reasoning),
+    ];
+    if (priced) cells.push(fmt(usage.actualUsd), fmt(usage.estimatedUsd));
+    cells.push(
+      usage.complete === false ? '否' : '是',
+      `${fmt(dispatch.attempted)}/${fmt(dispatch.started)}/${fmt(dispatch.failed)}`,
+      Array.isArray(dispatch.roles) && dispatch.roles.length ? dispatch.roles.map(cell).join(', ') : '—',
+    );
+    lines.push(`| ${cells.join(' | ')} |`);
+  }
+  return lines;
+}
+
+function pairTable(pairs) {
+  const lines = [
+    '### 完整可比区组配对',
+    '',
+    '| 配对 | 指标 | 00 | 01 | 10 | 11 | W(10−00) | W(11−01) | D(01−00) | D(11−10) | 交互 |',
+    '|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|',
+  ];
+  for (const pair of pairs) {
+    const sums = groupSummaries(pair.rows);
+    lines.push(
+      `| ${cell(pair.key)} | 样本数 | ${GROUPS.map((group) => sums[group].n).join(
+        ' | ',
+      )} | — | — | — | — | — |`,
+    );
+    for (const metric of METRICS) {
+      const cells = GROUPS.map((group) => fmt(sums[group][metric.key]));
+      const diffs = [
+        delta(sums['10'], sums['00'], metric.key),
+        delta(sums['11'], sums['01'], metric.key),
+        delta(sums['01'], sums['00'], metric.key),
+        delta(sums['11'], sums['10'], metric.key),
+        interaction(sums, metric.key),
+      ].map((value) => fmtSigned(value, metric.unit));
+      lines.push(`|  | ${metric.label} | ${cells.join(' | ')} | ${diffs.join(' | ')} |`);
+    }
+  }
+  return lines;
+}
+
+function baselineSection(rows, baselineRows) {
+  const lines = ['## 跨版本复测', ''];
+  const versionOf = (rowsOfKey) =>
+    [...new Set(rowsOfKey.map((row) => `${row.revision ?? '?'}/${row.buildHash ?? '?'}`))].sort().join('、');
+  const indexByKey = (input) => {
+    const map = new Map();
+    for (const row of input) {
+      const key = pairKeyOf(row);
+      if (!map.has(key)) map.set(key, []);
+      map.get(key).push(row);
+    }
+    return map;
+  };
+  const currentByKey = indexByKey(rows);
+  const baseByKey = indexByKey(baselineRows);
+  const currentKeys = new Set(currentByKey.keys());
+  const baseKeys = new Set(baseByKey.keys());
+  const common = [...currentKeys].filter((key) => baseKeys.has(key));
+  const missingCurrent = [...baseKeys].filter((key) => !currentKeys.has(key));
+  const missingBase = [...currentKeys].filter((key) => !baseKeys.has(key));
+  lines.push(
+    `- 跨版本配对键（configHash+host+mode+task+round+seed，允许 revision/buildHash 变化）：共同 ${common.length}，仅当前 ${missingBase.length}，仅基线 ${missingCurrent.length}。`,
+  );
+  if (missingCurrent.length)
+    lines.push(`- 基线有而当前缺失：${missingCurrent.sort().join('、')}；不计算差值。`);
+  if (missingBase.length) lines.push(`- 当前有而基线缺失：${missingBase.sort().join('、')}；不计算差值。`);
+  if (!common.length) {
+    lines.push('- 无相同 configHash 的共同配对，不计算跨版本差值。');
+    return lines;
+  }
+  lines.push(
+    '',
+    '| 配对 | 当前版本 | 基线版本 | 组 | 当前通过率 | 基线通过率 | Δ通过率 | 当前耗时中位数 | 基线耗时中位数 | Δ耗时 | 当前每成功Token | 基线每成功Token | ΔToken | 判定 |',
+    '|---|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|',
+  );
+  const regressions = [];
+  let compared = 0;
+  const relative = [
+    '',
+    '### 各组相对 00 的跨版本变化',
+    '',
+    '| 配对 | 组 | 指标 | 当前减 00 | 基线减 00 | 两版差值变化 |',
+    '|---|---|---|---:|---:|---:|',
+  ];
+
+  for (const key of common.sort()) {
+    const currentRows = currentByKey.get(key);
+    const baseRows = baseByKey.get(key);
+    if ([currentRows, baseRows].some((rs) => new Set(rs.map(layerOf)).size > 1)) {
+      regressions.push(`- ${key} 含多个版本，跳过不明确的比较。`);
+      continue;
+    }
+    const currentSums = groupSummaries(currentRows);
+    const baseSums = groupSummaries(baseRows);
+    const missing = GROUPS.filter((group) => !currentSums[group].n || !baseSums[group].n);
+    if (!missing.length) compared++;
+    const versions = `${cell(versionOf(currentRows))} → ${cell(versionOf(baseRows))}`;
+    for (const group of GROUPS) {
+      const cur = currentSums[group];
+      const base = baseSums[group];
+      if (!cur.n && !base.n) continue;
+      const flags = [];
+      if (missing.length) flags.push('缺组 ' + missing.join('、') + '，不可比');
+      for (const metric of missing.length ? [] : COMPARE_METRICS) {
+        const value = delta(cur, base, metric.key);
+        if (group !== '00') {
+          const now = delta(cur, currentSums['00'], metric.key);
+          const prior = delta(base, baseSums['00'], metric.key);
+          const change = now === null || prior === null ? '不可比' : fmtSigned(now - prior, metric.unit);
+          relative.push(
+            `| ${cell(key)} | ${group} | ${metric.label} | ${fmtSigned(now, metric.unit)} | ${fmtSigned(
+              prior,
+              metric.unit,
+            )} | ${change} |`,
+          );
+        }
+        if (value === null) continue;
+        const undesirable = metric.higher ? value < 0 : value > 0;
+        if (undesirable)
+          flags.push(
+            `${metric.key === 'passRate' ? '通过率' : metric.key === 'tokens' ? 'Token' : '耗时'}退化`,
+          );
+      }
+      if (!missing.length && flags.length)
+        regressions.push(`- ${versions} ${key} 组 ${group}：${flags.join('、')}`);
+      const cells = COMPARE_METRICS.flatMap((metric) => [
+        fmt(cur[metric.key]),
+        fmt(base[metric.key]),
+        missing.length ? '不可比' : fmtSigned(delta(cur, base, metric.key), metric.unit),
+      ]);
+      lines.push(
+        `| ${cell(key)} | ${versions.split(' → ')[0]} | ${versions.split(' → ')[1]} | ${group} | ${cells.join(
+          ' | ',
+        )} | ${flags.join('、') || '—'} |`,
+      );
+    }
+  }
+  lines.push(...relative, '', '### 退化定位');
+  lines.push(
+    ...(regressions.length
+      ? regressions
+      : [compared ? '- 未发现通过率、Token 或耗时退化。' : '- 没有四组齐全的跨版本配对。']),
+  );
+  return lines;
+}
+
+export function report(rows, baseline = []) {
+  for (const row of [...rows, ...baseline]) {
+    if (row?.schemaVersion !== 1 || !GROUPS.includes(row.group)) throw Error('Unsupported benchmark row');
+  }
+  const live = usableRows(rows);
+  const baseLive = usableRows(baseline);
+  const excluded = (rows ?? []).filter((row) => row && row.kind === 'live' && !VALID_STATUS.has(row.status));
+  const offlineCount = (rows ?? []).filter((row) => row?.kind === 'offline').length;
+  const layers = new Map();
+  const pairMap = new Map();
+  for (const row of live) {
+    const layer = layerOf(row);
+    if (!layers.has(layer)) layers.set(layer, []);
+    layers.get(layer).push(row);
+    const key = pairKeyOf(row);
+    if (!pairMap.has(key)) pairMap.set(key, new Map());
+    const byVersion = pairMap.get(key);
+    const version = row.revision + '/' + row.buildHash;
+    if (!byVersion.has(version)) byVersion.set(version, []);
+    byVersion.get(version).push(row);
+  }
+  const headlines = [
+    '# 工作流与派发基准报告',
+    '',
+    '- 数据口径：仅统计 kind=live 且状态为 pass/fail/timeout 的尝试；失败、超时及派发失败后的接管保留成本。离线自测不进入基线。',
+    `- 有效尝试 ${live.length} 条，分层 ${layers.size} 个，配对键 ${pairMap.size} 个；同一分层内汇总多轮，不跨宿主、模式、题目、配置或版本做因果差值。`,
+    '- 每成功任务 Token 为有效尝试总 Token 除以成功数；实付与估算分列，已知零调用费可同时为 0，缺失价格或子用量标未知/不完整。',
+  ];
+  if (offlineCount) headlines.push(`- 已排除离线自测 ${offlineCount} 条。`);
+  if (excluded.length)
+    headlines.push(
+      `- 已排除无效状态 ${excluded.length} 条：${excluded
+        .map((row) => `${cell(row.status)}(${cell(row.reason || '无原因')})`)
+        .join('、')}。`,
+    );
+  const completePairs = [];
+  const incompletePairs = [];
+  const mixedPairs = [];
+  for (const [key, byVersion] of pairMap) {
+    for (const [version, pairRows] of byVersion) {
+      const groupsInPair = new Set(pairRows.map((row) => row.group));
+      const missing = GROUPS.filter((group) => !groupsInPair.has(group));
+      if (missing.length) incompletePairs.push({ key: `${key} @ ${version}`, missing });
+      else completePairs.push({ key: `${key} @ ${version}`, rows: pairRows });
+    }
+    if (byVersion.size > 1) mixedPairs.push({ key });
+  }
+  const matched = new Set(completePairs.flatMap((pair) => pair.rows));
+  const lines = [...headlines];
+  for (const [layer, layerRows] of [...layers].sort((a, b) => a[0].localeCompare(b[0]))) {
+    const sums = groupSummaries(layerRows);
+    lines.push(
+      '',
+      `## 分层：${layer}`,
+      '',
+      `样本 ${layerRows.length} 条`,
+      '',
+      ...groupTable(sums),
+      '',
+      ...(layerRows.some((row) => matched.has(row))
+        ? [
+            '以下差值只使用四组齐全的同题同轮样本。',
+            '',
+            ...summaryTable(groupSummaries(layerRows.filter((row) => matched.has(row)))),
+          ]
+        : []),
+      '',
+    );
+    const resources = resourceLines(sums);
+    if (layerRows.some((r) => r.phases?.length)) {
+      lines.push(
+        '### 阶段与角色',
+        '',
+        '| 组 | 轮次 | 阶段 | 毫秒 | 总 Token | 角色用量 |',
+        '|---|---:|---|---:|---:|---|',
+      );
+      for (const row of layerRows)
+        for (const p of row.phases ?? []) {
+          const roles = Object.entries(p.usage?.byRole ?? {}).map(([r, u]) => cell(r) + ' ' + fmt(u.total));
+          lines.push(
+            `| ${row.group} | ${row.round} | ${cell(p.phase)} | ${p.wallMs} | ${fmt(
+              p.usage?.total,
+            )} | ${roles.join('，')} |`,
+          );
+        }
+    }
+    if (resources.length) lines.push('', '### 用量与成本明细', '', ...resources);
+  }
+  lines.push(
+    '',
+    ...(completePairs.length
+      ? pairTable(completePairs)
+      : ['### 完整可比区组配对', '', '_无四组齐全的配对。_']),
+  );
+  if (incompletePairs.length) {
+    lines.push('', '### 不可比或缺组提示', '');
+    for (const pair of incompletePairs)
+      lines.push(`- ${cell(pair.key)}：缺组 ${pair.missing.join('、')}，不做配对差值。`);
+  }
+  if (mixedPairs.length) {
+    lines.push('', '### 同层版本混合提示', '');
+    for (const pair of mixedPairs)
+      lines.push(`- ${pair.key}：同一区组含不同 revision/buildHash，不作为完整区组，不做差值。`);
+  }
+  const trace = live.filter((r) => r.task === 'trace');
+  if (trace.length) {
+    lines.push('', '## 只读任务流程核对', '', '业务得分与流程合规分别统计。');
+    for (const row of trace)
+      lines.push(
+        `- ${row.host} ${row.group} 第 ${row.round} 轮，任务状态${
+          row.workflow?.readOnlyTaskChange === true
+            ? '有变化，违规'
+            : row.workflow?.readOnlyTaskChange === false
+            ? '无变化'
+            : '未采集'
+        }。`,
+      );
+  }
+  lines.push('', '## 单次运行明细', '', ...perAttemptLines(live));
+  if (baseLive.length) lines.push('', ...baselineSection(live, baseLive));
+  return `${lines.join('\n')}\n`;
+}
+
+function parseArgs(args) {
+  let runDir = null;
+  let baseline = null;
+  for (let index = 0; index < args.length; index += 1) {
+    const arg = args[index];
+    if (arg === '--baseline') {
+      baseline = args[++index];
+      if (!baseline) throw new Error('--baseline 需要目录参数');
+    } else if (arg.startsWith('--')) {
+      throw new Error(`未知参数：${arg}`);
+    } else if (!runDir) {
+      runDir = arg;
+    } else {
+      throw new Error(`多余参数：${arg}`);
+    }
+  }
+  if (!runDir) throw new Error('用法：node bench/report.mjs <run-dir> [--baseline <run-dir>]');
+  return { runDir, baseline };
+}
+
+function readJsonl(dir) {
+  const text = readFileSync(join(dir, 'results.jsonl'), 'utf8');
+  return text
+    .split(/\r?\n/)
+    .filter((line) => line.trim())
+    .map((line, index) => {
+      try {
+        return JSON.parse(line);
+      } catch (error) {
+        throw new Error(`${join(dir, 'results.jsonl')}:${index + 1} JSON 解析失败：${error.message}`);
+      }
+    });
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  try {
+    const { runDir, baseline } = parseArgs(process.argv.slice(2));
+    process.stdout.write(report(readJsonl(runDir), baseline ? readJsonl(baseline) : []));
+  } catch (error) {
+    process.stderr.write(`${error.message}\n`);
+    process.exitCode = 1;
+  }
+}
