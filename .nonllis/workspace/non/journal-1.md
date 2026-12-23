@@ -1536,3 +1536,38 @@ Pi 与 Codex 支持在项目根目录直接建线任务和切换会话默认线�
 ### Next Steps
 
 - 优先独立测量功能题的可选 worker 派发与主会话重复交接，以及保留完整审批证据下的收尾历史压缩。
+
+
+## Session 39: 自动收尾与小改免任务
+<!-- nonllis:session 39 -->
+
+**Date**: 2026-12-23
+**Task**: 12-23-auto-close-taskless-edits
+**Branch**: `main`
+
+### Summary
+
+正式任务由主会话在工作提交与按需合入后调用一次 close，完成可恢复的归档、日志与收尾提交。符合条件的低风险小改可按规范直接交付。
+
+### Decisions
+
+- 小改仅限无活动任务、项目允许、单仓单层、至多两个文件且无契约和核心不变量改动。超界转正式审批，提交须另行授权。保留自定义规则，未迁移旧项目或修改本机安装。
+- 主会话核对真实评审和验证，工具绑定完整工作 OID、客户线和预期文件状态。基准协议 4 以调用、回执及提交产物核实收尾。按 PRD 本任务沿用启动时的分步收尾流程。
+- 多轮独立只读评审通过。修复临时线中断恢复、临时文件独占、流式工具名与调用 ID 复用、未知提前状态、校验与复核否定计数误判后复验。基准复审 Halley 01a2a2dc-5c59-7e12-8936-da3beeed2723 通过，核心恢复由 Mencius 01a2a2d8-ff74-7040-8a54-933d6576e94a 核验，最终证据复审 James 01a2a2e3-38eb-78c3-a843-6d3f49d86265 通过，对测试和评审两个字段核验 252 例，未留阻断。
+- dispatch: worker=6(~19m) reviewer=8(~17m)（各阶段含并行的约计墙钟时间。4 个 worker 完成，工作流和基准 2 个线程由主会话接手并完成，8 个独立只读评审均有结论，首轮及后续发现均已修复复验并通过独立复审，无缺失或取消的必需评审。）
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `c7093a5f8a4e1ae83e39648cbf1371142d13e726` | feat: 自动收尾正式任务并允许低风险小改免建任务 |
+
+### Testing
+
+- [OK] npm run typecheck、npm run build、npm test 52 个文件 877/877、git diff --check 与 git diff --cached --check 通过。项目无独立 lint 脚本。
+- [OK] npm run test:codex -- install、npm run test:codex、npm run test:pi（348 自检及真实宿主）、npm run test:install、npm run test:delegate 通过。Pi 与 Codex CLI 各在隔离仓库调用 1 次 close 完成收尾。
+- [OK] node --test bench/test/*.test.mjs 98/98、node bench/run.mjs --offline --matrix --out 临时目录 16/16 通过。使用本地模拟服务，未跑计费模型。
+
+### Status
+
+[OK] **Completed**
