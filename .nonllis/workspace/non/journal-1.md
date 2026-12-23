@@ -1571,3 +1571,45 @@ Pi 与 Codex 支持在项目根目录直接建线任务和切换会话默认线�
 ### Status
 
 [OK] **Completed**
+
+
+## Session 40: 定位并减少 close 重试与派发、评审的重复开销
+<!-- nonllis:session 40 -->
+
+**Date**: 2026-12-23
+**Task**: 12-23-close-dispatch-efficiency
+**Branch**: `main`
+
+### Summary
+
+完善两端收尾预检与交接提示，按次核对回执并完成两题四组配对。两版严格交付均为 8/8，Pi 工作流两组均一次收尾。
+
+### Decisions
+
+- independent review (acp_reviewer Schrodinger 01a2a340-fe09-7082-835a-7221fcf402d1, Epicurus 01a2a343-60ca-7c81-9c0b-ebcdc5cbe3bf, Hilbert 01a2a33e-3d87-7cb3-914e-ecff863607e2): 独立评审核对双端收尾、派发交接、基准回执和真实复测报告，修正分类与证据校验后复验及独立复审通过。
+- 两版用同一冻结采集器。候选合计请求 121 → 99，Token 降 31.4%，估价降 18.6%，实付未知。Codex 四组合计 Token 升 19.3%。双开流程仅能确认评审启动，结论未知。每格一次，不作普遍推断。
+- 复审修正输出乱序、复用 ID、异常与前置拒绝分类、报告证据一致性。收尾改为逐仓任务筛选、单笔 OID 查询。冻结后的提示和采集修订只做离线复验，配置指纹已隔离。
+- 只读调研 Raman、Hubble 各 1 次，详见任务 research/baseline.md。沿用评审门槛。未升级插件，未推送。
+- dispatch: worker=3（并行及原线程补充，约 21:51–22:07）。报告、派发、宿主分别为 Fermat 01a2a32b-e6f2-7660-81bf-a6104d098a85，Franklin 01a2a32b-e724-7e10-9e25-f35ae2e55ab3，Kuhn 01a2a32c-bbda-70b2-b8d1-46cb3f87ba2d。
+- dispatch: reviewer=7（含复审，约 21:58–22:18）。初审和阶段复审 Feynman 01a2a331-ed4c-74f0-8f02-8253a65c4d21，Carson 01a2a338-93c0-77d2-8f5e-22d56858cc16，Maxwell 01a2a33b-3393-7173-a42e-ff9939795a83，Einstein 01a2a33e-16d3-72f2-acef-79f3fdf79ee3，Hilbert 01a2a33e-3d87-7cb3-914e-ecff863607e2。主会话逐行自检、核实修复与全部校验通过。
+- 报告 bench/close-dispatch-results.md，本机复算包 dist/bench/efficiency-1223/evidence.zip。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `807384fec711b8c7a3a741fe867fbbfaf2e681bb` | feat: 精简收尾与评审交接，按次核对 close 回执 |
+
+### Testing
+
+- [OK] npm run build 与 npm run typecheck 通过
+- [OK] npm test 全部 902 项通过
+- [OK] node --test bench/test/*.test.mjs 全部 122 项通过
+- [OK] node bench/run.mjs --offline --matrix 全部 16 组通过
+- [OK] npm run test:codex、npm run test:codex -- install、npm run test:delegate、npm run test:pi、npm run test:install 全部通过
+- [OK] 两版真实对照 16 个样本，逐项复算并生成配对报告通过
+- [OK] 临时仓库任务归属及合入查询和 git diff --check 通过
+
+### Status
+
+[OK] **Completed**

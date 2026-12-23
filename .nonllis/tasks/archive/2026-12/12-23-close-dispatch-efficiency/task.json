@@ -1,9 +1,9 @@
 {
   "name": "12-23-close-dispatch-efficiency",
   "title": "定位并减少 close 重试与派发、评审的重复开销",
-  "status": "in_progress",
+  "status": "completed",
   "created_at": "2026-12-23",
-  "completed_at": null,
+  "completed_at": "2026-12-23",
   "branch": "main",
   "parent": null,
   "notes": "",
