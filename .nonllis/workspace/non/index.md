@@ -8,7 +8,7 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-1.md`
-- **Total Sessions**: 42
+- **Total Sessions**: 43
 - **Last Active**: 2026-12-24
 <!-- @@@/auto:current-status -->
 
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-1.md` | ~1697 | Active |
+| `journal-1.md` | ~1733 | Active |
 <!-- @@@/auto:active-documents -->
 
 ---
@@ -29,6 +29,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 43 | 2026-12-24 | P2 精简普通任务的 PRD 和 Journal | `4a39dd5864a3dedfb659fc8d975f96d4a532d65e` | `main` |
 | 42 | 2026-12-24 | P1 精简每轮上下文，按需加载工作流规则和工具 | `33b4e61968fb099610fda64e00918d6d4312d865` | `main` |
 | 41 | 2026-12-24 | P0 解耦日常派发与独立评审，增加 review 模式 | `e9d684d1402618b66902504c8784c1b8b312fb04` | `main` |
 | 40 | 2026-12-23 | 定位并减少 close 重试与派发、评审的重复开销 | `807384fec711b8c7a3a741fe867fbbfaf2e681bb` | `main` |

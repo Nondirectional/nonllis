@@ -1695,3 +1695,39 @@ Pi 与 Codex 支持在项目根目录直接建线任务和切换会话默认线�
 ### Status
 
 [OK] **Completed**
+
+
+## Session 43: P2 精简普通任务的 PRD 和 Journal
+<!-- nonllis:session 43 -->
+
+**Date**: 2026-12-24
+**Task**: 12-24-p2-compact-prd-journal
+**Branch**: `main`
+
+### Summary
+
+普通 PRD 模板精简为三节，自动和手动日志按实际证据展开，兼容旧记录及中断恢复。
+
+### Decisions
+
+- independent review (acp_reviewer 01a2a58f-cc93-7030-a340-6808352aaeab，首轮 01a2a58d-336f-7463-90ff-88f53017aac4): 独立只读复审核对短模板审批、延后收尾、日志证据与多仓归属、新旧格式混排、轮转和跨版本恢复，双端复验与独立复审通过。
+- dispatch: worker=0 reviewer=2(~3m)
+- 按首轮建议补测两端未批准时仍为 planning，24 组正式任务延后时核对 HEAD 与任务、日志和索引不变，恢复后各收尾一次。
+- 固定样例 PRD 21→10 行，日志 29→9 行，UTF-8 字节各减少 30.9% 和 16.3%。离线固定响应不推断费用或模型自主判断。保留本机安装版本。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `4a39dd5864a3dedfb659fc8d975f96d4a532d65e` | feat: 精简普通任务的 PRD 和开发日志 |
+
+### Testing
+
+- [OK] npm run build、npm run typecheck、npm test（967 项）、git diff --check 通过
+- [OK] npm run test:pi、npm run test:codex -- install、npm run test:codex、npm run test:install、npm run test:delegate 通过
+- [OK] node --test bench/test/*.test.mjs（126 项）、node bench/review-modes.mjs（30 组）、node bench/run.mjs --offline --matrix（16 组）通过
+- [OK] 临时 Git 仓新旧样例对照、旧版中断后新版恢复重放、Pi→Codex→Pi 接续验证通过
+
+### Status
+
+[OK] **Completed**
