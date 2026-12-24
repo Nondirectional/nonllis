@@ -1731,3 +1731,39 @@ Pi 与 Codex 支持在项目根目录直接建线任务和切换会话默认线�
 ### Status
 
 [OK] **Completed**
+
+
+## Session 44: P3 将九个工作流技能的职责合并为四个核心技能
+<!-- nonllis:session 44 -->
+
+**Date**: 2026-12-24
+**Task**: 12-24-p3-consolidate-skills
+**Branch**: `main`
+
+### Summary
+
+将工作流整合为 init、start、check、finish 四个核心流程，保留两端九个入口和旧项目兼容。
+
+### Decisions
+
+- independent review (acp_reviewer 01a2a5ae-b320-75e2-8338-fff5bbb0bdb5，首轮 01a2a5ab-0acf-7b01-b901-e4b00e52c053): 独立只读复审核对四份核心流程、旧名与参数、两端打包、审批和评审门槛、只读状态与手动日志，修复后复验及独立复审通过。
+- dispatch: worker=0 reviewer=2
+- 首轮评审后恢复写规范前校验与复核门槛，补齐 Pi 规划模板包内相对路径和空项目旧状态入口保护，三种模式双端复验通过。
+- 固定开发组完整请求字节 Pi 减少 5.60%，Codex 减少 0.30%。旧名组分别减少 14.72% 和 4.94%。固定响应不推断实际费用。保留本机安装版本。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `00f96be770ad078e52a94912f50b8101be1d84a8` | feat: 将九个工作流入口整合为四个核心流程 |
+
+### Testing
+
+- [OK] npm run build、npm run typecheck、npm test（971 项）、git diff --check 通过
+- [OK] npm run test:pi、npm run test:codex -- install、npm run test:codex、npm run test:install、npm run test:delegate 通过
+- [OK] node --test bench/test/*.test.mjs（126 项）、node bench/review-modes.mjs（30 组）通过
+- [OK] node bench/context-probe.mjs（两次各 20 条）、node bench/skill-probe.mjs（两版各 9 组）对照通过
+
+### Status
+
+[OK] **Completed**
