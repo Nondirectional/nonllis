@@ -1,9 +1,9 @@
 {
   "name": "12-24-lightweight-roadmap",
   "title": "nonllis 轻量化改造第二阶段路线图与验收",
-  "status": "in_progress",
+  "status": "completed",
   "created_at": "2026-12-24",
-  "completed_at": null,
+  "completed_at": "2026-12-24",
   "branch": "main",
   "parent": null,
   "notes": "",

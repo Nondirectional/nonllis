@@ -1807,3 +1807,44 @@ Pi 与 Codex 支持在项目根目录直接建线任务和切换会话默认线�
 ### Next Steps
 
 - 父任务综合验收单独推进。旧指针缺线时应先恢复仓库清单，再重新启用工作流并按名接续。
+
+
+## Session 46: nonllis 轻量化改造第二阶段路线图与验收
+<!-- nonllis:session 46 -->
+
+**Date**: 2026-12-24
+**Task**: 12-24-lightweight-roadmap
+**Branch**: `main`
+
+### Summary
+
+P0 至 P4 综合验收四项通过，五项子任务共 20 项验收记录齐全，双端同仓接续和收尾重放通过。
+
+### Decisions
+
+- independent review (acp_reviewer 01a2a60c-6c25-7c53-851d-bdb2822353aa): 独立只读评审核对五份交付文件、归档追溯、两端接续、拒绝与重放、兼容和六组字节对照，四项验收通过。
+- dispatch: worker=0 reviewer=1(~2m)
+- 主会话逐行核对，按实际落盘回执正文验证重放，矩阵在隔离 Git 克隆执行。既有规范覆盖恢复顺序，无新增契约。
+- 固定 review 及离线响应，P0 至 P4 开发组完整请求字节 Pi 减少 8.48%，Codex 减少 2.11%。请求数均为 7，不推算费用。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `01dbec8d88daecbddd9128940e1b257bb52193b1` | docs: 完成 nonllis 轻量化第二阶段综合验收 |
+
+### Testing
+
+- [OK] npm run build、npm run typecheck、npm test（1009 项）、git diff --check 通过
+- [OK] node --test bench/test/*.test.mjs（126 项）、node bench/run.mjs --offline --matrix（16 格）通过
+- [OK] npm run test:pi、npm run test:codex -- install、npm run test:codex、npm run test:install、npm run test:delegate 通过
+- [OK] node bench/context-probe.mjs 默认和 --core 对照、node bench/skill-probe.mjs 重复结果一致，node bench/review-modes.mjs 30 组通过
+- [OK] 隔离副本 node bench/accept.mjs 及文档提取版各 10 轮 19 次请求通过，node legacy.mjs 两版恢复顺序验证通过
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- 旧指针没有客户线字段且仓库清单丢失时，先恢复原清单，再开启 Workflow 按名接续。P3 已有的直接新建覆盖指针风险建议另项处理。
