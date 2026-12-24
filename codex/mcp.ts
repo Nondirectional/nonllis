@@ -22,7 +22,7 @@ const tools: Tool[] = toolDefinitions.map(({ name, description, inputSchema }) =
 }));
 
 export function createServer(host: Host) {
-  const server = new Server({ name: "nonllis", version: "0.2.4" }, { capabilities: { tools: {} } });
+  const server = new Server({ name: "nonllis", version: "0.3.0" }, { capabilities: { tools: {} } });
   // 列表可能先于线程绑定。仅按宿主设置裁剪，执行仍必须核对轮次、当前设置和完整参数。
   const initial = workflowMode("codex", host.env);
   const initialDelegation = delegateMode("codex", host.env);
