@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpath
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { dispatchPolicy, roleGuidelines } from "../../delegate/guidance.ts";
-import { disabledMarker, markerPath, modeNotice, reviewMarker, reviewMarkerPath } from "../../delegate/toggle.ts";
+import { workflowMarkerPath, workflowMarker, disabledMarker, markerPath, modeNotice, reviewMarker, reviewMarkerPath } from "../../delegate/toggle.ts";
 import { runHook } from "../../codex/hooks.ts";
 import { codexDispatch, codexReview, enabledNotice, skillMapping } from "../../codex/guidance.ts";
 
@@ -205,4 +205,24 @@ it("显式兼容入口只附当轮核心章节，项目规则与任务快照优�
   }
   writeFileSync(join(dot, "workflow.local.md"), "project-override ".repeat(650));
   expect(await collect(command)).toEqual(await collect(""));
+});
+
+it("关闭 Workflow 后恢复项目外派发，压缩保留自定义规则、状态和冲突边界", async () => {
+  const { hook, host, dot } = fixture();
+  mkdirSync(host.env.CODEX_HOME!);
+  writeFileSync(workflowMarkerPath(host.env.CODEX_HOME!), workflowMarker);
+  const resume = (await hook("SessionStart", { source: "resume" })).hookSpecificOutput!.additionalContext;
+  expect(resume).toContain(enabledNotice);
+  expect(resume).toContain("Workflow: off.");
+  mkdirSync(dot);
+  writeFileSync(join(dot, "workflow.md"), "[workflow-state:no_task]Create a formal task.[/workflow-state:no_task]");
+  writeFileSync(join(dot, "workflow.local.md"), "Extra project rule");
+  const compact = (await hook("SessionStart", { source: "compact" })).hookSpecificOutput!.additionalContext;
+  expect(compact).toContain("Next: Read specs");
+  expect(compact).toContain("Create a formal task.");
+  expect(compact).toContain("Extra project rule");
+  expect(compact).toContain("Stop on conflict.");
+  expect(compact).not.toMatch(/Next: Create|Map \/nonllis/);
+  writeFileSync(join(dot, "repos.json"), "{");
+  expect((await hook()).hookSpecificOutput!.additionalContext).toContain("Workflow: off.");
 });

@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
+import { delegateMode, workflowMode, type DelegateMode, type WorkflowMode } from "../delegate/toggle.ts";
 import { writeFileAtomic } from "../extensions/nonllis/atomic.ts";
 import type { ExecFn } from "../extensions/nonllis/git.ts";
 import { buildManifestInput, type ReposManifestInput } from "../extensions/nonllis/init.ts";
@@ -15,7 +16,7 @@ import { resolveLine, resolvePolyWorkspace, resolveWorkspace, type Workspace } f
 
 export type Host = { cwd: string; packageRoot: string; dataDir: string; env: NodeJS.ProcessEnv };
 export type Turn = { key: string; turn: string };
-export type Binding = { cwd: string; ws: Workspace | null; exec: ExecFn; lineFingerprint: string };
+export type Binding = { delegation: DelegateMode; workflow: WorkflowMode; cwd: string; ws: Workspace | null; exec: ExecFn; lineFingerprint: string };
 
 // 构建脚本将同一份变量名列表编入两个入口。新建项目还没有 manifest，必须提前核对线环境。
 declare const NONLLIS_LINE_KEYS: string[];
@@ -105,12 +106,13 @@ export async function bind(cwd: unknown, key: string, env: NodeJS.ProcessEnv): P
     requireLineKey(config.config.lines?.env);
     checkPointer(ws);
   }
-  return { cwd: dir, exec, ws, lineFingerprint };
+  return { cwd: dir, exec, ws, lineFingerprint, delegation: delegateMode("codex", env), workflow: workflowMode("codex", env) };
 }
 
 // 只保存核对所需的值。MCP 永远不能根据这份记录切换目录或设置环境变量。
-function snapshot({ turn }: Turn, { cwd, ws, lineFingerprint }: Binding): string {
-  return JSON.stringify({ turn, cwd, root: ws?.checkoutRoot, repo: ws?.repoRoot, line: ws?.line, lineFingerprint });
+function snapshot({ turn }: Turn, { cwd, ws, lineFingerprint, workflow, delegation }: Binding): string {
+  return JSON.stringify({ turn, cwd, root: ws?.checkoutRoot, repo: ws?.repoRoot, line: ws?.line, lineFingerprint,
+    readOnly: workflow !== "on", delegate: typeof delegation === "string" ? delegation : "blocked" });
 }
 
 export function recordTurn(dir: string, turn: Turn, binding: Binding): void {
@@ -127,6 +129,6 @@ export function verifyTurn(dir: string, turn: Turn, binding: Binding): void {
     throw new Error("No verified turn. Review nonllis in /hooks and send a new prompt.");
   }
   if (saved !== snapshot(turn, binding)) {
-    throw new Error("Codex turn, directory or line mismatch. Check the line environment and send a new prompt.");
+    throw new Error("Codex turn, directory or line mismatch. Check Workflow, Delegate and the line environment and send a new prompt.");
   }
 }

@@ -2,6 +2,7 @@
 description: 恢复或接续 nonllis 任务，按需查询状态或规划 PRD
 ---
 <!-- nonllis:start -->
+Workflow 关闭时仅查状态和规范，可用 nonllis_task status 加 name 定位，不启动或接管。
 仅执行请求对应的部分，按项目工作流和本轮状态行动。未指定操作时只恢复上下文并建议下一步。项目没有 `.nonllis/` 时提示 `/nonllis-init` 并停止。保留原请求中的任务名、客户线与限制。
 
 请求参数 $ARGUMENTS

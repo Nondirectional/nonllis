@@ -52,6 +52,7 @@ import {
   checkoutRelPath,
   isValidLineName,
   listWorktrees,
+  projectWorktrees,
   relativeCheckout,
   repoLevelActionError,
   worktreeListOf,
@@ -1733,7 +1734,7 @@ async function repoStatusLines(
  */
 async function actionStatus(ws: Workspace, exec: ExecFn): Promise<ActionResult> {
   const warnings: string[] = [];
-  const worktrees = await listWorktrees(exec, ws);
+  const worktrees = await projectWorktrees(exec, ws);
   const isGit = worktrees.length > 0;
   if (!isGit) {
     warnings.push("not a git repository (worktree / tracked / history checks skipped)");

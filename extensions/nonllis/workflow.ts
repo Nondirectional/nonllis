@@ -73,6 +73,7 @@ export function resolveWorkflow(
   packageRoot: string,
   statuses: readonly string[],
   solo = false,
+  coreOnly = false,
 ): ResolvedWorkflow {
   const projectFile = join(root, ".nonllis", "workflow.md");
   const packageFile = join(packageRoot, solo ? "workflow-solo.md" : "workflow.md");
@@ -89,7 +90,7 @@ export function resolveWorkflow(
     source = "package";
     file = packageFile;
     // 内置文件随 package 发布，理论上一定存在；防御性兜底为空文本（各状态块都会报 missing）
-    text = existsSync(packageFile) ? readFileSync(packageFile, "utf8") : "";
+    text = !coreOnly && existsSync(packageFile) ? readFileSync(packageFile, "utf8") : "";
   }
 
   const localFile = join(root, ".nonllis", "workflow.local.md");

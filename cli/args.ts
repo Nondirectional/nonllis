@@ -12,6 +12,7 @@ nonllis submodel <codex|pi> list
 nonllis submodel <codex|pi> set <角色> <模型 ID> [等级] [--dry-run]
 nonllis submodel <codex|pi> thinking <角色|all> <等级> [--dry-run]
 nonllis submodel <codex|pi> reset <角色> [model|thinking] [--dry-run]
+nonllis workflow <on|off|status> [codex|pi|all] 切换或查询当前用户的工作流，省略宿主为 all，默认开启
 nonllis delegate <on|off|review|status> [codex|pi|all] 切换或查询当前用户的派发模式，省略宿主为 all
 
 角色为 ${roleNames.join("、")}。Pi 模型使用 provider/id 格式。
@@ -38,6 +39,11 @@ export function parseCommand(argv: string[]) {
     const params = command === "install" ? [host] : [command, host];
     if (dryRun) params.push("--dry-run");
     return { kind: "manage", params } as const;
+  }
+  if (!values.version && command === "workflow" && ["on", "off", "status"].includes(host)
+      && (args.length === 0 || (args.length === 1 && delegateHosts.includes(args[0])))
+      && !dryRun) {
+    return { kind: "workflow", action: host, host: args[0] ?? "all" } as const;
   }
   if (!values.version && command === "delegate" && delegateActions.includes(host)
       && (args.length === 0 || (args.length === 1 && delegateHosts.includes(args[0])))

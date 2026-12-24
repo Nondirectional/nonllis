@@ -14,7 +14,10 @@
  *   这里不另写一套，保持两端错误文案逐字一致。
  */
 
+import { Value } from "typebox/value";
 import { Type, type TUnsafe } from "typebox";
+import { inspectTask } from "../../delegate/context.ts";
+import { capabilitySummary, coreNotice, memberPaths, recoveryWarning, type Capabilities } from "./capabilities.ts";
 import { runClose } from "./close.ts";
 import { describeLine, runLineAction, sessionView, toolWorkspace } from "./session-line.ts";
 import type { ExecFn } from "./git.ts";
@@ -126,6 +129,13 @@ export const toolParameters = {
   nonllis_worktree: worktreeParameters,
 };
 
+/** 只读宿主只列出能执行的查询。调用仍核验当轮权限，防止缓存的完整工具表绕过限制。 */
+export const coreTools = {
+  nonllis_task: { description: "Inspect status. Optional name locates PRD and code roots without adoption.", inputSchema: Type.Object({ action: stringEnum(["status"] as const), name: Type.Optional(Type.String()) }, { additionalProperties: false }) },
+  nonllis_line: { description: "Inspect customer lines", inputSchema: Type.Object({ action: stringEnum(["list", "current"] as const) }, { additionalProperties: false }) },
+  nonllis_worktree: { description: "Inspect worktree status", inputSchema: Type.Object({ action: stringEnum(["status"] as const) }, { additionalProperties: false }) },
+};
+
 /** 工具定义：`inputSchema` 是可直接序列化给 MCP 的 JSON Schema。 */
 export interface ToolDefinition {
   name: string;
@@ -171,6 +181,7 @@ export interface ToolContext {
   packageRoot: string;
   signal?: AbortSignal;
   startView?: StartView;
+  capabilities?: Capabilities;
 }
 
 /** 业务结果：失败时只回错误文本，由宿主统一包装成 isError。 */
@@ -192,9 +203,16 @@ export async function executeTool(
   params: Record<string, unknown>,
   ctx: ToolContext,
 ): Promise<ToolExecuteResult> {
+  const caps = ctx.capabilities;
+  const coreOnly = !!caps && caps.workflow !== "on";
+  if (coreOnly) {
+    // current/list 的旧语义可能清理过期指针，必须在 init 和切线的提前返回之前判定。
+    const tool = Object.hasOwn(coreTools, name) ? coreTools[name as keyof typeof coreTools] : undefined;
+    if (!tool || !Value.Check(tool.inputSchema, params)) return { ok: false, error: coreNotice(caps) };
+  }
   if (name === "nonllis_init") return executeBoundTool(name, params, ctx);
   if (!ctx.ws) return { ok: false, error: NOT_ACTIVE_ERROR };
-  if (name === "nonllis_line") return runLineAction(ctx.ws, params);
+  if (name === "nonllis_line") return runLineAction(ctx.ws, params, ctx.exec, coreOnly);
   if (name === "nonllis_task" && params.action !== "close" &&
       ["summary", "tests", "review", "decisions", "next"].some(key => key in params)) {
     return { ok: false, error: "Only nonllis_task close accepts close-out evidence." };
@@ -202,7 +220,7 @@ export async function executeTool(
   if (params.line !== undefined && (name !== "nonllis_task" || params.action !== "create")) {
     return { ok: false, error: "Only nonllis_task create accepts line." };
   }
-  const view = sessionView(ctx.ws);
+  const view = sessionView(ctx.ws, undefined, coreOnly);
   if (!view) {
     if (params.line !== undefined) return { ok: false, error: "Customer lines require a lines configuration in .nonllis/repos.json." };
     return executeBoundTool(name, params, ctx);
@@ -210,13 +228,13 @@ export async function executeTool(
   if (!view.ok) return view;
   const ws = toolWorkspace(ctx.ws, view, name, params);
   if ("error" in ws) return ws;
-  const result = await executeBoundTool(name, params, { ...ctx, ws });
+  const result = await executeBoundTool(name, params, { ...ctx, ws }, view.available);
   if (!result.ok || name === "nonllis_journal" || ["list", "status"].includes(String(params.action))) return result;
   const after = sessionView(ctx.ws);
   return after ? { ok: true, text: result.text + "\n" + (after.ok ? describeLine(after) : after.error) } : result;
 }
 
-async function executeBoundTool(name: string, params: Record<string, unknown>, ctx: ToolContext): Promise<ToolExecuteResult> {
+async function executeBoundTool(name: string, params: Record<string, unknown>, ctx: ToolContext, availableLines: readonly string[] = []): Promise<ToolExecuteResult> {
   switch (name) {
     case "nonllis_init": {
       // 参数层错误：lines 依赖 repos（线是成员仓的分组），没有成员仓声明就没有意义。
@@ -266,15 +284,18 @@ async function executeBoundTool(name: string, params: Record<string, unknown>, c
         return { ok: false, error: NOT_ACTIVE_ERROR };
       }
       if (params.action === "close") {
-        return runClose(params, ctx.ws, ctx.exec, ctx.startView?.delegation, ctx.signal);
+        return runClose(params, ctx.ws, ctx.exec, ctx.capabilities?.delegation ?? ctx.startView?.delegation, ctx.signal);
       }
-      const result = await runTaskAction(
-        params as unknown as TaskActionParams,
-        ctx.ws,
-        ctx.packageRoot,
-        ctx.exec,
-        ctx.startView,
-      );
+      const result = params.action === "status" && typeof params.name === "string" && ctx.capabilities && ctx.capabilities.workflow !== "on"
+        ? await inspectTask(ctx.ws, params.name, ctx.exec, availableLines)
+        : await runTaskAction(params as unknown as TaskActionParams, ctx.ws, ctx.packageRoot, ctx.exec, ctx.startView);
+      if (result.ok && params.action === "status" && ctx.capabilities) {
+        const caps = ctx.capabilities;
+        return { ok: true, text: [capabilitySummary(ctx.ws, caps), coreNotice(caps),
+          caps.workflow === "on" ? "" : recoveryWarning(ctx.ws),
+          caps.workflow !== "on" && !params.name && !availableLines.length ? memberPaths(ctx.ws) : "",
+          result.text].filter(Boolean).join("\n") };
+      }
       return result.ok ? { ok: true, text: result.text } : { ok: false, error: result.error };
     }
     case "nonllis_journal": {

@@ -707,6 +707,10 @@ function makeWorktreeRepo(options: {
       return { stdout: lines.join("\n"), stderr: "", code: 0, killed: false };
     }
     if (args[0] === "rev-parse") {
+      if (args.includes("--git-common-dir")) {
+        const ref = cwd === main ? "refs/heads/main" : "refs/heads/feat/wt";
+        return { stdout: [cwd, join(main, ".git"), ref].join("\n"), stderr: "", code: 0 };
+      }
       const name = options.branches?.[cwd] ?? (cwd === main ? "main" : "feat/wt");
       return { stdout: `${name}\n`, stderr: "", code: 0, killed: false };
     }

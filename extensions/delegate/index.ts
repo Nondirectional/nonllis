@@ -9,7 +9,7 @@
  * 让主模型知道本次运行的调度规则，同时不占用工具清单。
  */
 
-import { existsSync, statSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { isAbsolute, resolve } from "node:path";
 
 import { Type } from "typebox";
@@ -17,7 +17,14 @@ import type { Component } from "@earendil-works/pi-tui";
 import type { ExtensionAPI, ExtensionContext, ExtensionUIContext } from "@earendil-works/pi-coding-agent";
 
 import { roleGuidelines } from "../../delegate/guidance.ts";
-import { delegateMode, modeNotice } from "../../delegate/toggle.ts";
+import { recoveryWarning } from "../nonllis/capabilities.ts";
+import { checkedPath } from "../nonllis/close-files.ts";
+import { REPOS_CONFIG_FILE } from "../nonllis/repos-config.ts";
+import { findRoot } from "../nonllis/runtime.ts";
+import { sessionView } from "../nonllis/session-line.ts";
+import { readActiveTask } from "../nonllis/tasks.ts";
+import { resolvePolyWorkspace, sanitizeSessionKey } from "../nonllis/workspace.ts";
+import { delegateMode, delegationChanged, staleDelegation, modeNotice, effectiveWorkflow, workflowMode } from "../../delegate/toggle.ts";
 import { discoverAgents, findAgent, formatAgentList, roleFiles, type AgentConfig } from "./agents.ts";
 import {
   currentDepth,
@@ -134,9 +141,11 @@ function trustedReviewer(role: AgentConfig | undefined): boolean {
 export default function (pi: ExtensionAPI) {
   if (currentDepth() > 0) return;
   const mode = delegateMode("pi");
+  const initialWorkflow = workflowMode("pi");
+  const changed = () => delegationChanged(mode, delegateMode("pi"));
   if (mode === "off" || typeof mode === "object") {
     pi.on("before_agent_start", (event) => {
-      event.systemPromptOptions.sections.nonllis_delegation = modeNotice(mode);
+      event.systemPromptOptions.sections.nonllis_delegation = modeNotice(changed() ? { warning: staleDelegation } : mode);
     });
     registerSubmodel(pi);
     return;
@@ -280,7 +289,14 @@ export default function (pi: ExtensionAPI) {
     return p;
   }
 
+  // 单仓也记录清单缺席。排队期间新增、撤除或替换清单都需要重新选择工作区。
+  function manifestSnapshot(root: string) {
+    const path = checkedPath(root, REPOS_CONFIG_FILE);
+    return existsSync(path) ? readFileSync(path, "utf8") : null;
+  }
+
   async function runDelegate(input: DelegateInput, ctx: ExtensionContext, signal?: AbortSignal): Promise<ToolRes> {
+    if (changed()) return text(staleDelegation);
     const depth = currentDepth();
     if (depth + 1 > policy.maxDepth) {
       return text(
@@ -329,8 +345,45 @@ export default function (pi: ExtensionAPI) {
       wantAsync ? policy.asyncTimeoutMs : policy.syncTimeoutMs,
     );
 
+    const requested = resolveCwd(input, resumeRun?.cwd ?? ctxCwd);
+    const cwd = realpathSync(requested);
+    // 工作流关闭后，仍可独立协作。不能通过指定别的 cwd 或续跑绕过当前任务的只读限制。
+    const workflow = effectiveWorkflow(initialWorkflow, workflowMode("pi"));
+    const readOnly = role.trustedBuiltin && role.name.toLowerCase() !== "worker" && role.tools;
+    const recheck: Array<() => boolean> = [];
+    if (workflow !== "on" && !readOnly) {
+      if (typeof workflow === "object") return text(workflow.warning);
+      // 首次异步查询前同时固定两个目录。目标就是交给 spawn 的 cwd，不再按链接重新选取。
+      const targets = Array.from(new Set([ctxCwd, requested]), original => {
+        const dir = original === requested ? cwd : realpathSync(original);
+        const root = findRoot(dir);
+        return { original, dir, root, identity: statSync(dir), manifest: root && manifestSnapshot(root) };
+      });
+      for (const { original, dir, root, identity, manifest } of targets) {
+        recheck.push(() => {
+          const now = statSync(dir);
+          return realpathSync(original) !== dir || now.dev !== identity.dev || now.ino !== identity.ino || findRoot(dir) !== root;
+        });
+        if (!root) continue;
+        const key = sanitizeSessionKey(ctx.sessionManager.getSessionId());
+        const ws = await resolvePolyWorkspace(pi.exec, root, dir, key, process.env);
+        const restricted = () => {
+          if (manifestSnapshot(root) !== manifest) return true;
+          const view = sessionView(ws, undefined, true);
+          return !!(ws.configError || ws.lineWarning || (view && !view.ok) || recoveryWarning(ws) ||
+            readActiveTask(view?.ok ? view.ws : ws, { readOnly: true }));
+        };
+        if (restricted()) {
+          return text("Workflow: off. 任务或工作区受限，禁止委派写入。核实状态并恢复工作流。" + recoveryWarning(ws));
+        }
+        recheck.push(restricted);
+      }
+      if (recheck.some(restricted => restricted())) return text("Workflow: off. 工作区已变化，禁止委派写入。");
+    }
+
     // runId 与会话文件路径都由 Runner.create 统一生成（<outDir>/<runId>.session.jsonl），
     // 保证两者永远一致；续跑时 resumeSessionFile 指向旧 run 的会话文件。
+    if (changed()) return text(staleDelegation);
     const run = runner.create(
       {
         agentName: role.name,
@@ -339,14 +392,24 @@ export default function (pi: ExtensionAPI) {
         modelArg,
         // 有模型串时 thinking 已拼进 --model；没有时单独传 --thinking（off 也要传，本机默认 max）
         thinkingArg: modelArg ? undefined : ms.thinking,
-        cwd: resolveCwd(input, resumeRun?.cwd ?? ctxCwd),
+        cwd,
         resumeSessionFile: resumeRun?.sessionFile,
         depth: depth + 1,
         maxDepth: policy.maxDepth,
         childSync: oneShot,
         sync: !wantAsync,
       },
-      { task, resumedFrom: resumeRun?.runId, timeoutMs, parentSignal: signal },
+      {
+        task, resumedFrom: resumeRun?.runId, timeoutMs, parentSignal: signal,
+        beforeSpawn() {
+          if (changed()) return staleDelegation;
+          if (!readOnly) {
+            const latest = effectiveWorkflow(initialWorkflow, workflowMode("pi"));
+            if (typeof latest === "object") return latest.warning;
+            if (recheck.some(restricted => restricted())) return "Workflow: off. 工作区受限，禁止委派写入。";
+          }
+        },
+      },
     );
     updateWidget(); // 起跑/排队：开始走秒并重绘
 
@@ -481,6 +544,10 @@ export default function (pi: ExtensionAPI) {
       if (!opts) return;
       opts.sections ??= {};
       // 项目外单独加载时也要有模式提示；与 nonllis/index.ts 共用同一键，避免重复段落。
+      if (changed()) {
+        opts.sections.nonllis_delegation = modeNotice({ warning: staleDelegation });
+        return;
+      }
       if (reviewOnly) opts.sections.nonllis_delegation = modeNotice("review");
       opts.sections["acp-delegate-notifications"] = reviewOnly ? NOTIFICATION_NOTE : DELEGATE_SYSTEM_NOTE;
     });

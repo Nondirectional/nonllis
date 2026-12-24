@@ -54,7 +54,8 @@ function aliasBody(key) {
     "update-spec": "只判断和沉淀规范，不提交。",
     journal: "仅用 nonllis_journal 单独记录。手动记录不归档、不提交，不调用 close。",
   };
-  return `保留原请求和全部参数，仅用本轮附带的对应章节。缺少时读取 [${section}](../nonllis-${target}/SKILL.md#${section})。
+  const disabled = key === "status" ? "" : "Workflow 关闭时停止转发，提示恢复。";
+  return `${disabled}保留原请求和全部参数，仅用本轮附带的对应章节。缺少时读取 [${section}](../nonllis-${target}/SKILL.md#${section})。
 ${guards[key]}`;
 }
 

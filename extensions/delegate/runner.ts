@@ -108,6 +108,8 @@ export interface SpawnSpec {
 
 export interface LaunchOptions {
   task: string;
+  /** 排队期间权限可能收紧。获得名额后、启动子进程前同步核验。 */
+  beforeSpawn?: () => string | undefined;
   resumedFrom?: string;
   /** 本次调用的硬时限（毫秒）；undefined = 用策略默认。null = 本次不限。 */
   timeoutMs?: number | null;
@@ -430,7 +432,32 @@ export class Runner {
     return run;
   }
 
+  private release(run: DelegateRun): void {
+    // 容量降为零时，队列中的任务不能永远等待。
+    for (const s of this.gate.release()) {
+      const r = this.runs.get(s.runId);
+      if (r && r.status === "queued") {
+        r.status = "cancelled";
+        r.finishedAt = Date.now();
+        r.waiters?.forEach(wake => wake());
+      }
+    }
+    this.cb.onDone?.(run);
+    run.waiters?.forEach(wake => wake());
+  }
+
   private spawn(run: DelegateRun, spec: SpawnSpec, opts: LaunchOptions, hardMs: number | null): void {
+    let refusal: string | undefined;
+    try { refusal = opts.beforeSpawn?.(); }
+    catch { refusal = "无法核实派发权限，已取消。"; }
+    if (refusal) {
+      run.status = "cancelled";
+      run.stderrTail = refusal;
+      run.finishedAt = Date.now();
+      // 连续拒绝多个排队项时避免 release → spawn 递归耗尽栈。
+      queueMicrotask(() => this.release(run));
+      return;
+    }
     run.startedAt = Date.now();
     run.status = "running";
     const inv = resolvePiCli();
@@ -480,17 +507,7 @@ export class Runner {
       run.stderrTail = stderr.slice(-4096);
       // agent_end 给的是权威全文，用它覆盖流式拼接的版本。
       if (status === "completed") finalizeOut(run.outFile, run.state.finalText);
-      // 防御：容量在运行期被改成 0（当前策略只读，理论触发不到）时，排队项不能永远 queued。
-      for (const s of this.gate.release()) {
-        const r = this.runs.get(s.runId);
-        if (r && r.status === "queued") {
-          r.status = "cancelled";
-          r.finishedAt = Date.now();
-          r.waiters?.forEach(wake => wake());
-        }
-      }
-      this.cb.onDone?.(run);
-      run.waiters?.forEach(wake => wake());
+      this.release(run);
     };
     const killTree = (reason: string) => {
       // 两道"没救了"看门狗可能在同一个 chunk 里先后触发：保留第一次的原因，

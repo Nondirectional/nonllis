@@ -1,6 +1,6 @@
 /** 只在临时目录模拟宿主的会话指针。验证同一轮的派发路径与规范查询使用同一份工作区。 */
 import { afterEach, expect, it } from "vitest";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -44,6 +44,21 @@ function fixture() {
   };
   return { tmp, root, dot, ws, pointer, dir, task };
 }
+
+it.each(["pi", "codex"] as const)("%s Core 拒绝活动任务指向外部的 PRD，保留指针", async host => {
+  const { ws, tmp, dir, task, pointer } = fixture();
+  task();
+  const file = pointer();
+  const original = readFileSync(file, "utf8");
+  const other = join(tmp, "other/prd.md");
+  put(other, "foreign");
+  rmSync(join(dir, "prd.md"));
+  symlinkSync(other, join(dir, "prd.md"));
+  const result = await renderState(ws, noGit, process.cwd(), { capabilities: { host, workflow: "off", delegation: "review" } });
+  expect(result).toContain("Verify task directory and document paths");
+  expect(result).not.toContain("PRD:");
+  expect(readFileSync(file, "utf8")).toBe(original);
+});
 
 it("无指针、共享镜像、墓碑、坏任务和过期指针均不派发，不借用另一窗口", async () => {
   const { dot, ws, pointer, task, dir } = fixture();

@@ -20,7 +20,7 @@
  */
 
 import { readFileSync, realpathSync } from "node:fs";
-import { isAbsolute, join, relative, resolve } from "node:path";
+import { isAbsolute, join, normalize, relative, resolve } from "node:path";
 
 /** 配置文件相对纪律根的路径。 */
 export const REPOS_CONFIG_FILE = ".nonllis/repos.json";
@@ -183,10 +183,8 @@ export function validateReposConfig(
       if (!isNonEmptyRelative(path)) {
         return { ok: false, error: `repos.json: lines.repos[${i}].path must be a non-empty relative path` };
       }
-      // 基准是每个可能的线目录 <lines.dir>/<line>，所以用占位线名 "x" 代替真实线：
-      // 要求 <lines.dir>/x/<path> 仍落在 <lines.dir>/x（线目录）之内，挡住 ../backend 逃出线目录。
-      const linesBase = resolve(base, linesObj.dir, "x");
-      if (!isInside(linesBase, resolve(base, linesObj.dir, "x", path))) {
+      // 先独立归一化相对路径。拼接占位线名会让 ../x/backend 看似仍在 x 线之内。
+      if (normalize(path).startsWith("..")) {
         return { ok: false, error: `repos.json: lines.repos[${i}].path must resolve inside the line directory` };
       }
       linesRepos.push({ id, path });

@@ -13,8 +13,9 @@
  *     state 多 configError / lineWarning 两种可见降级。单仓形态逐字节不变（既有完整快照是护栏）。
  */
 
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { dirname, join, resolve, sep } from "node:path";
+import { loadReposConfig } from "./repos-config.ts";
 import { safeRelativePath } from "./provision.ts";
 import { formatSpecList } from "./spec-routing.ts";
 import { readAllPointers } from "./pointers.ts";
@@ -92,17 +93,53 @@ export function taskTreeRepos(
   ws: Workspace,
   worktreePath: string,
   bases: unknown,
+  line = ws.line,
 ): RepoView[] | { warning: string } {
+  // 与 planPoly 一致，任务树相对主检出。两份清单可能来自不同分支，均须核实客户线边界。
+  const manifest = loadReposConfig(ws.checkoutRoot);
+  const main = ws.checkoutRoot === ws.repoRoot ? manifest : loadReposConfig(ws.repoRoot);
+  const tree = resolve(ws.repoRoot, worktreePath);
+  const invalidLine = { warning: "Invalid customer line for task worktree. Verify the task binding." };
+  if (!tree.startsWith(ws.repoRoot + sep)) return { warning: "Invalid task worktree root." };
+  if (ws.checkoutRoot !== ws.repoRoot && (!main.ok || !manifest.ok || (line && !main.config.lines))) {
+    return invalidLine;
+  }
+  // 自定义任务树可以放在客户线容器之外。容器内只接受本线的独立子目录，不能复用常驻检出。
+  const roots = new Map([[ws.repoRoot, main], [ws.checkoutRoot, manifest]]);
+  function validLocation(path: string) {
+    for (const [base, config] of roots) {
+      if (!config.ok || !config.config.lines) continue;
+      const lines = config.config.lines;
+      const container = resolve(base, lines.dir);
+      if (path !== container && !path.startsWith(container + sep)) continue;
+      const own = line && resolve(container, line);
+      if (!own || !path.startsWith(own + sep) || lines.repos.some(member => {
+        const permanent = resolve(own, member.path);
+        return path === permanent || path.startsWith(permanent + sep);
+      })) return false;
+    }
+    return true;
+  }
+  if (!validLocation(tree)) return invalidLine;
+  // 嵌套的独立项目或其他关联检出也可能含有同名客户线。
+  for (let dir = tree; dir !== ws.repoRoot; dir = dirname(dir)) {
+    if (existsSync(join(dir, ".nonllis"))) return invalidLine;
+  }
   const repos: RepoView[] = [];
   const invalid = { warning: "Invalid worktree_bases. Verify task tree membership before editing." };
   if (bases !== undefined && (!bases || typeof bases !== "object" || Array.isArray(bases))) return invalid;
   for (const repo of ws.repos ?? []) {
     if (bases !== undefined && !Object.hasOwn(bases, repo.id)) continue;
-    const root = resolve(ws.repoRoot, worktreePath, repo.path);
+    const root = resolve(tree, repo.path);
+    if ((root !== tree && !root.startsWith(tree + sep)) || !validLocation(root)) return invalidLine;
     if (!existsSync(join(root, ".git"))) {
       if (bases === undefined) continue;
       return { warning: `Missing task worktree checkout for ${repo.id}. Check nonllis_worktree status.` };
     }
+    // 任务树由外部脚本装配，.git 存在并不能排除树根或成员经链接指向另一客户。
+    try {
+      if (realpathSync(root) !== root) return { warning: "Invalid linked task worktree. Verify member paths." };
+    } catch { return { warning: "Cannot verify task worktree member paths." }; }
     repos.push({ ...repo, root, rel: relativeCheckout(ws.checkoutRoot, root), fallback: false });
   }
   // 数量不符也可能是 manifest 删掉了原成员，不能把剩余部分说成完整任务树。
@@ -160,6 +197,7 @@ export interface StateInput {
   ws: Workspace;
   /** 已解析的 workflow（来自 resolveWorkflow）。 */
   workflow: ResolvedWorkflow;
+  coreOnly?: boolean;
   /** 活动任务的 worktree 装配状态（状态文件可读时才传；单仓与 polyrepo 任务树都有）。 */
   worktreeEnv?: WorktreeEnvInput;
   /** 按改动文件路由到的 spec 路径（相对 spec 根）；空 / 未采到不传。 */
@@ -246,7 +284,7 @@ export function buildStateSection(input: StateInput): string {
     taskTier = read.task.tier;
     const path = safeRelativePath(read.task.extra?.worktree_path);
     if (ws.repos && path !== null) {
-      const members = taskTreeRepos(ws, path, read.task.extra?.worktree_bases);
+      const members = taskTreeRepos(ws, path, read.task.extra?.worktree_bases, active.line ?? read.task.line ?? ws.line);
       if ("warning" in members) return buildWarning([members.warning]);
       treeRepos = members;
     }
@@ -323,7 +361,8 @@ export function buildStateSection(input: StateInput): string {
   // Code root 行（`spec/worktree.md` §任务根与代码根）：任务根 ≠ 会话 cwd 所在 checkout、
   // 或 polyrepo 任务树绑定存在时，告诉模型代码在哪；两者都不成立时不出本行（注入字节不变）。
   const codeRootLine = buildCodeRootLine(ws, taskDirPath, taskCheckoutRel, treeRepos);
-  if (codeRootLine !== null) {
+  // Core 不能从仅供兼容的旧镜像推导代码根。跨检出和成员仓由宿主校验后提供 taskPaths。
+  if (codeRootLine !== null && (!input.coreOnly || input.taskPaths)) {
     lines.push(codeRootLine);
   }
   // 装配状态行：有状态文件才出（无数据时注入字节与改造前一致）
@@ -349,7 +388,16 @@ export function buildStateSection(input: StateInput): string {
   if (artifacts.length > 0) {
     lines.push(`Artifacts: ${artifacts.join(", ")}`);
   }
-  lines.push(`Next: ${nextLine}`);
+  if (input.coreOnly) {
+    lines.push(status === "no_task" ? "Next: Read specs or nonllis_task status. No automatic adoption."
+      : "Next: Read-only. Verify the original PRD and customer line before resuming with Workflow enabled.");
+    if (workflow.source === "project") {
+      lines.push("Project rules (.nonllis/workflow.md). Stop on conflict.");
+      if (!body) lines.push(nextLine);
+    }
+  } else {
+    lines.push(`Next: ${nextLine}`);
+  }
   lines.push("");
 
   // 面包屑块正文（trim 掉块标签留下的首尾空白行）
@@ -450,7 +498,7 @@ function formatJournalLine(info: JournalInfo | null): string {
  * (none) 是受支持的形态（未定线会话可操作所有线的任务，start 后由 state 段跟随），
  * 只有配置客户线时才提示选线。
  */
-export function formatLine(ws: Workspace, opts?: StartupOpts): string {
+export function formatLine(ws: Workspace, opts?: StartupOpts, coreOnly = false): string {
   if (ws.line !== undefined && ws.line !== null) {
     const source = ws.lineSource === "env" && opts?.linesEnv !== undefined
       ? `from ${opts.linesEnv}`
@@ -459,6 +507,7 @@ export function formatLine(ws: Workspace, opts?: StartupOpts): string {
   }
   // (none)：未定线是受支持的用法——所有线的任务都可操作，start 某条线的任务后
   // 会话即跟随该线（state 段 `Line: <l> (from active task)` 行）。
+  if (coreOnly) return opts?.linesDir ? "Line: (none — read-only, see nonllis_line list)" : "Line: (none — read-only)";
   const tail = opts?.linesDir ? "; use nonllis_line use to select one" : "";
   return `Line: (none — all lines' tasks are operable; starting one adopts its line${tail})`;
 }
@@ -528,8 +577,9 @@ export function buildStartupSection(
   journalInfo: JournalInfo | null,
   workflow: ResolvedWorkflow,
   opts?: StartupOpts,
+  coreOnly = false,
 ): string {
-  const source = workflow.source === "project" ? ".nonllis/workflow.md" : "package default";
+  const source = coreOnly ? "off" : workflow.source === "project" ? ".nonllis/workflow.md" : "package default";
   const checkout = ws.isWorktree
     ? `${checkoutRelPath(ws)} (worktree of ${repoName(ws)})`
     : "main";
@@ -539,7 +589,7 @@ export function buildStartupSection(
   const poly = ws.repos !== undefined && gitInfo !== null && "repos" in gitInfo;
   const lines: string[] = [`Checkout: ${checkout}`];
   if (ws.repos !== undefined && gitInfo !== null && "repos" in gitInfo) {
-    lines.push(formatLine(ws, opts));
+    lines.push(formatLine(ws, opts, coreOnly));
     // 按成员仓视图顺序对齐查询结果：缺失的查询项补 n/a，避免行错位。
     const infoById = new Map(gitInfo.repos.map((r) => [r.id, r]));
     for (const repo of ws.repos) {

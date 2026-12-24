@@ -13,8 +13,9 @@
 
 import { existsSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import { capabilitySummary, memberPaths, recoveryWarning, type Capabilities } from "./capabilities.ts";
 import type { DelegateMode } from "../../delegate/toggle.ts";
-import { readDelegateContext, renderDelegateContext, type DelegateContext } from "../../delegate/context.ts";
+import { inspectionWarning, readDelegateContext, renderDelegateContext, type DelegateContext } from "../../delegate/context.ts";
 import {
   buildStartupSection,
   buildStateSection,
@@ -133,15 +134,16 @@ export async function renderState(
   ws: Workspace,
   exec: ExecFn,
   packageRoot: string,
-  options: { delegation?: DelegateMode } = {},
+  options: { delegation?: DelegateMode; capabilities?: Capabilities } = {},
 ): Promise<string> {
-  const view = sessionView(ws);
+  const coreOnly = !!options.capabilities && options.capabilities.workflow !== "on";
+  const view = sessionView(ws, undefined, coreOnly);
   if (view && !view.ok) return `[nonllis-warning] ${view.error}`;
   if (view) ws = view.ws;
   // 项目覆盖的 workflow.md 优先，回退 package 内置；缺块由 context 可见报错
-  const { delegation = "on" } = options;
+  const delegation = options.capabilities?.delegation ?? options.delegation ?? "on";
   const solo = delegation === "off" || typeof delegation === "object";
-  const workflow = resolveWorkflow(ws.checkoutRoot, packageRoot, WORKFLOW_STATUSES, solo);
+  const workflow = resolveWorkflow(ws.checkoutRoot, packageRoot, WORKFLOW_STATUSES, solo, coreOnly);
   // review 与 on 共用分档评审和收尾规则。只裁掉包内标记的可选派发指引，项目覆盖原样保留。
   if (delegation === "review" && workflow.source === "package") {
     for (const [status, body] of workflow.blocks) {
@@ -156,16 +158,27 @@ export async function renderState(
   }
   // worktree 装配状态与 spec 路由要读盘 / 跑 git，异步采集后交给纯函数构造
   const before = readDelegateContext(ws);
+  if (coreOnly && before && "task" in before) {
+    const warning = await inspectionWarning(ws, before, exec);
+    if (warning) return "[nonllis-warning] " + warning;
+  }
   const extras = before && "task" in before ? await collectExtras(ws, exec, before) : {};
   // git 查询期间可能发生切换或归档。按最新指针渲染，丢弃旧任务的环境与规范。
   const current = before && "task" in before ? readDelegateContext(ws) : before;
   if (current && "warning" in current) return `[nonllis-warning]\n${current.warning}\n`;
+  if (coreOnly && current && "task" in current && before && "task" in before &&
+      (current.root !== before.root || current.worktreePath !== before.worktreePath ||
+       current.dir !== before.dir || JSON.stringify(current.repos) !== JSON.stringify(before.repos))) {
+    return "[nonllis-warning] Active checkout changed. Inspect the task again.";
+  }
   // 路径是恢复任务所需的状态。只在允许派发时附带交接说明。
-  const dispatch = delegation === "on" || (delegation === "review" && current?.task.status === "in_progress");
+  const dispatch = !coreOnly && (delegation === "on" || (delegation === "review" && current?.task.status === "in_progress"));
   const taskPaths = current ? renderDelegateContext(current, dispatch) : undefined;
   const unchanged = before && "task" in before && before.dir === current?.dir &&
     before.worktreePath === current.worktreePath && before.line === current.line;
-  return buildStateSection({ ws, workflow, ...(unchanged ? extras : {}), taskPaths });
+  const state = buildStateSection({ ws, workflow, coreOnly, ...(unchanged ? extras : {}), taskPaths });
+  if (!coreOnly) return state;
+  return [recoveryWarning(ws), state].filter(Boolean).join("\n");
 }
 
 /**
@@ -180,17 +193,24 @@ export async function renderStartup(
   ws: Workspace,
   exec: ExecFn,
   packageRoot: string,
+  caps?: Capabilities,
 ): Promise<string> {
-  const view = sessionView(ws);
+  const coreOnly = !!caps && caps.workflow !== "on";
+  const view = sessionView(ws, undefined, coreOnly);
   if (view && !view.ok) return `[nonllis-warning] ${view.error}`;
-  if (view) {
-    ws = view.ws;
+  if (view) ws = view.ws;
+  if (view || (coreOnly && ws.repos)) {
     const active = readDelegateContext(ws);
     if (active && "warning" in active) return `[nonllis-warning] ${active.warning}`;
+    if (coreOnly && active) {
+      const warning = await inspectionWarning(ws, active, exec);
+      if (warning) return "[nonllis-warning] " + warning;
+    }
     if (active?.worktreePath) ws = { ...ws, repos: active.repos };
   }
   const root = ws.checkoutRoot;
-  const workflow = resolveWorkflow(root, packageRoot, WORKFLOW_STATUSES);
+  const workflow = resolveWorkflow(root, packageRoot, WORKFLOW_STATUSES, false, coreOnly);
+  const withSource = (text: string) => caps ? capabilitySummary(ws, caps) + "\n" + text : text;
   // journal 是仓库级状态：worktree 里读到的是分叉副本，统一读主 checkout（背景见 `spec/worktree.md`）
   const journalInfo = readJournalInfo(ws.repoRoot);
   // lines.dir / env 从 repos.json 同步读（纯读盘，开销可忽略）；不塞进 Workspace，
@@ -213,15 +233,15 @@ export async function renderStartup(
       lines === undefined
         ? undefined
         : { linesDir: lines.dir, ...(lines.env !== undefined ? { linesEnv: lines.env } : {}) };
-    const summary = buildStartupSection(ws, { repos }, journalInfo, workflow, opts);
-    if (!view) return summary;
+    const summary = withSource(buildStartupSection(ws, { repos }, journalInfo, workflow, opts, coreOnly));
+    if (!view) return coreOnly ? summary + "\n" + memberPaths(ws) : summary;
     return [
       summary,
-      "Member paths: " + ws.repos.map(r => r.id + "=" + r.root).join(", "),
-      "For a single customer task pass line to nonllis_task create. To set a session default use nonllis_line use, then continue immediately. Ask once only if the intended customer line is unclear.",
+      memberPaths(ws),
+      coreOnly ? "Use nonllis_line current/list for read-only inspection." : "For a single customer task pass line to nonllis_task create. To set a session default use nonllis_line use, then continue immediately. Ask once only if the intended customer line is unclear.",
     ].join("\n");
   }
   // 单仓 / manifest 非法：既有逻辑一行不变，查纪律根的 Branch。
   const [branchName, dirty] = await Promise.all([branch(exec, root), dirtyCount(exec, root)]);
-  return buildStartupSection(ws, { branch: branchName, dirty }, journalInfo, workflow);
+  return withSource(buildStartupSection(ws, { branch: branchName, dirty }, journalInfo, workflow, undefined, coreOnly));
 }

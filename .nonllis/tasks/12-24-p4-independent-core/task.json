@@ -1,0 +1,12 @@
+{
+  "name": "12-24-p4-independent-core",
+  "title": "P4 支持独立启用 Core、Workflow 和 Delegate",
+  "status": "in_progress",
+  "created_at": "2026-12-24",
+  "completed_at": null,
+  "branch": "main",
+  "parent": "12-24-lightweight-roadmap",
+  "notes": "",
+  "tier": "large",
+  "tier_base": "large"
+}

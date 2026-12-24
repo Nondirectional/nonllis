@@ -303,6 +303,19 @@ async function check() {
           assert.match(JSON.stringify(guard.first.input), /写规范前先核对校验与复核证据.*逐行自检.*必须先通过独立只读评审.*停止写入/);
           assert.equal(git("status", "--porcelain", "-uall"), before);
         }
+        const workflow = join(env.CODEX_HOME, "nonllis-workflow.disabled");
+        writeFileSync(workflow, "nonllis workflow off\n");
+        const core = await turn([task("status")], { message: "$nonllis:nonllis-update-spec" });
+        const queries = core.first.tools.find(t => t.name === "mcp__nonllis").tools;
+        assert.deepEqual(queries.map(t => t.name).sort(), ["nonllis_line", "nonllis_task", "nonllis_worktree"]);
+        assert(core.state.includes(custom) && core.state.includes("Workflow: off."));
+        assert(!core.state.includes("本轮仅供对应请求参考") && !core.state.includes("Map /nonllis-"));
+        assert(core.messages.some(m => m.includes("Delegate " + mode)));
+        assert.equal(core.messages.some(m => m.includes("主会话调度")), mode === "on");
+        if (mode === "review") assert(core.state.includes("acp_reviewer") && !core.state.includes("acp_worker"));
+        assert(JSON.stringify(requests.at(-1).input.at(-1)).includes("checkouts:"));
+        assert.equal(git("status", "--porcelain", "-uall"), before);
+        rmSync(workflow);
         if (mode !== "on") rmSync(flag);
       }
       const markers = {

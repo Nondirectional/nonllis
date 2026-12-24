@@ -1,7 +1,7 @@
 ---
 description: 初始化当前项目的 .nonllis/ 目录并接入 nonllis 工作流
 ---
-仅在明确要求初始化时执行。
+Workflow 关闭时只提示如何恢复并停止。仅在明确要求初始化时执行。
 请求参数 $ARGUMENTS
 
 执行 nonllis 初始化。项目里已有 `.nonllis/` 目录时跳到第 2 步，否则按以下步骤：

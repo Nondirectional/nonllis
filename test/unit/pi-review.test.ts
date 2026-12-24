@@ -9,7 +9,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { discoverAgents, packageDir } from "../../extensions/delegate/agents.ts";
 import { builtinPreference } from "../../extensions/delegate/model-edit.ts";
-import { reviewMarker, reviewMarkerPath } from "../../delegate/toggle.ts";
+import { disabledMarker, markerPath, workflowMarker, workflowMarkerPath, reviewMarker, reviewMarkerPath } from "../../delegate/toggle.ts";
 import delegate from "../../extensions/delegate/index.ts";
 
 let home: string;
@@ -48,6 +48,7 @@ function load(): Registered {
   const hooks = new Map<string, (...args: unknown[]) => unknown>();
   const commands: string[] = [];
   delegate({
+    exec: async () => ({ code: 1, stdout: "", stderr: "" }),
     registerTool: (tool: { name: string }) => tools.set(tool.name, tool as never),
     registerCommand: (name: string) => commands.push(name),
     registerShortcut: vi.fn(),
@@ -65,7 +66,7 @@ function noticeText(reg: Registered): string {
 
 function runDelegate(reg: Registered, input: Record<string, unknown>) {
   const execute = reg.tools.get("acp_delegate")!.execute;
-  return execute("test", input, undefined, undefined, { cwd, mode: "rpc", hasUI: false });
+  return execute("test", input, undefined, undefined, { cwd, mode: "rpc", hasUI: false, sessionManager: { getSessionId: () => "test" } });
 }
 
 it("review 模式仅暴露内置只读 reviewer 并注入 modeNotice，模型管理照常", () => {
@@ -150,4 +151,26 @@ it("review 模式下续跑、批量模型工具和其他绕过均不能派发非
   expect(resume.details).toBeUndefined();
   const models = await reg.tools.get("subagent_models")!.execute("test", { action: "list" }, undefined, undefined, { cwd, hasUI: false });
   expect(models.content[0].text).toContain("reviewer");
+});
+
+it("Core 加 Delegate 不允许 worker 代写待恢复的任务", async () => {
+  rmSync(reviewMarkerPath(piDir));
+  writeFileSync(workflowMarkerPath(piDir), workflowMarker);
+  mkdirSync(join(cwd, ".nonllis/RUNTIME"), { recursive: true });
+  writeFileSync(join(cwd, ".nonllis/RUNTIME/close-pending.json"), "{}");
+  const reg = load();
+  const result = await runDelegate(reg, { agent: "worker", task: "continue" });
+  expect(result.content[0].text).toContain("禁止委派写入");
+  expect(result.content[0].text).toContain("Pending close");
+});
+
+it.each(["off", "review", "broken"])("旧 Pi 派发工具在切到 %s 时拒绝启动 worker", async next => {
+  rmSync(reviewMarkerPath(piDir));
+  const reg = load();
+  if (next === "review") writeFileSync(reviewMarkerPath(piDir), reviewMarker);
+  else writeFileSync(markerPath(piDir), next === "off" ? disabledMarker : "bad");
+  const result = await runDelegate(reg, { agent: "worker", task: "test", async: true });
+  expect(result.content[0].text).toContain("派发设置");
+  expect(result.details).toBeUndefined();
+  expect(noticeText(reg)).not.toContain("主会话调度");
 });

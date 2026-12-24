@@ -37,7 +37,7 @@ import {
   type TaskJson,
 } from "./tasks.ts";
 import { loadReposConfig } from "./repos-config.ts";
-import { canonicalPath, listWorktrees, relativeCheckout, worktreeListOf, type Workspace, type WorktreeEntry } from "./workspace.ts";
+import { canonicalPath, listWorktrees, projectWorktrees, relativeCheckout, worktreeListOf, type Workspace, type WorktreeEntry } from "./workspace.ts";
 import {
   loadWorktreeConfig,
   renderTemplate,
@@ -1637,11 +1637,16 @@ async function actionStatus(ws: Workspace, exec: ExecFn): Promise<ActionResult> 
     lines.push(`config: ${loaded.missing ? "no .nonllis/worktree.json" : `invalid — ${loaded.error}`}`);
   }
 
-  const entries = await listWorktrees(exec, ws);
+  const missing: WorktreeEntry[] = [];
+  const entries = await projectWorktrees(exec, ws, missing);
   const worktreeRows = entries.filter((entry) => canonicalPath(entry.path) !== canonicalPath(ws.repoRoot));
 
   lines.push("worktrees:");
-  if (worktreeRows.length === 0) {
+  for (const entry of missing) {
+    anomalies.push(`worktree path missing on disk: ${entry.path} (run git worktree prune)`);
+    lines.push(`  ${displayCheckout(ws, entry.path)}  ${entry.branch ?? "detached"}  missing on disk`);
+  }
+  if (worktreeRows.length + missing.length === 0) {
     lines.push("  (none)");
   }
   const checks: string[] = [];

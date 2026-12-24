@@ -4,7 +4,8 @@ import { existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { delegateMode, disabledMarker, markerPath, modeNotice, reviewMarker, reviewMarkerPath } from "../../delegate/toggle.ts";
-import { setDelegation } from "../../cli/delegate.ts";
+import { workflowMarkerPath, workflowMode } from "../../delegate/toggle.ts";
+import { setWorkflow, setDelegation } from "../../cli/delegate.ts";
 
 const fsState = vi.hoisted(() => ({
   duplicateHome: null as string | null, caseHome: null as string | null, alias: null as [string, string] | null, closeFailure: false, rollback: false,
@@ -350,5 +351,37 @@ describe("review 模式偏好", () => {
     expect(readFileSync(reviewMarkerPath(codex), "utf8")).toBe(reviewMarker);
     expect(setDelegation("status", "all", root, env)).toBe("codex review\npi on");
     for (const [path, body] of keep) expect(readFileSync(path, "utf8")).toBe(body);
+  });
+});
+
+describe("Workflow 独立开关", () => {
+  it("默认只读查询，双端可重复切换，不改派发偏好", () => {
+    const { root, codex, pi, env } = setup();
+    expect(setWorkflow("status", "all", root, env)).toContain("pi on (默认)");
+    expect(existsSync(pi)).toBe(false);
+    setDelegation("review", "codex", root, env);
+    for (let i = 0; i < 2; i++) expect(setWorkflow("off", "all", root, env)).toContain(workflowMarkerPath(pi));
+    setWorkflow("on", "pi", root, env);
+    expect(workflowMode("pi", env)).toBe("on");
+    expect(workflowMode("codex", env)).toBe("off");
+    expect(delegateMode("codex", env)).toBe("review");
+    fsState.duplicateHome = codex;
+    expect(workflowMode("codex", env)).toHaveProperty("warning");
+    expect(() => setWorkflow("on", "all", root, env)).toThrow(/冲突/);
+  });
+
+  it("第二端写失败回滚第一端，链接和损坏标记均不得覆盖", () => {
+    const { root, codex, pi, env } = setup();
+    fsState.writeFailure = workflowMarkerPath(pi);
+    expect(() => setWorkflow("off", "all", root, env)).toThrow();
+    expect(existsSync(workflowMarkerPath(codex))).toBe(false);
+    fsState.writeFailure = null;
+    writeFileSync(workflowMarkerPath(pi), "bad");
+    symlinkSync(workflowMarkerPath(pi), workflowMarkerPath(codex));
+    for (const host of ["pi", "codex"] as const) {
+      expect(workflowMode(host, env)).toHaveProperty("warning");
+      expect(() => setWorkflow("on", host, root, env)).toThrow(/工作流/);
+    }
+    expect(readFileSync(workflowMarkerPath(pi), "utf8")).toBe("bad");
   });
 });

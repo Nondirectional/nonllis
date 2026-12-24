@@ -3,8 +3,8 @@ import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { CallToolRequestSchema, ListToolsRequestSchema, type Tool } from "@modelcontextprotocol/sdk/types.js";
 import type { TSchema } from "typebox";
 import { Value } from "typebox/value";
-import { executeTool, toolDefinitions } from "../extensions/nonllis/tools.ts";
-import { delegateMode } from "../delegate/toggle.ts";
+import { coreTools, executeTool, toolDefinitions } from "../extensions/nonllis/tools.ts";
+import { delegateMode, delegationChanged, staleDelegation, workflowMode, effectiveWorkflow } from "../delegate/toggle.ts";
 import { codexDispatch, codexNotice } from "./guidance.ts";
 import { bind, checkInit, mcpTurn, recordTurn, verifyTurn, type Host } from "./session.ts";
 
@@ -23,8 +23,13 @@ const tools: Tool[] = toolDefinitions.map(({ name, description, inputSchema }) =
 
 export function createServer(host: Host) {
   const server = new Server({ name: "nonllis", version: "0.2.4" }, { capabilities: { tools: {} } });
-  // 列表请求可能先于线程绑定。静态暴露恢复入口，每次调用再验证当前轮次。
-  server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools }));
+  // 列表可能先于线程绑定。仅按宿主设置裁剪，执行仍必须核对轮次、当前设置和完整参数。
+  const initial = workflowMode("codex", host.env);
+  const initialDelegation = delegateMode("codex", host.env);
+  const visible = initial === "on" ? tools : Object.entries(coreTools).map(([name, def]) => ({
+    name, description: def.description, inputSchema: closedSchema(def.inputSchema),
+  }));
+  server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: visible }));
   server.setRequestHandler(CallToolRequestSchema, async ({ params }, { signal }) => {
     try {
       const { name, arguments: args = {} } = params;
@@ -41,10 +46,15 @@ export function createServer(host: Host) {
       if (!bound.ws && name !== "nonllis_init") throw new Error("No .nonllis directory. Run nonllis_init first.");
       if (name === "nonllis_init") await checkInit(bound, turn.key, args, host.env);
       signal.throwIfAborted();
+      const delegation = delegateMode("codex", host.env);
+      const workflow = delegationChanged(initialDelegation, delegation) || delegationChanged(bound.delegation, delegation)
+        ? { warning: staleDelegation }
+        : effectiveWorkflow(initial, effectiveWorkflow(bound.workflow, workflowMode("codex", host.env)));
       const result = await executeTool(name, args, {
+        capabilities: { host: "codex", workflow, delegation },
         ...bound, packageRoot: host.packageRoot, signal,
         ...(name === "nonllis_task" && (args.action === "create" || args.action === "start" || args.action === "close")
-          ? { startView: { delegation: delegateMode("codex", host.env), skillPrefix: "$nonllis:" } }
+          ? { startView: { delegation, skillPrefix: "$nonllis:" } }
           : {}),
       });
       if (!result.ok) throw new Error(result.error);

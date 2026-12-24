@@ -2,7 +2,7 @@
 import { closeSync, fstatSync, lstatSync, mkdirSync, openSync, unlinkSync, writeFileSync } from "node:fs";
 import { resolve, sep } from "node:path";
 import { disabledMarker, hasMarker, markerPath, modeFromHome, reviewMarker, reviewMarkerPath,
-  type DelegateHost, type DelegateState } from "../delegate/toggle.ts";
+  workflowMarker, workflowMarkerPath, workflowFromHome, type DelegateHost, type DelegateState } from "../delegate/toggle.ts";
 import { modelHome, sameHostDirectory } from "./home.ts";
 
 function markerFor(home: string, mode: DelegateState) {
@@ -36,11 +36,17 @@ function createMarker(marker: { path: string; content: string }) {
   }
 }
 
+const delegation = { label: "派发", read: modeFromHome, marker: markerFor };
+const workflow = {
+  label: "工作流", read: workflowFromHome,
+  marker: (home: string, mode: DelegateState) => mode === "on" ? null : { path: workflowMarkerPath(home), content: workflowMarker },
+};
+
 /** 先独占新标记，再删旧标记。中断时至多出现冲突，避免两者都缺失而意外开启日常派发。 */
-function change(home: string, before: DelegateState, after: DelegateState) {
-  if (modeFromHome(home) !== before) throw new Error("派发设置在切换期间发生变化，拒绝覆盖 " + home);
-  const old = markerFor(home, before);
-  const next = markerFor(home, after);
+function change(setting: typeof delegation, home: string, before: DelegateState, after: DelegateState) {
+  if (setting.read(home) !== before) throw new Error(setting.label + "设置在切换期间发生变化，拒绝覆盖 " + home);
+  const old = setting.marker(home, before);
+  const next = setting.marker(home, after);
   if (next) {
     mkdirSync(home, { recursive: true });
     createMarker(next);
@@ -60,9 +66,17 @@ function change(home: string, before: DelegateState, after: DelegateState) {
 }
 
 export function setDelegation(action: "on" | "off" | "review" | "status", target: DelegateHost | "all", root: string, env: NodeJS.ProcessEnv) {
+  return configure(delegation, action, target, root, env);
+}
+
+export function setWorkflow(action: "on" | "off" | "status", target: DelegateHost | "all", root: string, env: NodeJS.ProcessEnv) {
+  return configure(workflow, action, target, root, env);
+}
+
+function configure(setting: typeof delegation, action: DelegateState | "status", target: DelegateHost | "all", root: string, env: NodeJS.ProcessEnv) {
   if (!env) throw new Error("缺少宿主环境");
-  if (action !== "status" && sameHostDirectory(env, [markerPath, reviewMarkerPath])) {
-    throw new Error("Codex 与 Pi 的用户目录相同，无法独立设置派发，请分别指定目录。");
+  if (action !== "status" && sameHostDirectory(env, [markerPath, reviewMarkerPath, workflowMarkerPath])) {
+    throw new Error("Codex 与 Pi 的用户目录相同，无法独立设置" + setting.label + "，请分别指定目录。");
   }
   const hosts: DelegateHost[] = target === "all" ? ["codex", "pi"] : [target];
   const entries = hosts.map(host => {
@@ -70,34 +84,38 @@ export function setDelegation(action: "on" | "off" | "review" | "status", target
     if (home === resolve(root) || home.startsWith(resolve(root) + sep)) {
       throw new Error("全局配置目录不能位于发行包内");
     }
-    return { host, home, before: modeFromHome(home) };
+    return { host, home, before: setting.read(home) };
   });
   if (action !== "status") {
     const changed = [];
     try {
       for (const entry of entries) {
         if (entry.before === action) continue;
-        change(entry.home, entry.before, action);
+        change(setting, entry.home, entry.before, action);
         changed.push(entry);
-        if (modeFromHome(entry.home) !== action) throw new Error("设置读回失败 " + entry.home);
+        if (setting.read(entry.home) !== action) throw new Error("设置读回失败 " + entry.home);
       }
     } catch (error) {
       const failures = [String(error)];
       for (const entry of changed.reverse()) {
         try {
-          if (modeFromHome(entry.home) === entry.before) continue;
-          change(entry.home, action, entry.before);
-          if (modeFromHome(entry.home) !== entry.before) throw new Error("设置读回失败 " + entry.home);
+          if (setting.read(entry.home) === entry.before) continue;
+          change(setting, entry.home, action, entry.before);
+          if (setting.read(entry.home) !== entry.before) throw new Error("设置读回失败 " + entry.home);
         } catch (cause) { failures.push(entry.host + " 回滚失败 " + String(cause)); }
       }
       for (const { host, home } of entries) {
-        try { failures.push(host + " " + modeFromHome(home)); }
+        try { failures.push(host + " " + setting.read(home)); }
         catch { failures.push(host + " 状态未知"); }
       }
       throw new Error(failures.join("\n"));
     }
   }
-  const lines = entries.map(({ host, before }) => host + " " + (action === "status" ? before : action));
+  const lines = entries.map(({ host, home, before }) => {
+    const mode = action === "status" ? before : action;
+    const source = mode === "on" ? "默认" : workflowMarkerPath(home);
+    return host + " " + mode + (setting === workflow ? " (" + source + ")" : "");
+  });
   if (action !== "status") lines.push("请重新启动宿主并新开会话。");
   return lines.join("\n");
 }

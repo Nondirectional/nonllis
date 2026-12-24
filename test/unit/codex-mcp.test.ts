@@ -142,7 +142,7 @@ it("客户线不一致时拒写，同一目录正确透传成员仓分支、spec
   const fx = makePolyrepo(join(root, "poly"));
   host.cwd = fx.platform;
   const call = await connect(host);
-  await prompt({ ...host, env: { NONLLIS_LINE: "hy" } });
+  await prompt({ ...host, env: { ...host.env, NONLLIS_LINE: "hy" } });
   const create = { action: "create", title: "line", slug: "test-line" };
   expect(await call("task", create, meta(), true)).toContain("mismatch");
   expect(existsSync(join(fx.platform, ".nonllis/RUNTIME"))).toBe(false);
@@ -651,4 +651,79 @@ it("设置损坏时三个阶段都暂停派发，保留独立评审门禁", asyn
   expect(started).toContain("Keep required reviews pending");
   expect(started).not.toContain("nonllis-check prepare");
   expect(await state("in_progress")).toContain("Missing required reviews block commits");
+});
+
+it("旧工具表跨越 Workflow 切换仍拒写，损坏设置可查状态，恢复需新会话", async () => {
+  const { host } = fixture();
+  const call = await connect(host);
+  await prompt(host);
+  const home = host.env.CODEX_HOME!;
+  mkdirSync(home);
+  const flag = join(home, "nonllis-workflow.disabled");
+  writeFileSync(flag, "nonllis workflow off\n");
+  expect(await call("init", {}, meta(), true)).toContain("mismatch");
+  await prompt(host);
+  expect(await call("init", {}, meta(), true)).toContain("Workflow");
+  expect(readdirSync(host.cwd)).toEqual([]);
+  const dot = join(host.cwd, ".nonllis");
+  mkdirSync(join(dot, "spec"), { recursive: true });
+  writeFileSync(join(dot, "spec/index.md"), "# Specs");
+  writeFileSync(join(host.cwd, "AGENTS.md"), "- Tasks: test — create via nonllis_task before modifying files");
+  writeFileSync(flag, "bad");
+  const blocked = await prompt(host);
+  expect(blocked).toContain("AGENTS.md");
+  expect(blocked).toContain("[nonllis-warning]");
+  const read = await connect(host);
+  expect(await read("task", { action: "status" })).toContain("Workflow blocked");
+  expect(await read("worktree", { action: "status" })).toBeTruthy();
+  for (const [name, args] of [
+    ["init", {}], ["journal", { title: "manual", summary: "forbidden" }],
+    ...["up", "down", "merge"].map(action => ["worktree", { action }] as const),
+    ...["use", "clear"].map(action => ["line", { action }] as const),
+    ...["current", "list", "create", "start", "archive", "close", "finish"].map(action => ["task", { action }] as const),
+  ] as const) expect(await read(name, args, meta(), true)).toContain("Workflow: off");
+  rmSync(flag);
+  await prompt(host);
+  expect(await read("init", {}, meta(), true)).toContain("Workflow");
+  expect(readdirSync(dot)).toEqual(["spec"]);
+  expect(readFileSync(join(dot, "spec/index.md"), "utf8")).toBe("# Specs");
+});
+
+it("Core 只读定位客户线，显式错线不返回其他客户的代码根", async () => {
+  const { root, host } = fixture();
+  const fx = makePolyrepo(join(root, "poly"));
+  host.cwd = fx.platform;
+  host.env.NONLLIS_LINE = "hy";
+  const create = await connect(host);
+  await prompt(host);
+  await create("task", { action: "create", title: "HY", slug: "query" });
+  const name = readdirSync(join(host.cwd, ".nonllis/tasks/lines/hy"))[0];
+  mkdirSync(host.env.CODEX_HOME!);
+  writeFileSync(join(host.env.CODEX_HOME!, "nonllis-workflow.disabled"), "nonllis workflow off\n");
+  const call = await connect(host);
+  await prompt(host, "other");
+  expect(await call("task", { action: "status", name }, meta("other"))).toContain(fx.lineRepo("hy", "backend"));
+  expect(await call("line", { action: "current" }, meta("other"))).toContain("hy");
+  expect(await call("line", { action: "list" }, meta("other"))).toContain("yt");
+  expect(await call("line", { action: "use", line: "yt" }, meta("other"), true)).toContain("Workflow");
+  host.env.NONLLIS_LINE = "yt";
+  await prompt(host, "other");
+  expect(await call("task", { action: "status", name }, meta("other"), true)).toMatch(/line/i);
+  expect(existsSync(join(host.cwd, ".nonllis/RUNTIME/lines"))).toBe(false);
+});
+
+it("Delegate 改变后 Codex 旧轮次和缓存的 MCP 均不得沿用旧权限", async () => {
+  const { host } = fixture();
+  const home = host.env.CODEX_HOME!;
+  mkdirSync(home);
+  writeFileSync(join(home, "nonllis-delegate.disabled"), "nonllis delegate off\n");
+  const call = await connect(host);
+  await prompt(host);
+  rmSync(join(home, "nonllis-delegate.disabled"));
+  writeFileSync(join(home, "nonllis-delegate.review"), "nonllis delegate review\n");
+  expect(await call("init", {}, meta(), true)).toContain("mismatch");
+  await prompt(host);
+  expect(await call("init", {}, meta(), true)).toContain("派发设置");
+  expect(readdirSync(host.cwd)).toEqual([]);
+  expect(await (await connect(host))("init")).toContain("Delegation: review");
 });

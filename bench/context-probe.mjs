@@ -14,7 +14,7 @@ const prd = '# Label\n\n## Requirements\n\n- Label\n\n## Acceptance Criteria\n\n
 const toolName = t => t.name ?? t.function?.name ?? '';
 
 // Codex 累积多轮开发者消息。只在最后一条状态中找 Next，不能用历史状态补齐缺块。
-export function measure(body, expected) {
+export function measure(body, expected, coreOnly = false) {
   // 固定脚本每轮以助手消息结束。工具调用和回执仍属同一轮，不能切断其前面的快照。
   const turn = body.input
     ? body.input.slice(body.input.findLastIndex(m => m.role === 'assistant') + 1)
@@ -33,7 +33,12 @@ export function measure(body, expected) {
   const next = lines.slice(j).join('\n').split(/\n(?:Active task: |Map \/nonllis|<\/|# )/)[0].trim();
   const own = body.tools.filter(t => /^(?:mcp__nonllis(?:__|$)|nonllis_)/.test(toolName(t)));
   const names = own.flatMap(t => t.tools ?? [t]).map(toolName);
-  for (const id of ['init', 'task', 'line', 'worktree', 'journal']) {
+  if (coreOnly) {
+    assert.ok(snapshot.includes('Workflow: off.') && !snapshot.includes('非小改') && !snapshot.includes('create first'));
+    assert.equal(names.length, 3);
+  }
+  const ids = coreOnly ? ['task', 'line', 'worktree'] : ['init', 'task', 'line', 'worktree', 'journal'];
+  for (const id of ids) {
     assert.ok(names.some(s => s.endsWith('nonllis_' + id)));
   }
   return {
@@ -44,7 +49,7 @@ export function measure(body, expected) {
   };
 }
 
-async function probe(host, state) {
+async function probe(host, state, coreOnly = false) {
   const b = box();
   const pi = host === 'pi';
   const active = state === 'in_progress';
@@ -63,8 +68,8 @@ async function probe(host, state) {
       assert.ok(body.model === freeModel && obs.effort === 'low');
       assert.ok(obs.workflow && obs.state && obs.role === 'main' && !obs.guidance);
       const reply = rows.at(-1)?.phase === phase;
-      const stats = measure(body, phase === 'start' ? 'no_task' : state);
-      rows.push({ host, state, phase, path: b.cwd.length, ...stats });
+      const stats = measure(body, phase === 'start' ? 'no_task' : state, coreOnly);
+      rows.push({ host, state, ...(coreOnly && { workflow: 'off' }), phase, path: b.cwd.length, ...stats });
       let call;
       if (reply) {
         const result = (body.input ?? body.messages).findLast(m => m.type === 'function_call_output' || m.role === 'tool');
@@ -88,6 +93,7 @@ async function probe(host, state) {
     const args = prepare(b, { host, w: true, d: true, model: freeModel, task: 'Label' },
       { 'src/label.cjs': "module.exports = 'OK';\n" }, active ? { name, prd } : null);
     b.setup(process.execPath, join(root, 'dist/cli.mjs'), 'delegate', 'review', host);
+    if (coreOnly) b.setup(process.execPath, join(root, 'dist/cli.mjs'), 'workflow', 'off', host);
     server.listen(b.socket);
     await once(server, 'listening');
     client = session(b, host, args, AbortSignal.timeout(45000));
@@ -114,6 +120,7 @@ async function probe(host, state) {
 
 if (import.meta.main) {
   for (const host of ['pi', 'codex']) {
-    for (const state of ['no_task', 'in_progress']) await probe(host, state);
+    if (process.argv.includes('--core')) await probe(host, 'no_task', true);
+    else for (const state of ['no_task', 'in_progress']) await probe(host, state);
   }
 }

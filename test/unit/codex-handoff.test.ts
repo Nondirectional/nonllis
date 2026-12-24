@@ -34,6 +34,7 @@ import {
 import {
   buildStateSection,
 } from "../../extensions/nonllis/context.ts";
+import { executeTool } from "../../extensions/nonllis/tools.ts";
 import { runJournal } from "../../extensions/nonllis/journal.ts";
 import { localDate, readActiveTask, readTaskJson, runTaskAction, type ActionResult, type TaskActionParams } from "../../extensions/nonllis/tasks.ts";
 import { runWorktreeAction } from "../../extensions/nonllis/worktree.ts";
@@ -443,6 +444,26 @@ describe("跨宿主镜像归属", () => {
 });
 
 describe("显式接管与双向往返", () => {
+  it.each([[PI_A, CODEX_A, "codex"], [CODEX_A, PI_B, "pi"]] as const)("%s → %s 只读定位，恢复开关后正常接续", async (from, to, host) => {
+    const { root, pkg } = makeProject();
+    const name = "12-16-view";
+    makeTask(root, name, { status: "planning" });
+    writeFileSync(join(root, ".nonllis/tasks", name, "prd.md"), VALID_PRD);
+    writeOwnPointer(wsFor(root, from), name, "feat-x");
+    const before = treeHash(root);
+    const ctx = { ws: wsFor(root, to), exec: gitExec, cwd: root, packageRoot: pkg };
+    const capabilities = { host, workflow: "off", delegation: "review" } as const;
+    const view = await executeTool("nonllis_task", { action: "status", name }, { ...ctx, capabilities });
+    expect(view.ok && view.text).toContain("PRD: " + join(root, ".nonllis/tasks", name, "prd.md"));
+    expect(view.ok && view.text).toContain("Code paths: " + root);
+    expect(view.ok && view.text).not.toContain("Active task:");
+    const start = { action: "start", name };
+    expect((await executeTool("nonllis_task", start, { ...ctx, capabilities })).ok).toBe(false);
+    expect(treeHash(root)).toBe(before);
+    const adopted = await executeTool("nonllis_task", start, { ...ctx, capabilities: { ...capabilities, workflow: "on" } });
+    expect(adopted.ok && adopted.text).toContain("Started " + name);
+  });
+
   it("pi 规划 → Codex 空 PRD 拒绝 → 获批后按名称启动 → pi 新窗口显式收养进行中任务", async () => {
     const { root, pkg } = makeProject();
     const piWs = wsFor(root, PI_A);

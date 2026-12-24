@@ -14,7 +14,7 @@
  *   fallbackWorkspace / resolveWorkspace 返回值和测试里的 wsFor 字面量一个字都不用改。
  */
 
-import { realpathSync, statSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { basename, relative, resolve } from "node:path";
 import { branch, type ExecFn } from "./git.ts";
 import { loadReposConfig, type LinesConfig, type ReposConfig } from "./repos-config.ts";
@@ -465,6 +465,58 @@ export async function worktreeListOf(exec: ExecFn, dir: string): Promise<Worktre
 /** 列出当前仓库的全部 worktree 记录；非 git / 命令失败返回空数组（调用方降级）。 */
 export async function listWorktrees(exec: ExecFn, ws: Workspace): Promise<WorktreeEntry[]> {
   return worktreeListOf(exec, ws.checkoutRoot);
+}
+
+/** 关联检出的 .git 和管理目录里的 gitdir 必须互相指向，防止目录搬移后误读旧登记。 */
+export function checkoutLocationMatches(dir: string): boolean {
+  const file = resolve(dir, ".git");
+  try {
+    const stat = lstatSync(file, { throwIfNoEntry: false });
+    if (!stat || stat.isDirectory()) return true;
+    if (!stat.isFile()) return false;
+    const link = /^gitdir: (.+)$/.exec(readFileSync(file, "utf8").trimEnd());
+    if (!link) return false;
+    const admin = resolve(dir, link[1]);
+    // 子模块与独立 git-dir 也使用文件形式的 .git，但没有 worktree 专用的 commondir。
+    if (!existsSync(resolve(admin, "commondir"))) return true;
+    const back = readFileSync(resolve(admin, "gitdir"), "utf8").trimEnd();
+    return realpathSync(resolve(admin, back)) === file;
+  } catch { return false; }
+}
+
+/** Git 会从独立子项目向上找到外层仓库。只在当前项目本身是该仓检出时才跨工作树读任务。 */
+export async function projectWorktrees(
+  exec: ExecFn, ws: Workspace, missing?: WorktreeEntry[], target?: string,
+): Promise<WorktreeEntry[]> {
+  const entries = await listWorktrees(exec, ws);
+  if (!entries.length || entries[0].bare || canonicalPath(entries[0].path) !== ws.repoRoot ||
+      !entries.some(entry => canonicalPath(entry.path) === ws.checkoutRoot)) return [];
+  // 未 prune 的旧地址可能已被另一项目复用。向每个候选检出确认顶层目录和 Git 公共目录。
+  const identity = async (cwd: string, entry?: WorktreeEntry) => {
+    try {
+      if (!checkoutLocationMatches(cwd)) return null;
+      const args = ["rev-parse", "--show-toplevel", "--path-format=absolute", "--git-common-dir"];
+      if (entry) args.push("--symbolic-full-name", "HEAD");
+      const result = await exec("git", args, { cwd, timeout: GIT_TIMEOUT_MS });
+      const [top, common, ref] = result.stdout.trimEnd().split("\n");
+      if (entry && ref !== (entry.detached ? "HEAD" : "refs/heads/" + entry.branch)) return null;
+      if (result.code === 0 && top && common && canonicalPath(top) === cwd) return canonicalPath(common);
+    } catch { /* 无法确认归属时不跨检出读取。 */ }
+    return null;
+  };
+  const common = entries.length > 1 && await identity(ws.checkoutRoot);
+  const confirmed = [];
+  for (const entry of entries) {
+    const dir = resolve(entry.path);
+    if (target && dir !== target) continue;
+    if (!existsSync(dir)) {
+      missing?.push(entry);
+      continue;
+    }
+    if (canonicalPath(dir) !== dir) continue;
+    if (dir === ws.checkoutRoot || (common && await identity(dir, entry) === common)) confirmed.push(entry);
+  }
+  return confirmed;
 }
 
 /** 任务目录是否已提交到当前分支（`git ls-files --error-unmatch`）；非 git / 失败按「未提交」处理。 */

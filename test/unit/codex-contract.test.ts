@@ -362,7 +362,7 @@ describe("runtime 共享注入与 pi 适配同源", () => {
       process.env,
     );
     expect(sections.nonllis_state).toBe(await renderState(ws, failingExec, REPO_ROOT));
-    expect(sections.nonllis_startup).toBe(await renderStartup(ws, failingExec, REPO_ROOT));
+    expect(sections.nonllis_startup).toBe(await renderStartup(ws, failingExec, REPO_ROOT, { host: "pi", workflow: "on", delegation: "on" }));
     expect(String(sections.nonllis_state)).toContain("Status: no_task");
     expect(String(sections.nonllis_startup)).toContain("Checkout: main");
     // 同一状态重复渲染字节一致
@@ -408,4 +408,61 @@ describe("runtime 共享注入与 pi 适配同源", () => {
     await exec("git", ["show"], { cwd: "/session/root/member" });
     expect(calls[0].cwd).toBe("/session/root/member");
   });
+});
+
+it("Pi 缓存的完整工具在关闭 Workflow 后不能写入或清理指针", async () => {
+  const home = makeTempDir("pi-user-");
+  vi.stubEnv("PI_CODING_AGENT_DIR", home);
+  const cwd = makeTempDir("pi-core-");
+  const sessions = join(cwd, ".nonllis/RUNTIME/sessions");
+  mkdirSync(sessions, { recursive: true });
+  const stale = join(sessions, "stale.json");
+  const pointer = JSON.stringify({ task: "01-01-gone", checkout: ".", branch: null });
+  writeFileSync(stale, pointer);
+  const ctx = { cwd, sessionManager: { getSessionId: () => "stale" } };
+  const { pi, handlers, tools } = makeMockPi();
+  nonllisExtension(pi);
+  await handlers.session_start({}, ctx);
+  writeFileSync(join(home, "nonllis-workflow.disabled"), "nonllis workflow off\n");
+  expect(tools).toHaveLength(5);
+  for (const tool of tools) {
+    const result = await tool.execute("id", { action: tool.name === "nonllis_line" ? "clear" : "current" }, undefined, undefined, ctx);
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toContain("Workflow");
+  }
+  const sections: Record<string, string> = {};
+  await handlers.before_agent_start({ systemPromptOptions: { sections } }, ctx);
+  expect(sections.nonllis_core).toContain("设置已变化");
+  expect(sections.nonllis_state).not.toContain("create first");
+  expect(readFileSync(stale, "utf8")).toBe(pointer);
+});
+
+it.each(["review", "broken"])("Pi 旧会话不能按已过期的 off 收尾，当前设置 %s", async next => {
+  const home = makeTempDir("pi-user-");
+  vi.stubEnv("PI_CODING_AGENT_DIR", home);
+  const disabled = join(home, "nonllis-delegate.disabled");
+  writeFileSync(disabled, "nonllis delegate off\n");
+  const { createStartedTask, makeCloseRepo } = await import("../fixtures/close.ts");
+  const fx = makeCloseRepo("pi-stale-close-");
+  try {
+    const name = await createStartedTask(fx, "gate", { tier: "large" });
+    const oid = fx.commit("feat: gate\n\nTask: " + name, ["src/feature.ts"], fx.root, [".nonllis/tasks/" + name]);
+    const ctx = { cwd: fx.root, sessionManager: { getSessionId: () => "close-test" } };
+    const { pi, handlers, tools } = makeMockPi(fx.exec);
+    nonllisExtension(pi);
+    await handlers.session_start({}, ctx);
+    rmSync(disabled);
+    writeFileSync(join(home, "nonllis-delegate.review"), next === "review" ? "nonllis delegate review\n" : "bad");
+    const journal = fx.read(".nonllis/workspace/non/journal-1.md");
+    const task = fx.read(".nonllis/tasks/" + name + "/task.json");
+    const result = await tools.find(t => t.name === "nonllis_task").execute("id", {
+      action: "close", name, summary: "测试权限变化", tests: ["npm test 通过"],
+      review: { kind: "self", outcome: "passed", conclusion: "逐行自检和全量验证通过", commits: [oid] },
+    }, undefined, undefined, ctx);
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toContain("派发设置");
+    expect(fx.git(["rev-parse", "HEAD"])).toBe(oid);
+    expect(fx.read(".nonllis/tasks/" + name + "/task.json")).toBe(task);
+    expect(fx.read(".nonllis/workspace/non/journal-1.md")).toBe(journal);
+  } finally { fx.cleanup(); }
 });

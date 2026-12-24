@@ -1,14 +1,15 @@
 /** 宿主绑定只用于核对请求来源。每次调用重新叠加会话选择与任务归属，避免同轮切线读到旧视图。 */
 import { lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
-import { readDelegateContext } from "../../delegate/context.ts";
+import { dirname, join, relative, resolve, sep } from "node:path";
+import type { ExecFn } from "./git.ts";
+import { inspectionWarning, readDelegateContext } from "../../delegate/context.ts";
 import { writeFileAtomic } from "./atomic.ts";
 import { checkedPath, PENDING, readRecord } from "./close-files.ts";
 import { formatLine } from "./context.ts";
 import { readOwnPointer, readSessionPointer, RUNTIME_DIR, type OwnPointer } from "./pointers.ts";
 import { loadReposConfig, type ReposConfig } from "./repos-config.ts";
 import { resolveTaskTarget } from "./tasks.ts";
-import { isValidLineName, repoViewsFor, sanitizeSessionKey, type Workspace } from "./workspace.ts";
+import { checkoutLocationMatches, isValidLineName, repoViewsFor, sanitizeSessionKey, type Workspace } from "./workspace.ts";
 
 type Failure = { ok: false; error: string; invalidSelection?: boolean; missingConfig?: boolean };
 type View = {
@@ -26,12 +27,21 @@ function fail(error: string): Failure {
 }
 
 // 任务目录可能在客户线检出删除后仍存在，不能据此接受新选择。
-function availableLines(root: string, dir: string): string[] {
+function availableLines(root: string, lines: NonNullable<ReposConfig["lines"]>): string[] {
   try {
-    const container = resolve(realpathSync(root), dir);
+    const container = resolve(realpathSync(root), lines.dir);
     if (realpathSync(container) !== container) return [];
     return readdirSync(container, { withFileTypes: true })
       .filter(entry => entry.isDirectory() && isValidLineName(entry.name))
+      // 线目录和成员可能分别被链接替换。缺失成员沿用原有 fallback，链接不能作为另一条线的检出。
+      .filter(entry => lines.repos.every(member => {
+        const lineRoot = resolve(container, entry.name);
+        const path = resolve(lineRoot, member.path);
+        if (path !== lineRoot && !path.startsWith(lineRoot + sep)) return false;
+        try {
+          return !lstatSync(path, { throwIfNoEntry: false }) || (realpathSync(path) === path && checkoutLocationMatches(path));
+        } catch { return false; }
+      }))
       .map(entry => entry.name).sort();
   } catch {
     return [];
@@ -91,17 +101,37 @@ export function pointerTarget(ws: Workspace, name: string, pointer: OwnPointer) 
 }
 
 /** override 仅用于预检 use / clear，不提前改动偏好文件。 */
-export function sessionView(host: Workspace, override?: string | null): View | Failure | null {
+export function sessionView(host: Workspace, override?: string | null, coreOnly = false): View | Failure | null {
   const manifest = host.repos ? loadReposConfig(host.checkoutRoot) : null;
+  // 未列入 lines.repos 的共享仓和缺失线成员的回退路径也必须属于主检出。
+  if (manifest?.ok && coreOnly) {
+    const { root, repos, lines } = manifest.config;
+    const container = lines && resolve(host.checkoutRoot, lines.dir);
+    try {
+      for (const repo of repos) {
+        const path = resolve(host.checkoutRoot, root, repo.path);
+        if (lines && container && path.startsWith(container + sep)) {
+          // 线容器也可收纳主检出。只有实际落在合法客户线的成员目录内才算冲突。
+          const candidate = relative(container, path).split(sep)[0];
+          if (isValidLineName(candidate) && lines.repos.some(member => {
+            const checkout = resolve(container, candidate, member.path);
+            return path === checkout || path.startsWith(checkout + sep);
+          })) return fail("Main repository path overlaps customer lines. Verify repos.json.");
+        }
+        if (path !== host.checkoutRoot) checkedPath(host.checkoutRoot, relative(host.checkoutRoot, path).split(sep).join("/"), true);
+      }
+    } catch { return fail("Invalid main repository path. Verify repos.json and member directories."); }
+  }
   if (!manifest?.ok || !manifest.config.lines) {
     // 已有偏好的会话不能因为客户线配置被删除就转而创建平台任务。
     if (readSelection(preferenceFile(host)) !== null) {
-      return { ...fail("Saved customer line has no configuration. Restore repos.json lines or run nonllis_line clear."), missingConfig: true };
+      return { ...fail(coreOnly ? "Restore repos.json lines to inspect the saved customer line." : "Saved customer line has no configuration. Restore repos.json lines or run nonllis_line clear."), missingConfig: true };
     }
     // 单次指定客户线不会保存偏好。清单缺失时仍按全部线检查自有指针，
     // 防止单仓的失效指针清理或下一次 create 覆盖尚未收尾的任务。
-    const pointer = readSessionPointer(host.repoRoot, host.sessionKey);
-    if (pointer?.task && pointer.line) {
+    // 旧会话没有 line 字段。Core 仍须从任务目录与 task.json 核实归属，不能直接展示主检出。
+    const pointer = coreOnly ? readOwnPointer(host) : readSessionPointer(host.repoRoot, host.sessionKey);
+    if (pointer?.task && (coreOnly || pointer.line)) {
       const target = resolveTaskTarget({ ...host, line: null }, pointer.task);
       if (!target.ok) return target;
       if (target.dir && target.line) {
@@ -114,8 +144,8 @@ export function sessionView(host: Workspace, override?: string | null): View | F
   const config = manifest.config;
   const lines = manifest.config.lines;
   if (host.lineWarning) return fail(host.lineWarning);
-  const available = availableLines(host.checkoutRoot, lines.dir);
-  const hint = `Use nonllis_line use or clear. Available lines: ${available.join(", ") || "(none)"}.`;
+  const available = availableLines(host.checkoutRoot, lines);
+  const hint = `${coreOnly ? "Verify customer line paths." : "Use nonllis_line use or clear."} Available lines: ${available.join(", ") || "(none)"}.`;
   const selected = override === undefined ? readSelection(preferenceFile(host)) : override;
   if (selected !== null && (typeof selected !== "string" || !available.includes(selected))) {
     const error = typeof selected === "string" ? "Invalid customer line" : selected.error;
@@ -135,24 +165,23 @@ export function sessionView(host: Workspace, override?: string | null): View | F
   return { ok: true, ws, config, available, selected, task, active };
 }
 
-export function describeLine(view: View): string {
+export function describeLine(view: View, coreOnly = false, ctx = readDelegateContext(view.ws)): string {
   const { ws, config, selected, task } = view;
-  const ctx = readDelegateContext(ws);
   const paths = ctx && "warning" in ctx ? [ctx.warning] :
     (ctx?.repos ?? ws.repos ?? []).map(r => `Repo ${r.id}: ${r.root}${r.fallback ? " (main checkout fallback)" : ""}`);
   return [
-    formatLine(ws, { linesDir: config.lines!.dir, linesEnv: config.lines!.env }),
+    formatLine(ws, { linesDir: config.lines!.dir, linesEnv: config.lines!.env }, coreOnly),
     `Session default: ${selected ?? "(none)"} | Active task: ${task ?? "(none)"}`,
     ...paths,
   ].join("\n");
 }
 
-export function runLineAction(ws: Workspace, params: Record<string, unknown>) {
+export async function runLineAction(ws: Workspace, params: Record<string, unknown>, exec: ExecFn, coreOnly = false) {
   const { action, line } = params;
   if (!["list", "current", "use", "clear"].includes(String(action))) return fail("Invalid nonllis_line action.");
   if (action !== "use" && line !== undefined) return fail("Only use accepts line.");
   if (action === "use" && typeof line !== "string") return fail("use requires line.");
-  const view = sessionView(ws, action === "clear" ? null : typeof line === "string" ? line : undefined);
+  const view = sessionView(ws, action === "clear" ? null : typeof line === "string" ? line : undefined, coreOnly);
   if (!view) return fail("Customer lines require a lines configuration in .nonllis/repos.json.");
   if (!view.ok) {
     // 损坏的偏好不能阻断发现有效选项。
@@ -174,7 +203,12 @@ export function runLineAction(ws: Workspace, params: Record<string, unknown>) {
   }
   if (!view.ok) return { ok: true as const, text: "Session default cleared. No customer lines configured." };
   const list = action === "list" ? `Available lines: ${view.available.map(l => l === view.ws.line ? "*" + l : l).join(", ") || "(none)"}\n` : "";
-  return { ok: true as const, text: list + describeLine(view) };
+  const ctx = readDelegateContext(view.ws);
+  if (coreOnly && ctx && "task" in ctx) {
+    const warning = await inspectionWarning(view.ws, ctx, exec);
+    if (warning) return fail(warning);
+  }
+  return { ok: true as const, text: list + describeLine(view, coreOnly, ctx) };
 }
 
 /** 显式点名的历史任务可能属于已结束的临时线，不能把会话默认线写回归档。 */

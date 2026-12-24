@@ -50,16 +50,16 @@ export interface InitOptions {
 /**
  * AGENTS.md 托管块的起止标记与单仓内容（design.md §3.6，四行正文原样使用）。
  * 单仓块的字符串只此一份：managedBlockContent(undefined) 原样返回它，
- * 保证不传 repos 时 init 的输出与历史逐字节一致（零退化护栏，背景见 `spec/polyrepo.md` §单仓 ↔ polyrepo 行为差异）。
+ * 保证不传 repos 时不插入多仓行（零退化护栏，背景见 `spec/polyrepo.md` §单仓 ↔ polyrepo 行为差异）。
  */
 const BLOCK_START = "<!-- NONLLIS:START -->";
 const BLOCK_END = "<!-- NONLLIS:END -->";
 const BLOCK_CONTENT = [
   BLOCK_START,
   "## nonllis",
-  "- Workflow: `.nonllis/workflow.md` if present, else package default; see /nonllis-start status.",
+  "- Workflow: `.nonllis/workflow.md` if present, else package default when enabled; see /nonllis-start status.",
   "- Specs: `.nonllis/spec/index.md` — read before coding.",
-  "- Tasks: `.nonllis/tasks/<name>/` — create via nonllis_task before modifying files when no small-edit exception applies; formal close via nonllis_task close.",
+  "- Tasks: `.nonllis/tasks/<name>/` — with Workflow enabled, create via nonllis_task before modifying files when no small-edit exception applies; formal close via nonllis_task close.",
   "- Journal: `.nonllis/workspace/non/journal-*.md`.",
   BLOCK_END,
 ].join("\n");
@@ -108,7 +108,7 @@ export function buildManifestInput(options: ReposManifestInput): unknown {
 
 /**
  * 生成 AGENTS.md 托管块内容，按 config 形态分叉（design.md §3）：
- * - config 为 undefined（单仓）：原样返回 BLOCK_CONTENT——与历史逐字节相同；
+ * - config 为 undefined（单仓）：原样返回 BLOCK_CONTENT；
  * - 有 config（polyrepo）：在 `- Journal:` 行之前插一行 `- Repos: …`，行尾按 lines 配置分叉：
  *   lines 省略 → `<n> repo(s).`；lines 有但 env 省略 → `… under <dir>/.`；
  *   env 有 → `… under <dir>/ or <env>.`。

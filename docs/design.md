@@ -12,6 +12,12 @@
 5. **可见降级**：找不到 `.nonllis/` → 完全静默；找到但数据损坏 → 注入一段 `<nonllis-warning>`，让用户看见并修。
 6. **无 Python、无子进程**：只用 `node:fs` / `node:path` / `node:child_process`（仅 `git` 查询）。
 
+## 能力组合
+
+下文的完整流程适用于 Workflow 开启时。Core 基于 `.nonllis/` 识别项目，独立呈现任务、规范、工作树及客户线。CLI 的 `nonllis workflow on|off|status [codex|pi|all]` 只设置当前用户的工作流偏好。Delegate 单独读取其三态设置。
+
+关闭 Workflow 后，Pi 和 Codex 只公布三种查询工具。共享执行入口再次按只读参数表验证，避免缓存工具写入。查询任务用 status，可按 name 只读定位。会话恢复不自动接管。项目覆盖继续有效，已有任务或中断收尾须重新开启工作流并核对原有审批和评审。详见 [使用说明](../README.md#只使用项目上下文)。
+
 ## 1. Package 布局
 
 ```
@@ -334,9 +340,9 @@ parameters: Type.Object({
    ```
    <!-- NONLLIS:START -->
    ## nonllis
-   - Workflow: `.nonllis/workflow.md` if present, else package default; see /nonllis-start status.
+   - Workflow: `.nonllis/workflow.md` if present, else package default when enabled; see /nonllis-start status.
    - Specs: `.nonllis/spec/index.md` — read before coding.
-   - Tasks: `.nonllis/tasks/<name>/` — create via nonllis_task before modifying files when no small-edit exception applies; formal close via nonllis_task close.
+   - Tasks: `.nonllis/tasks/<name>/` — with Workflow enabled, create via nonllis_task before modifying files when no small-edit exception applies; formal close via nonllis_task close.
    - Journal: `.nonllis/workspace/non/journal-*.md`.
    <!-- NONLLIS:END -->
    ```

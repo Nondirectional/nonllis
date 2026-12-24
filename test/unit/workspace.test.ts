@@ -6,7 +6,7 @@
 
 import { afterEach, describe, expect, it } from "vitest";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import {
@@ -23,6 +23,7 @@ import {
   sanitizeSessionKey,
   worktreeListOf,
 } from "../../extensions/nonllis/workspace.ts";
+import { executeTool } from "../../extensions/nonllis/tools.ts";
 import type { ExecFn } from "../../extensions/nonllis/git.ts";
 import type { RepoView } from "../../extensions/nonllis/workspace.ts";
 import type { ReposConfig } from "../../extensions/nonllis/repos-config.ts";
@@ -334,6 +335,40 @@ describe.skipIf(!GIT_AVAILABLE)("真 git：双根解析", () => {
     expect(wtWs.isWorktree).toBe(true);
     expect(resolve(wtWs.repoRoot)).toBe(resolve(main));
     expect(resolve(wtWs.checkoutRoot)).toBe(resolve(wt));
+
+    const makeTask = (root: string, name: string) => {
+      const dir = join(root, ".nonllis/tasks", name);
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, "task.json"), JSON.stringify({ name, title: name, status: "planning" }));
+      writeFileSync(join(dir, "prd.md"), "# Test");
+    };
+    const sub = join(main, "packages/app");
+    mkdirSync(join(sub, ".nonllis"), { recursive: true });
+    makeTask(main, "12-24-outer");
+    makeTask(wt, "12-24-linked");
+    const inspect = async (cwd: string, name?: string) => executeTool("nonllis_task", { action: "status", name }, {
+      ws: await resolveWorkspace(exec, cwd, "reader"), exec, cwd, packageRoot: process.cwd(),
+      capabilities: { host: "codex", workflow: "off", delegation: "review" },
+    });
+    expect((await inspect(sub, "12-24-outer")).ok).toBe(false);
+    const summary = await inspect(sub);
+    expect(summary.ok).toBe(true);
+    expect(JSON.stringify(summary)).not.toMatch(/12-24-outer|12-24-linked/);
+    makeTask(sub, "12-24-outer");
+    const local = await inspect(sub, "12-24-outer");
+    expect(local.ok && local.text).toContain("Code paths: " + sub);
+    const prd = ".nonllis/tasks/12-24-outer/prd.md";
+    rmSync(join(sub, prd));
+    symlinkSync(join(main, prd), join(sub, prd));
+    expect((await inspect(sub, "12-24-outer")).ok).toBe(false);
+    const linked = await inspect(main, "12-24-linked");
+    expect(linked.ok && linked.text).toContain("Code paths: " + wt);
+    // Git 仍登记该目录，但磁盘上的检出已经换成另一仓库。
+    rmSync(wt, { recursive: true });
+    makeTask(wt, "12-24-foreign");
+    expect((await exec("git", ["init", "-q"], { cwd: wt })).code).toBe(0);
+    expect((await inspect(main, "12-24-foreign")).ok).toBe(false);
+    expect(JSON.stringify(await inspect(main))).not.toContain("12-24-foreign");
   });
 });
 

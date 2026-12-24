@@ -8,6 +8,7 @@ applies-to:
   - test/unit/codex-mcp.test.ts
   - test/unit/codex-session.test.ts
   - test/unit/codex-skills.test.ts
+  - extensions/nonllis/capabilities.ts
   - extensions/nonllis/runtime.ts
   - extensions/nonllis/tools.ts
 read-when: 改 Codex 插件、Hook、stdio MCP、跨宿主工具或注入编排时
@@ -18,6 +19,27 @@ max-lines: 100
 ## 共享边界
 
 `extensions/nonllis/runtime.ts` 提供 `findRoot`、`renderStartup` 和 `renderState`。`tools.ts` 同时提供 pi 和 MCP 的参数定义与 `executeTool`。这些模块不可从 pi 入口反向导入 SDK。工具入参不接受会话身份或项目根。Codex 侧对嵌套对象也关闭额外字段。
+
+## Core 与 Workflow
+
+- 向上找到 `.nonllis/` 就能读取规范、任务和代码位置。Core 无开关。项目外仍可独立派发，受宿主和项目授权约束。
+- `nonllis workflow <on|off|status> [codex|pi|all]` 默认选择两端当前用户。缺省 on，off 使用宿主用户目录的 `nonllis-workflow.disabled`，内容精确为 `nonllis workflow off\n`。先预检两端，写入中途出错回滚本次已写项。损坏或链接只报告修复路径，禁止覆盖和授权写入。
+- off 时保留项目规则、审批、独立评审和待恢复的 close。启用后新开会话，核对原 PRD 和客户线再显式接续。切换不改变 Delegate 偏好，不重放旧操作。
+- 两端调用时传入最新 `capabilities`。在 init 和切线分支前按只读 schema 放行 `nonllis_task status`、`nonllis_line list/current` 和 `nonllis_worktree status`，其余拒绝。Pi 原生日志和兼容入口同样受限。
+
+```ts
+// 错误。current 可能清理过期指针。
+await executeTool("nonllis_task", { action: "current" }, ctx);
+// 正确。按名定位已有任务，不接管。
+await executeTool("nonllis_task", { action: "status", name }, { ...ctx, capabilities });
+```
+
+### 旧权限与路径失效
+
+根因是跨层契约不清和隐式假设。早期校验只覆盖工具注册、入队和表面路径，遗漏了等待期间的设置变化、目录链接改指及 Git 向上发现外层仓库，也没覆盖过期工作树登记。所有延迟执行和只读定位入口都要在使用时核实权限与目标，回归统一遵循本节。
+
+- Codex 轮次快照含 `readOnly` 和 `delegate`。MCP 同时核对连接初值、当轮绑定和调用时设置。Pi 工具执行和排队取得名额时均复核。权限变化时停止旧写入并提示重新开会话。用单并发暂停首个 worker，改变设置、仓库清单或目录指向，断言第二个 worker 取消且未产生子请求。
+- 按名查看须唯一命中，和会话快照同样校验任务及文档路径。单仓按 Git 顶层目录和公共目录识别关联检出，嵌套项目不跨根。多仓核对客户线、共享成员实际目录和任务树归属。测试同时覆盖其他客户的真实检出、链接跳转、合法任务树和同名子项目。
 
 ## 工作区校验
 

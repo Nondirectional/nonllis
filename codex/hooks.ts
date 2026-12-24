@@ -1,7 +1,8 @@
 /** Hook 的返回值作为 developer 消息累积。每轮明确覆盖旧状态，压缩后即使没有新输入也能恢复。 */
 import { renderStartup, renderState } from "../extensions/nonllis/runtime.ts";
+import { coreNotice, type Capabilities } from "../extensions/nonllis/capabilities.ts";
 import { aliasContext } from "../delegate/skills.mjs";
-import { delegateMode } from "../delegate/toggle.ts";
+import { delegateMode, workflowMode } from "../delegate/toggle.ts";
 import { codexDispatch, codexNotice, enabledNotice, mapping, skillMapping } from "./guidance.ts";
 import { bind, recordTurn, sessionKey, turnId, type Host } from "./session.ts";
 
@@ -28,35 +29,41 @@ export async function runHook(event: Record<string, unknown>, host: Host) {
       // 即使没有项目，也要让本轮的显式 init 能验证目标目录。
       recordTurn(host.dataDir, { key, turn: turnId(event.turn_id) }, bound);
     }
-    const delegation = delegateMode("codex", host.env);
-    const notice = codexNotice(delegation);
+    const { delegation } = bound;
+    const caps: Capabilities = { host: "codex", workflow: bound.workflow, delegation };
+    const coreOnly = caps.workflow !== "on";
+    const notice = [codexNotice(delegation), coreNotice(caps)].filter(Boolean).join("\n");
     if (!ws) {
       // 项目外新会话默认静默。恢复的历史可能仍带有此前的关闭指令。
       const inherited = name === "SessionStart" && ["resume", "compact", "fork"].includes(String(event.source));
       if (!notice && !inherited) return {};
-      return { hookSpecificOutput: { hookEventName: name, additionalContext: notice || enabledNotice } };
+      const outside = inherited && delegation === "on" ? [enabledNotice, notice].filter(Boolean).join("\n") : notice;
+      return { hookSpecificOutput: { hookEventName: name, additionalContext: outside } };
     }
     const parts: string[] = notice ? [notice] : [];
     if (name === "SessionStart") {
       if (delegation === "on") parts.push(codexDispatch);
-      parts.push(await renderStartup(ws, exec, host.packageRoot));
+      parts.push(await renderStartup(ws, exec, host.packageRoot, caps));
     }
     if (name === "UserPromptSubmit" || event.source === "compact") {
       parts.push(latest);
-      if (name === "UserPromptSubmit" && ws.repos) parts.push(await renderStartup(ws, exec, host.packageRoot));
-      parts.push(await renderState(ws, exec, host.packageRoot, { delegation }),
-        delegation === "on" ? mapping : skillMapping);
+      if (name === "UserPromptSubmit" && ws.repos) parts.push(await renderStartup(ws, exec, host.packageRoot, caps));
+      parts.push(await renderState(ws, exec, host.packageRoot, { capabilities: caps }));
+      if (!coreOnly) parts.push(delegation === "on" ? mapping : skillMapping);
     }
     const snapshot = parts.join("\n");
     const state = bounded(snapshot);
     // 兼容说明不能挤掉当前任务和项目覆盖。预算不足时使用技能内的相对链接。
-    const operation = name === "UserPromptSubmit" ? aliasContext("codex", host.packageRoot, event.prompt) : "";
+    const operation = !coreOnly && name === "UserPromptSubmit" ? aliasContext("codex", host.packageRoot, event.prompt) : "";
     const additionalContext = operation && snapshot.length + operation.length < 10000
       ? operation + "\n" + state : state;
     return { hookSpecificOutput: { hookEventName: name, additionalContext } };
   } catch (error) {
     const systemMessage = `nonllis: ${error instanceof Error ? error.message : String(error)}`;
-    const notice = codexNotice(delegateMode("codex", host.env));
+    const delegation = delegateMode("codex", host.env);
+    const notice = [codexNotice(delegation), coreNotice({
+      host: "codex", workflow: workflowMode("codex", host.env), delegation,
+    })].filter(Boolean).join("\n");
     return { systemMessage, hookSpecificOutput: {
       hookEventName: event.hook_event_name,
       additionalContext: `${latest} [nonllis-warning] Cannot verify this workspace. Resolve the warning before editing.${notice ? `\n${notice}` : ""}`,

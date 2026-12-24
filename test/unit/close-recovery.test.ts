@@ -8,6 +8,8 @@ import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { localDate } from "../../extensions/nonllis/tasks.ts";
+import { executeTool } from "../../extensions/nonllis/tools.ts";
+import { resolveWorkspace } from "../../extensions/nonllis/workspace.ts";
 import { PENDING } from "../../extensions/nonllis/close-files.ts";
 import { createStartedTask, makeCloseRepo, type CloseParams, type CloseTool } from "../fixtures/close.ts";
 
@@ -252,6 +254,16 @@ describe("close 分步故障与恢复", () => {
     expect(fx.git(["rev-parse", "HEAD"])).toBe(headBefore);
     expect(existsSync(join(fx.root, PENDING))).toBe(true);
 
+    const ctx = {
+      cwd: fx.cwd, ws: await resolveWorkspace(fx.exec, fx.cwd, "close-test"), exec: fx.exec, packageRoot: process.cwd(),
+      capabilities: { host: "pi", workflow: "off", delegation: "review" } as const,
+    };
+    const pending = fx.read(PENDING);
+    const view = await executeTool("nonllis_task", { action: "status" }, ctx);
+    expect(view.ok && view.text).toContain("Pending close:");
+    expect((await executeTool("nonllis_task", { ...params }, ctx)).ok).toBe(false);
+    expect(fx.read(PENDING)).toBe(pending);
+    expect(fx.git(["rev-parse", "HEAD"])).toBe(headBefore);
     writeFileSync(hook, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
     const recovered = await fx.close(params);
     expect(recovered.ok, recovered.text).toBe(true);

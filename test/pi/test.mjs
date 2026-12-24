@@ -7,7 +7,7 @@ import { execFile, execFileSync, spawn } from "node:child_process";
 import { createServer } from "node:http";
 import { promisify } from "node:util";
 import { setTimeout as delay } from "node:timers/promises";
-import { cpSync, existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -248,7 +248,91 @@ async function smoke(jiti) {
     assert.match(JSON.stringify(requests.at(-1).messages), /RESUME_MARKER/);
     assert.equal(sent.length, 0);
     console.log("Pi 异步、Fleet、排队、取消续跑与 wait 去重通过");
+    for (const setting of ["delegate review", "delegate off", "broken", "workflow off"]) {
+      const count = requests.length;
+      const first = await launch("pause");
+      const second = await launch("ok");
+      for (let i = 0; i < 400 && (requests.length === count || requests.at(-1).messages.at(-1).role !== "tool"); i++) await delay(25);
+      assert.equal(requests.at(-1).model, "pause");
+      const flag = join(agentDir, setting === "workflow off" ? "nonllis-workflow.disabled"
+        : setting === "delegate review" ? "nonllis-delegate.review" : "nonllis-delegate.disabled");
+      writeFileSync(flag, "nonllis " + setting + "\n");
+      const waiting = check(second, "cancelled", /设置/);
+      await execute("acp_delegate_cancel", { runId: first });
+      await check(first, "cancelled", /CANCELLED/);
+      await waiting;
+      assert(!requests.slice(count).some(req => req.model === "ok"));
+      rmSync(flag);
+    }
+    console.log("Pi 排队任务启动前重新核对派发和工作流设置，收紧后不启动子进程");
 
+    {
+      const flag = join(agentDir, "nonllis-workflow.disabled");
+      writeFileSync(flag, "nonllis workflow off\n");
+      const coreTools = new Map(), coreHooks = new Map();
+      let duringLookup;
+      extension({
+        on: (name, fn) => coreHooks.set(name, fn),
+        registerTool: t => coreTools.set(t.name, t),
+        registerCommand() {}, registerShortcut() {}, registerMessageRenderer() {}, sendMessage() {},
+        exec: async () => {
+          duringLookup?.();
+          return { code: 1, stdout: "", stderr: "" };
+        },
+      });
+      const coreCtx = { ...ctx, sessionManager: { getSessionId: () => "queue-test" } };
+      await coreHooks.get("session_start")({}, coreCtx);
+      const act = (name, input) => coreTools.get(name).execute("test", input, undefined, undefined, coreCtx);
+      const worker = (model, dir) => act("acp_delegate", {
+        agent: "worker", task: "local " + model, model: "local/" + model, cwd: dir, timeoutMinutes: 0.5,
+      });
+      const src = join(temp, "restricted/src"), alias = join(temp, "worker-link");
+      mkdirSync(join(temp, "restricted/.nonllis/RUNTIME"), { recursive: true });
+      writeFileSync(join(temp, "restricted/.nonllis/RUNTIME/close-pending.json"), "{}");
+      mkdirSync(src);
+      symlinkSync(src, alias, "dir");
+      const count = requests.length;
+      const denied = await worker("ok", alias);
+      assert.match(denied.content[0].text, /禁止委派写入/);
+      assert(!denied.details?.runId);
+      coreCtx.cwd = join(temp, "initiator");
+      mkdirSync(join(coreCtx.cwd, ".nonllis"), { recursive: true });
+      duringLookup = () => {
+        duringLookup = undefined;
+        rmSync(alias);
+        symlinkSync(cwd, alias, "dir");
+      };
+      const changed = await worker("ok", alias);
+      assert.equal(duringLookup, undefined);
+      assert.match(changed.content[0].text, /禁止委派写入/);
+      assert(!changed.details?.runId);
+      assert.equal(requests.length, count);
+      coreCtx.cwd = cwd;
+      const project = join(temp, "new-manifest");
+      mkdirSync(join(project, ".nonllis"), { recursive: true });
+      for (const target of [alias, project]) {
+        const before = requests.length;
+        const first = await worker("pause", cwd);
+        const second = await worker("ok", target);
+        assert(first.details?.runId && second.details?.runId);
+        for (let i = 0; i < 400 && (requests.length === before || requests.at(-1).messages.at(-1).role !== "tool"); i++) await delay(25);
+        assert.equal(requests.at(-1).model, "pause");
+        if (target === alias) {
+          rmSync(alias);
+          symlinkSync(src, alias, "dir");
+        } else {
+          writeFileSync(join(target, ".nonllis/repos.json"), "{");
+        }
+        await act("acp_delegate_cancel", { runId: first.details.runId });
+        const end = await act("acp_delegate_wait", { runId: second.details.runId, timeout: 35000 });
+        assert.equal(end.details.status, "cancelled");
+        assert.match(end.content[0].text, /受限/);
+        assert(!requests.slice(count).some(req => req.model === "ok"));
+      }
+      await coreHooks.get("session_shutdown")?.({}, coreCtx);
+      rmSync(flag);
+      console.log("Pi 拒绝直接或排队后进入受限项目，拒绝排队后损坏的清单");
+    }
     await check(await launch("length"), "failed", /stopReason=length/);
     // RPC widget 清空时 run 已进入终态，通知合并定时器尚未执行。此时模拟真实 tool_result。
     const finishedRun = async () => {
@@ -343,7 +427,7 @@ async function smoke(jiti) {
     const original = [head(), snapshot()];
     const invoke = async (message, model = "ok", workspace = reviewed) => {
       const child = promisify(execFile)(process.execPath, [
-        cli, "-ne", "-e", join(pkg, "extensions/nonllis/index.ts"), "--skill", join(pkg, "skills"),
+        cli, "-ne", "-e", join(pkg, "extensions/nonllis/index.ts"), "-e", join(pkg, "extensions/delegate/index.ts"), "--skill", join(pkg, "skills"),
         "--prompt-template", join(pkg, "prompts"), "--mode", "json", "-p", "--no-session", "--model", "local/" + model, message,
       ], { cwd: workspace, timeout: 15000 });
       child.child.stdin.end();
@@ -393,6 +477,25 @@ async function smoke(jiti) {
         assert.match(prompt, /写规范前先核对校验与复核证据.*逐行自检.*必须先通过独立只读评审.*停止写入/);
         assert.deepEqual([head(), snapshot()], original);
       }
+      const workflow = join(agentDir, "nonllis-workflow.disabled");
+      writeFileSync(workflow, "nonllis workflow off\n");
+      await invoke("/skill:nonllis-update-spec");
+      const core = requests.at(-1);
+      const context = JSON.stringify(core.messages);
+      assert.equal(names(core).includes("acp_delegate"), mode !== "off");
+      if (mode === "review") {
+        const description = core.tools.find(t => t.function.name === "acp_delegate").function.description;
+        assert(description.includes("reviewer") && !description.includes("worker"));
+      }
+      assert.equal(context.includes("主会话调度"), mode === "on");
+      assert(context.includes("Workflow: off.") && context.includes(custom) && context.includes("Delegate " + mode));
+      assert(!context.includes("本轮仅供对应请求参考") && !context.includes("Follow the project workflow"));
+      assert.deepEqual(names(core).filter(n => n.startsWith("nonllis_")).sort(), ["nonllis_line", "nonllis_task", "nonllis_worktree"]);
+      await invoke("/nonllis-status", "status-reader");
+      assert(JSON.stringify(requests.at(-1).messages.at(-1)).includes("checkouts:"));
+      await invoke('/nonllis-journal -t "blocked" -s "blocked"');
+      assert.deepEqual([head(), snapshot()], original);
+      rmSync(workflow);
       if (mode !== "on") rmSync(flag);
     }
     assert.deepEqual([head(), snapshot()], original);

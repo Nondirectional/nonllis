@@ -111,6 +111,11 @@ it.skipIf(!existsSync(archive))("离线全局安装，从项目目录调用，�
     run(bin, [...cmd, "reset", "reviewer", "thinking"]);
   }
   expect(run(bin, ["--help"])).toContain("nonllis delegate <on|off|review|status> [codex|pi|all]");
+  expect(run(bin, ["workflow", "status"])).toContain("codex on (默认)");
+  run(bin, ["workflow", "off"]);
+  install();
+  expect(run(bin, ["workflow", "status", "pi"])).toContain("nonllis-workflow.disabled");
+  run(bin, ["workflow", "on"]);
   const delegation = (...args) => run(bin, ["delegate", ...args]).trim();
   expect(delegation("status")).toBe("codex on\npi on");
   expect(delegation("review", "codex")).toBe("codex review\n请重新启动宿主并新开会话。");

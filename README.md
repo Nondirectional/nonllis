@@ -24,6 +24,28 @@ nonllis init
 
 该命令在**当前目录**创建 `.nonllis/`，列出新建和跳过的文件，并更新 `AGENTS.md` 中的受管块。再次执行会补齐缺失内容，保留已有任务、规范、日志和多仓清单。新建多仓清单继续使用 `nonllis_init` 的 `repos` 参数，见 [多仓接入](docs/polyrepo-rollout.md)。
 
+## 只使用项目上下文
+
+在含 `.nonllis/` 的目录或子目录中，Core 自动识别项目。只放 `.nonllis/spec/index.md` 也能用。想在 Codex 只查规范、代码位置和任务状态，可以这样设置。
+
+```sh
+nonllis workflow status codex
+nonllis delegate status codex
+nonllis workflow off codex
+nonllis delegate off codex
+```
+
+两个开关相互独立，按当前用户和宿主保存，影响该宿主的所有项目。省略宿主或用 `all` 同时设置两端。切换后重启宿主并新开会话。恢复用 `nonllis workflow on codex`，派发按原值单独恢复。未设置时两者都为 on。只关闭 Workflow 仍能保留 review 或 on 的代理协作，项目外也可以单独使用派发。
+
+| Workflow | Delegate off | Delegate review | Delegate on |
+|---|---|---|---|
+| off | Core 只读 | Core 与独立只读评审 | Core 与代理协作 |
+| on | 正式流程，主会话自检 | 正式流程，按门槛独立评审 | 完整流程与协作 |
+
+Workflow 关闭时，框架停止要求建任务、写 PRD 和记日志。可用 `nonllis_task status` 查看状态，加 `name` 可定位已有任务的 PRD 和代码根。可查客户线和工作树。旧技能仍可见，流程写入会被拒绝。终端命令 `nonllis init` 仍会显式创建项目文件。
+
+项目强制规则、已有任务、审批和评审要求继续生效。旧版 AGENTS.md 可能要求先建任务，冲突时先恢复 Workflow。接续前核对原 PRD 和客户线，再按名启动。若上次收尾中断，保留恢复记录并从主检出用原始证据重试 close。开关不会迁移项目、修改模型偏好或限制宿主本身的 shell 权限。
+
 ## 选择派发模式
 
 | 模式 | 调研、规划、实现与验证 | 评审 |

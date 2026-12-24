@@ -2,12 +2,12 @@
  * index.ts — nonllis 的 pi 扩展适配层。
  *
  * pi 专属的注册与协议包装都在这里：
- * 1. `session_start`：定位项目根并记录会话键；无条件注册 `nonllis_init`（未 init 项目也要能调），
+ * 1. `session_start`：定位项目根并记录会话键；Workflow 开启时注册 `nonllis_init`（未 init 项目也要能调），
  *    root 非 null 时再注册 `nonllis_line` / `nonllis_task` / `nonllis_journal` / `nonllis_worktree` 并置 firstTurn 标记
  *    （reload/new/resume 都会触发本事件，标记随之重置）。
  * 2. `before_agent_start`：每轮从共享 runtime 重新渲染 `sections.nonllis_state`；
  *    首轮和多仓项目每轮额外赋值 `sections.nonllis_startup`。
- * 3. 模块级注册 `/nonllis-journal` 命令（不依赖 root，未 init 时提示先跑 init）。
+ * 3. 关闭工作流时仅注册查询工具。模块级注册 `/nonllis-journal` 命令（不依赖 root，未 init 时提示先跑 init）。
  * 4. 定义工具；参数 schema 与业务执行都在 tools.ts，与 Codex CLI 的 MCP 同源。
  *
  * 硬约束：
@@ -21,9 +21,10 @@ import { fileURLToPath } from "node:url";
 import type { ExecFn } from "./git.ts";
 import { parseJournalArgs } from "./journal.ts";
 import { aliasContext } from "../../delegate/skills.mjs";
-import { delegateMode, modeNotice } from "../../delegate/toggle.ts";
+import { coreNotice, type Capabilities } from "./capabilities.ts";
+import { delegateMode, delegationChanged, staleDelegation, modeNotice, workflowMode, effectiveWorkflow } from "../../delegate/toggle.ts";
 import { collectInjectionExtras, findRoot, renderStartup, renderState } from "./runtime.ts";
-import { executeTool, toolDefinitions, toolParameters } from "./tools.ts";
+import { coreTools, executeTool as executeShared, toolDefinitions, toolParameters } from "./tools.ts";
 import { resolvePolyWorkspace, sanitizeSessionKey } from "./workspace.ts";
 
 /** 本文件所在目录（<packageRoot>/extensions/nonllis/），package 根是它的上两级。 */
@@ -66,6 +67,18 @@ export default function nonllisExtension(pi: ExtensionAPI): void {
   if (Number(process.env.PI_ACP_DELEGATE_DEPTH) > 0) return;
   // 一个进程可承载多个 Pi 实例，宿主绑定只在各自的扩展实例内复用。
   const delegation = delegateMode("pi");
+  const initial = workflowMode("pi");
+  const capabilities = (): Capabilities => {
+    const current = delegateMode("pi");
+    if (delegationChanged(delegation, current)) {
+      const blocked = { warning: staleDelegation };
+      return { host: "pi", delegation: blocked, workflow: blocked };
+    }
+    return { host: "pi", delegation: current, workflow: effectiveWorkflow(initial, workflowMode("pi")) };
+  };
+  // 包括手动日志在内的所有入口都在完成工作区解析后重读开关。
+  const executeTool = (name: string, params: Record<string, unknown>, ctx: Parameters<typeof executeShared>[2]) =>
+    executeShared(name, params, { ...ctx, capabilities: capabilities() });
   let root: string | null = null;
   let sessionKey = "default";
   // 清单可能在同一轮内增删客户线配置，不能复用旧的成员仓或宿主线。
@@ -221,6 +234,11 @@ export default function nonllisExtension(pi: ExtensionAPI): void {
   pi.registerCommand("nonllis-journal", {
     description: "Append a session entry to the nonllis journal",
     handler: async (args, ctx) => {
+      const current = capabilities();
+      if (current.workflow !== "on") {
+        if (ctx.hasUI) ctx.ui.notify(coreNotice(current), "error");
+        return;
+      }
       const parsed = parseJournalArgs(args);
       if (!parsed.ok) {
         if (ctx.hasUI) ctx.ui.notify(`/nonllis-journal: ${parsed.error}`, "error");
@@ -254,7 +272,24 @@ export default function nonllisExtension(pi: ExtensionAPI): void {
     // 首轮标记在这里重置；/new 之后首轮注入能重新出现。
     firstTurn = root !== null;
     sessionKey = root === null ? "default" : sanitizeSessionKey(ctx.sessionManager.getSessionId());
-    // nonllis_init 无条件注册：未 init 的项目里模型也要能调它——
+    if (initial !== "on") {
+      if (root !== null) {
+        for (const [name, { description, inputSchema }] of Object.entries(coreTools)) {
+          pi.registerTool({
+            name, label: description, description, parameters: inputSchema,
+            async execute(_id, params, signal, _update, ctx) {
+              const result = await executeTool(name, params, {
+                ws: await currentWorkspace(ctx.cwd), cwd: ctx.cwd, exec: makeExecFn(pi.exec, ctx.cwd),
+                packageRoot: PACKAGE_ROOT, signal,
+              });
+              return { isError: !result.ok, content: [{ type: "text", text: result.ok ? result.text : result.error }], details: undefined };
+            },
+          });
+        }
+      }
+      return;
+    }
+    // 工作流启用时，未 init 的项目里模型也要能调它——
     // 否则「把项目接上 nonllis」这种自主初始化在 run 中没有入口。执行时以 ctx.cwd 为项目根。
     pi.registerTool(nonllisInitTool);
     if (root !== null) {
@@ -269,17 +304,19 @@ export default function nonllisExtension(pi: ExtensionAPI): void {
 
   // --- 每轮注入 ---
   pi.on("before_agent_start", async (event, ctx) => {
+    const caps = capabilities();
+    const sections = event.systemPromptOptions.sections;
+    if (caps.workflow !== "on") sections.nonllis_core = coreNotice(caps);
     const ws = await currentWorkspace(ctx.cwd);
     if (!ws) return;
     const exec = makeExecFn(pi.exec, ctx.cwd);
 
     // 每轮状态段（sections 每轮从空开始，必须每轮重新赋值）；
     // workflow / worktree 装配状态 / spec 路由的采集都在共享 runtime 里。
-    const sections = event.systemPromptOptions.sections;
-    const state = await renderState(ws, exec, PACKAGE_ROOT, { delegation });
-    if (delegation !== "on") sections.nonllis_delegation = modeNotice(delegation);
+    const state = await renderState(ws, exec, PACKAGE_ROOT, { capabilities: caps });
+    if (caps.delegation !== "on") sections.nonllis_delegation = modeNotice(caps.delegation);
     sections.nonllis_state = state;
-    if (event.messageType === "user") {
+    if (caps.workflow === "on" && event.messageType === "user") {
       // Pi 展开模板只传正文，不附文件位置。相对引用应从包内解析，不能取项目同名文件。
       if (event.prompt.startsWith("<!-- nonllis:start -->")) {
         sections.nonllis_template = `nonllis-start 模板目录（相对链接基准） ${resolve(PACKAGE_ROOT, "prompts")}`;
@@ -290,7 +327,7 @@ export default function nonllisExtension(pi: ExtensionAPI): void {
 
     // 多仓会话可中途切线，刷新成员仓 Git 视图和规范层。
     if (firstTurn || ws.repos) {
-      sections.nonllis_startup = await renderStartup(ws, exec, PACKAGE_ROOT);
+      sections.nonllis_startup = await renderStartup(ws, exec, PACKAGE_ROOT, caps);
       firstTurn = false;
     }
   });
