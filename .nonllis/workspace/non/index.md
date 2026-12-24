@@ -8,7 +8,7 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-1.md`
-- **Total Sessions**: 44
+- **Total Sessions**: 45
 - **Last Active**: 2026-12-24
 <!-- @@@/auto:current-status -->
 
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-1.md` | ~1769 | Active |
+| `journal-1.md` | ~1809 | Active |
 <!-- @@@/auto:active-documents -->
 
 ---
@@ -29,6 +29,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 45 | 2026-12-24 | P4 支持独立启用 Core、Workflow 和 Delegate | `3836faa2dac8cf688cf364c348c55639c732bf53` | `main` |
 | 44 | 2026-12-24 | P3 将九个工作流技能的职责合并为四个核心技能 | `00f96be770ad078e52a94912f50b8101be1d84a8` | `main` |
 | 43 | 2026-12-24 | P2 精简普通任务的 PRD 和 Journal | `4a39dd5864a3dedfb659fc8d975f96d4a532d65e` | `main` |
 | 42 | 2026-12-24 | P1 精简每轮上下文，按需加载工作流规则和工具 | `33b4e61968fb099610fda64e00918d6d4312d865` | `main` |

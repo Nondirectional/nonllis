@@ -1767,3 +1767,43 @@ Pi 与 Codex 支持在项目根目录直接建线任务和切换会话默认线�
 ### Status
 
 [OK] **Completed**
+
+
+## Session 45: P4 支持独立启用 Core、Workflow 和 Delegate
+<!-- nonllis:session 45 -->
+
+**Date**: 2026-12-24
+**Task**: 12-24-p4-independent-core
+**Branch**: `main`
+
+### Summary
+
+支持独立启用 Core、Workflow 和 Delegate，Pi 和 Codex 可按宿主关闭工作流并只读定位项目与已有任务。
+
+### Decisions
+
+- independent review (acp_reviewer 01a2a5f7-983a-7b01-b084-ab173621087f): 独立只读复审确认双端权限与恢复、排队派发、工作树归属、客户线和旧指针兼容、两端发行与对照及四份规范全部通过。58 个交付文件与评审摘要一致。
+- dispatch: worker=0 reviewer=13(~32m)
+- 主会话逐行自查。按各轮意见修复缓存权限、排队复核、任务定位和旧指针兼容后全量复验，独立复审通过。
+- 固定 review 无任务三次查询，关闭 Workflow 完整请求字节 Pi 减少 25.77%，Codex 减少 7.11%。默认开启较 P3 增加 0.35% 至 0.54%。离线结果不推断费用，保留本机配置。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `3836faa2dac8cf688cf364c348c55639c732bf53` | feat: 支持独立启用 Core、Workflow 和 Delegate |
+
+### Testing
+
+- [OK] npm run typecheck、npm run build、npm test（1009 项）、git diff --check 通过，落地规范后复验通过
+- [OK] npm run test:pi、npm run test:codex -- install、npm run test:codex、npm run test:install、npm run test:delegate 通过
+- [OK] node --test bench/test/*.test.mjs（126 项）、node bench/review-modes.mjs（30 组）通过
+- [OK] node bench/context-probe.mjs 及 --core 重复对照、node bench/skill-probe.mjs 通过
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- 父任务综合验收单独推进。旧指针缺线时应先恢复仓库清单，再重新启用工作流并按名接续。
