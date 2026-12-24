@@ -622,6 +622,20 @@ describe("nonllis_task archive 失败路径（review B1/M3）", () => {
 });
 
 describe("validatePrd (start gate)", () => {
+  it("实际模板只预填三节，短 PRD 与旧版附加节均可校验", () => {
+    const template = readFileSync(join(process.cwd(), "templates/prd.md"), "utf8");
+    expect(validatePrd(template).ok).toBe(false);
+    expect(template.match(/^## .+$/gm)).toEqual(["## Goal", "## Requirements", "## Acceptance Criteria"]);
+    const short = template.replace("<title>", "统一搜索空结果提示")
+      .replace("<一句话：要达成什么>", "搜索无结果时提示用户更换关键词。")
+      .replace(/^-$/m, "- 只改 search/ 下的两处提示和对应测试，不改查询逻辑。")
+      .replace("- [ ]", "- [ ] 无结果时两处均显示“请更换关键词”，有结果时保持原样。");
+    expect(short.trim().split("\n")).toHaveLength(10);
+    expect(validatePrd(short).ok).toBe(true);
+    expect(validatePrd(short.split("## Acceptance Criteria")[0]).ok).toBe(false);
+    expect(validatePrd(short + "\n## Plan（可选）\n\n- 检查提示\n\n## Decisions（可选）\n").ok).toBe(true);
+  });
+
   it("占位壳不通过", () => {
     const template = "# t\n\n## Requirements\n\n- \n\n## Acceptance Criteria\n\n- [ ] \n";
     const result = validatePrd(template);

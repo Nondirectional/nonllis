@@ -15,6 +15,7 @@ applies-to:
   - extensions/nonllis/tasks.ts
   - workflow.md
   - extensions/nonllis/journal.ts
+  - test/unit/journal.test.ts
 read-when: 改动提交授权、Task 归属行、wip 检查点、归档清单，或改 workflow.md / finish prompt 的提交相关段落
 max-lines: 160
 ---
@@ -88,6 +89,12 @@ Task: 12-14-preserve-fields
 - 同一仓库的收尾串行执行。先确认 Git 忽略 `.nonllis/RUNTIME/`，记录包含本次参数和日志原文。`.nonllis/RUNTIME/close-pending.json` 固定请求摘要、任务、线、日期、原 HEAD、文件状态与日志序号。中断后先核对报错阶段，修复外部条件再原参重试。已暂存并被 Git 钩子拦下时先比对暂存内容，不能重复暂存已删除的源路径。提交后返回的回执可用于同参重放。
 - 临时线归档移动后若指针尚未清除，宿主绑定先核对恢复记录中的任务、原线和目标归档，再恢复操作。普通过期指针不借用同名归档。原子写使用唯一且独占创建的临时文件，保留同名文件和链接。
 - 不一致时保留现场，核对工作区、暂存区、归档、日志、索引和历史。禁止直接删除恢复记录或绕过评审。恢复测试见 `test/unit/close-recovery.test.ts`。
+
+## 日志追加与兼容
+
+- `prepareJournal` 保留 `## Session N:` 和紧随其后的 `<!-- nonllis:session N -->`。仅改变新增条目的排版。自由文本续行缩进，防止日志编号和启动统计误认标题。单笔单仓保留 OID 和标题，多仓或多笔保留逐笔证据表。
+- 复核信息由 close 单独传入。不要从 `decisions[0]` 猜测评审结果，手动记录可能只有计划和待办。无提交标注规划，验证结果保留原文，不加固定成功标记。
+- 重试旧版收尾用 `plan.journal` 中原有的 before 和 after 核对原文，不能用当前模板重算。新旧混排、轮转和跨版本重放见 `journal.test.ts`、`close-recovery.test.ts`。
 
 ## 分步操作的部分写入与恢复
 

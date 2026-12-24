@@ -618,6 +618,20 @@ describe("archive 与 journal", () => {
     expect(archivedRead.ok && archivedRead.task.status).toBe("completed");
   });
 
+  it("Pi 和 Codex 会话轮流记录，复用同一日志并保留上轮原文", async () => {
+    const { root } = makeJournalProject();
+    const file = join(root, ".nonllis/workspace/non/journal-1.md");
+    let previous = readFileSync(file, "utf8");
+    for (const [i, key] of [PI_A, CODEX_A, PI_B].entries()) {
+      const result = await runJournal({ title: key, summary: "接续检查" }, wsFor(root, key), notGitExec);
+      expect(result).toMatchObject({ ok: true, session: i + 1 });
+      const current = readFileSync(file, "utf8");
+      expect(current.startsWith(previous)).toBe(true);
+      expect(current.slice(previous.length)).toContain(`## Session ${i + 1}: ${key}`);
+      previous = current;
+    }
+  });
+
   it("journal 隐式省略 task 时不把其他会话的镜像任务写进 Task 行", async () => {
     const { root } = makeJournalProject();
     const name = "12-16-shared";

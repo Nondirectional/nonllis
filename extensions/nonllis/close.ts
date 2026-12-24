@@ -119,11 +119,8 @@ async function preflight(
   const journal = await prepareJournal({
     task: name, title: task.title, summary: input.summary, tests: input.tests,
     commits: stats.work.map(c => c.oid).join(","), next: input.next,
-    decisions: [
-      `${review.kind} review${review.source ? " (" + review.source + ")" : ""}: ${review.conclusion}`,
-      ...(input.decisions ?? []),
-    ],
-  }, ws, exec, date);
+    decisions: input.decisions,
+  }, ws, exec, date, review);
   if (!journal.ok) throw Error(journal.error);
   const plan: Plan = {
     request, name, line: taskLine, date, head, branch, src, dest, original,

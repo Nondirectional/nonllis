@@ -101,9 +101,18 @@ describe("nonllis_task close 成功路径", () => {
       expect(fx.git(["rev-parse", "HEAD"])).toBe(oid);
     }
     const accepted = required ? independent : self;
+    accepted.decisions = ["dispatch: worker=0 reviewer=" + (required ? 1 : 0)];
+    accepted.next = ["复查使用反馈"];
     const result = await fx.close(accepted, opts);
     expect(result.ok, result.text).toBe(true);
     const { closeOut } = assertCloseSuccess(result.text, name, oid);
+    const journal = fx.read(".nonllis/workspace/non/journal-1.md");
+    for (const value of [oid, name, accepted.summary, ...accepted.tests, ...accepted.decisions, ...accepted.next,
+      accepted.review.conclusion, accepted.review.kind + " review"]) {
+      expect(journal).toContain(value);
+    }
+    if (required) expect(journal).toContain(independent.review.source!);
+    expect(journal).not.toContain("[OK]");
     expect(await fx.close(accepted, opts)).toEqual(result);
     expect(fx.git(["rev-parse", "HEAD"])).toBe(closeOut);
   });

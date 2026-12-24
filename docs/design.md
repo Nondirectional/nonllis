@@ -174,27 +174,18 @@ polyrepo 且有线时，`notes` 之后多一个可选键 `"line": "<line>"`（�
 # <title>
 
 ## Goal
-
 <一句话：要达成什么>
 
 ## Requirements
-
-- 
+-
 
 ## Acceptance Criteria
-
-- [ ] 
-
-## Plan（可选）
-
-<执行步骤 / 派发顺序；多步任务才写>
-
-## Decisions（可选）
-
-<做过的取舍与理由>
+- [ ]
 ```
 
-`start` 门禁校验：`## Requirements` 与 `## Acceptance Criteria` 下各至少一条**顶层**非空、非占位的列表项（行首 `- ` 且后面有字；标题允许尾随后缀如 `## Requirements（需求）`；嵌套子项不计）。
+范围和排除项写入 Requirements。按需追加 Plan 和 Decisions，large 必须有可验证的分片计划。已有 PRD 无需改写。
+
+主会话展示 PRD 并取得用户批准后才调用 `start`。工具检查 `## Requirements` 与 `## Acceptance Criteria` 两节各至少一条非占位的列表项，标题须与模板一致。内容校验不能判断用户是否批准。
 
 ## 3. Extension 结构
 
@@ -390,7 +381,7 @@ parameters: Type.Object({
 
 ## 4. Journal（`journal.ts`）
 
-提供 tool `nonllis_journal`（模型在 finish 流程中自主调用）与命令 `/nonllis-journal`（用户手动入口），**两者复用同一实现** `runJournal(params, root, exec)`：
+正式任务由 `nonllis_task close` 准备日志并完成收尾。手动工具 `nonllis_journal` 和命令 `/nonllis-journal` 使用 `runJournal`，三条路径共用 `prepareJournal`。
 
 ```ts
 // tool 参数（TypeBox）
@@ -408,44 +399,23 @@ parameters: Type.Object({
 ## Session <N>: <title>
 <!-- nonllis:session <N> -->
 
-**Date**: <YYYY-MM-DD>
-**Task**: <task name 或 title>
-**Branch**: `<branch>`
-
-### Summary
-
-<summary>
-
-### Decisions
-
-- <decision>            ← 仅当有 -d 时出现
-
-### Git Commits
-
-| Hash | Message |
-|------|---------|
-| `<oid>` | <git show -s --format=%s oid 解析；失败则整条命令报错不写> |
-
-### Testing
-
-- [OK] <test>           ← 仅当有 -T
-
-### Status
-
-[OK] **Completed**
-
-### Next Steps
-
-- <next>                ← 仅当有 -n
+- **Date**: <YYYY-MM-DD> · **Task**: <task 或 title> · **Branch**: `<branch>`
+- 摘要　<summary>
+- 提交　`<oid>` <subject>
+- 验证　<test>
+- 复核　<kind> review (<source>): <conclusion>
+- 记录　<decision>
+- 待办　<next>
 ```
 
-无 commit 时 Git Commits 节写 `(No commits - planning session)`。
-
-`Task` 行取值：显式 `task` 参数 > active 指针 > title；任务目录已归档时到 `tasks/archive/*/` 下查找。`Branch` 行：task.json 记录的 branch 优先（它是 start 时的分支，比执行时刻准确），否则当前分支，非 git 仓库省略该行。
+- 保留 Session 标题和标记。标题中的换行折叠为空格，列表内容的续行缩进，避免干扰下一次编号。可选项按实际内容逐条写入。
+- 单仓单笔提交用一行，多仓或多笔提交列出 Hash 与 Message 表，成员仓标题附 `@repoId`。任一 OID 无法解析时整条拒写。无提交的手动记录标记为规划。
+- 复核只取自动收尾核验过的类型、来源和结论。手动输入不自动附加成功或完成标记。
+- Task 依次取显式任务名、活动指针、标题，已归档任务按归档目录定位。Branch 优先取 task.json 的分支，回退当前分支，无分支时省略。
 
 ### 轮转与 index.md
 
-- 当前 journal 行数 ≥ 2000 → 新建 `journal-(N+1).md`，头部：
+- 当前日志已有 2000 行，或追加后将超过 2000 行时，新建 `journal-(N+1).md`，头部：
   ```
   # Journal - non (Part <N+1>)
   
@@ -459,7 +429,7 @@ parameters: Type.Object({
   - `@@@auto:active-documents`：`| File | Lines | Status |` 表，按文件号倒序
   - `@@@auto:session-history`：`| # | Date | Title | Commits | Branch |` 表，**新条目插在表头之后**（最新在上）
 - Session 号 = max(index.md 历史表最大号, 所有 journal 文件里 `## Session N` 的最大值) + 1。取两者最大是为了 index 被人为回滚时不写出重复的 Session 号（review-v0.1 D6）。
-- 不做 auto-commit（D5）：簿记文件由 `/nonllis-finish` 执行收尾提交时一并纳入（范围已随 PRD 批准）。
+- 手动记录不提交。自动收尾在预检时保存日志与索引的前后内容，恢复时使用原计划，避免升级后重排旧条目。
 
 ## 5. Git 查询（`git.ts`）
 

@@ -7,7 +7,7 @@ import { execFile, execFileSync, spawn } from "node:child_process";
 import { createServer } from "node:http";
 import { promisify } from "node:util";
 import { setTimeout as delay } from "node:timers/promises";
-import { existsSync, mkdtempSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -76,7 +76,10 @@ function mockProvider(requests) {
       const create = model === "solo"
         ? { action: "create", title: "solo", tier: "large" }
         : { action: "create", title: "independent review", slug: "independent-review", tier: "large" };
-      actions[count] = ["nonllis_task", count ? { action: "start" } : create];
+      if (!count) actions[count] = ["nonllis_task", create];
+      else if (JSON.stringify(last.content).includes("确认按 PRD 开始实施")) {
+        actions[count] = ["nonllis_task", { action: "start" }];
+      }
     }
     if (model === "solo" && count === 2 && soloClose) actions[count] = ["nonllis_task", soloClose];
     if (model === "independent" && last.role === "user" && count === 2 && independentClose) {
@@ -449,16 +452,26 @@ async function realRpc(args, requests, model, workspace = cwd) {
       const tasks = join(workspace, ".nonllis/tasks");
       const name = readdirSync(tasks).find(f => f.endsWith(independent ? "-independent-review" : "-solo"));
       assert(name);
-      writeFileSync(join(tasks, name, "prd.md"), "## Requirements\n- Example requirement\n## Acceptance Criteria\n- [ ] Example criterion\n");
-      for (const [index, phase] of ["planning", "in_progress"].entries()) {
+      const template = readFileSync(join(tasks, name, "prd.md"), "utf8");
+      assert.equal(template.trim().split("\n").length, 10);
+      assert.doesNotMatch(template, /^## (Plan|Decisions)/m);
+      assert.equal(JSON.parse(readFileSync(join(tasks, name, "task.json"), "utf8")).status, "planning");
+      writeFileSync(join(tasks, name, "prd.md"), "## Goal\nVerify Pi\n## Requirements\n- Example requirement\n## Acceptance Criteria\n- [ ] Example criterion\n");
+      const turns = [["planning", "只展示 PRD，尚未批准"], ["planning", "确认按 PRD 开始实施"], ["in_progress", "核对开发状态"]];
+      for (const [index, [phase, message]] of turns.entries()) {
         const start = requests.length;
-        child.stdin.write(JSON.stringify({ type: "prompt", id: phase, message: phase }) + "\n");
+        child.stdin.write(JSON.stringify({ type: "prompt", id: "phase-" + index, message }) + "\n");
         await until(phase, () => events.filter(e => e.type === "agent_settled").length === index + 2, 10000);
         const prompt = JSON.stringify(requests[start].messages);
         assert(prompt.includes("Status: " + phase));
         assert(prompt.includes("Active task: .nonllis/tasks/" + name));
-        assert(prompt.includes(index ? "nonllis-before-dev" : "nonllis-brainstorm"));
-        if (index) {
+        assert(prompt.includes(phase === "in_progress" ? "nonllis-before-dev" : "nonllis-brainstorm"));
+        if (index === 0) {
+          assert.match(prompt, /get approval before nonllis_task start/);
+          assert.equal(requests.length - start, 1);
+          assert.equal(JSON.parse(readFileSync(join(tasks, name, "task.json"), "utf8")).status, "planning");
+        }
+        if (phase === "in_progress") {
           assert.match(prompt, /stop before commit, archive and journal/);
           assert.match(prompt, /Squash `wip:` before merge or archive/);
         }
@@ -468,7 +481,7 @@ async function realRpc(args, requests, model, workspace = cwd) {
         } else {
           assert.match(prompt, /Delegation: off/);
           assert.doesNotMatch(prompt, /Dispatch paths:|delegate even one|主会话调度/);
-          if (index) assert.match(prompt, /review every diff line/);
+          if (phase === "in_progress") assert.match(prompt, /review every diff line/);
         }
       }
       const git = (...args) => execFileSync("git", args, { cwd: workspace, encoding: "utf8" }).trim();
@@ -496,7 +509,7 @@ async function realRpc(args, requests, model, workspace = cwd) {
       }
       const start = requests.length;
       child.stdin.write(JSON.stringify({ type: "prompt", id: "close", message: "close" }) + "\n");
-      await until(independent ? "独立评审收尾" : "单模型收尾", () => events.filter(e => e.type === "agent_settled").length === 4, 15000);
+      await until(independent ? "独立评审收尾" : "单模型收尾", () => events.filter(e => e.type === "agent_settled").length === turns.length + 2, 15000);
       assert.equal(requests.length - start, 2);
       const output = JSON.stringify(requests.at(-1).messages.at(-1));
       assert(output.includes("Closed " + name) && output.includes(work), output);
@@ -504,6 +517,7 @@ async function realRpc(args, requests, model, workspace = cwd) {
       const journal = ".nonllis/workspace/non/journal-1.md";
       const journalText = git("show", "HEAD:" + journal);
       assert(journalText.includes(work));
+      assert.match(journalText, /- 复核　(self|independent) review/);
       if (independent) {
         assert(journalText.includes("fixture: simulated independent review (not a real reviewer identity)"));
         assert(journalText.includes("模拟独立评审通过"));

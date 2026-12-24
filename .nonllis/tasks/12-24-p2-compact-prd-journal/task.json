@@ -1,0 +1,12 @@
+{
+  "name": "12-24-p2-compact-prd-journal",
+  "title": "P2 精简普通任务的 PRD 和 Journal",
+  "status": "in_progress",
+  "created_at": "2026-12-24",
+  "completed_at": null,
+  "branch": "main",
+  "parent": "12-24-lightweight-roadmap",
+  "notes": "",
+  "tier": "large",
+  "tier_base": "large"
+}

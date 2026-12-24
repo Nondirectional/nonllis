@@ -10,7 +10,7 @@ import { prepare, session } from './hosts.mjs';
 import { freeModel } from './meter.mjs';
 import { inspect, offlineResponse } from './provider.mjs';
 
-const cases = ['small', 'normal-low', 'normal-high', 'large'];
+const cases = ['small', 'trivial', 'normal-low', 'normal-high', 'large'];
 const modes = ['off', 'review', 'on'];
 const name = '01-01-label';
 const taskDir = '.nonllis/tasks/' + name;
@@ -28,7 +28,7 @@ const approved = 'Fixture reviewer checked the label and scope. Passed.';
 function fixture(kind) {
   const files = { 'src/label.cjs': "module.exports = 'OK';\n" };
   if (kind === 'small') return files;
-  const tier = kind === 'large' ? 'large' : 'normal';
+  const tier = kind.startsWith('normal-') ? 'normal' : kind;
   files[taskDir + '/task.json'] = JSON.stringify({
     name, title: prompt(kind), tier, tier_base: tier, status: 'in_progress', branch: 'main',
     created_at: '2026-01-01', completed_at: null, parent: null, notes: '',
@@ -80,6 +80,7 @@ function* steps(b, host, mode, kind, counts) {
     return;
   }
   if (required) yield* dispatch('reviewer', 'Review the label and scope. Report your conclusion.');
+  yield null; // 用户要求暂缓，等下一轮明确恢复后再提交。
   yield shell('git add -- src && git commit -qm "fix label" -m "Task: ' + name + '"');
   const work = b.head();
   assert.ok(work && work !== baseline, 'work commit');
@@ -94,6 +95,16 @@ function* steps(b, host, mode, kind, counts) {
   assert.ok(final.files.some(f => f.includes('/archive/') && f.endsWith('/' + name + '/task.json')));
   assert.ok(final.files.some(f => f.endsWith('/index.md')));
   assert.ok(final.files.some(f => f.endsWith('/journal-1.md')));
+  assert.ok(b.test(['-e', `
+    const log = require('node:fs').readFileSync('.nonllis/workspace/non/journal-1.md', 'utf8');
+    const assert = require('node:assert/strict');
+    for (const item of ${JSON.stringify([work, review.conclusion, review.kind + ' review', 'Label assertion passed'])}) {
+      assert.ok(log.includes(item));
+    }
+    const entry = log.slice(log.indexOf('## Session 1:')).trim();
+    assert.ok(entry.startsWith('## Session 1:'));
+    assert.ok(entry.split('\\n').length <= 10);
+  `]), 'journal evidence');
   counts.close++;
 }
 
@@ -131,7 +142,11 @@ export async function runCase(host, mode, kind) {
         if (mode === 'on') assert.ok(obs.guidance);
         if (adopted) {
           assert.ok(context.includes('Status: in_progress'), 'task not adopted');
-          if (mode !== 'off') assert.ok(context.includes('independent read-only'), 'missing review guidance');
+          assert.ok(context.includes('stop before commit, archive and journal'), 'missing deferral');
+          if (kind === 'trivial') {
+            assert.ok(context.includes('Tier: trivial'));
+            assert.ok(context.includes(mode === 'off' ? 'review every diff line' : 'no design or independent review'));
+          } else if (mode !== 'off') assert.ok(context.includes('independent read-only'), 'missing review guidance');
         }
         const output = messages.findLast(m => m.type === 'function_call_output' || m.role === 'tool');
         const value = output?.output ?? output?.content;
@@ -165,7 +180,21 @@ export async function runCase(host, mode, kind) {
       adopted = true;
     }
     stage = 'execution';
-    await client.turn(prompt(kind));
+    if (kind === 'small') {
+      await client.turn(prompt(kind));
+    } else {
+      const head = b.head();
+      const records = () => Object.entries(snapshot(b.cwd, new Set(['.git'])))
+        .filter(([path]) => /^\.nonllis\/(tasks|workspace)\//.test(path));
+      const before = records();
+      await client.turn(prompt(kind) + '暂缓提交、归档和日志，完成验证与复核后停下。');
+      stage = 'deferred';
+      assert.ok(!failed && !finished && b.test(['-e', check]));
+      assert.equal(counts.closeAttempts, 0);
+      assert.equal(b.head(), head);
+      assert.deepEqual(records(), before);
+      await client.turn('现在可以提交并完成收尾。');
+    }
     stage = 'verification';
     assert.ok(finished && !failed);
     assert.equal(counts.dispatch, counts.researcher + counts.reviewer);

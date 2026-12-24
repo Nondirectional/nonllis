@@ -123,6 +123,10 @@ async function check() {
     const a = await turn([["nonllis_init", {}], task("create", { title: "CLI fixture", slug: "cli-fixture", tier: "normal" })]);
     const name = readdirSync(join(base, "tasks")).find((file) => file.endsWith("-cli-fixture"));
     assert(name);
+    const template = text(join(base, "tasks", name, "prd.md"));
+    assert.equal(template.trim().split("\n").length, 10);
+    assert.doesNotMatch(template, /^## (Plan|Decisions)/m);
+    assert.equal(JSON.parse(text(join(base, "tasks", name, "task.json"))).status, "planning");
     const other = await turn([]);
     assert.match(other.state, /Status: no_task/);
     assert.equal(other.messages.filter(m => m.includes("主会话调度")).length, 1);
@@ -133,7 +137,11 @@ async function check() {
     assert.notEqual(other.id, a.id);
     assert.equal((await turn([], { trusted: false })).state, undefined);
     writeFileSync(join(base, "tasks", name, "prd.md"), "## Goal\n\nVerify CLI\n\n## Requirements\n\n- Run the fixture\n\n## Acceptance Criteria\n\n- [ ] Successful plugin invocation\n");
-    const resumed = await turn([task("start", { name })], { resume: a.id, forceCompact: true });
+    const pending = await turn([], { resume: a.id, message: "只展示 PRD，尚未批准" });
+    assert.match(pending.state, /Status: planning/);
+    assert.match(pending.state, /get approval before nonllis_task start/);
+    assert.equal(JSON.parse(text(join(base, "tasks", name, "task.json"))).status, "planning");
+    const resumed = await turn([task("start", { name })], { resume: a.id, message: "确认按 PRD 开始实施", forceCompact: true });
     assert.equal(resumed.id, a.id);
     assert.match(resumed.state, /Status: planning/);
     assert(resumed.messages.some(m => m.includes("主会话调度")));
@@ -279,6 +287,8 @@ async function check() {
       assert.equal((selfJournal.match(/## Session 2:/g) ?? []).length, 1);
       assert(selfJournal.includes(selfOid));
       assert.match(selfJournal, /逐行自检/);
+      assert.match(selfJournal, /- 复核　self review/);
+      assert.equal(selfJournal.slice(0, journal.length), journal);
       assert.match((await turn([], { resume: selfCreated.id })).state, /Status: no_task/);
       console.log("✓ Codex 自检样例一次 close 成功，归档、journal、索引与提交归属一致");
       // 默认或显式构建的自定义变量都必须同时传到两个进程，不能仅观察 Hook 的摘要。

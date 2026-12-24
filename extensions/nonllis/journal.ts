@@ -6,8 +6,7 @@
  *   保证格式与轮转只有一个事实源——命令的价值就是"不经过模型也得到同样正确的落盘"。
  * - 簿记先于写盘：commit 证据、session 号全部解析成功后才开始写文件；
  *   任一 oid 解析失败 → 整条 ok:false，一个字节都不写（design.md §9：不写占位）。
- * - 条目模板与 index.md 三个 @@@auto 区块和 Trellis 原版逐字节一致（D5：保留原结构），
- *   用户的现有工具/阅读习惯可以延续。
+ * - 保留 Session 编号、标记和索引区块，新旧日志可在同一卷中追加。
  * - 原子写复用 tasks.ts 的 writeFileAtomic；日期复用 localDate；错误一律 { ok: false } 不抛。
  */
 
@@ -24,6 +23,7 @@ import {
 } from "./tasks.ts";
 import { repoLevelActionError, relativeCheckout, type Workspace } from "./workspace.ts";
 import { loadReposConfig } from "./repos-config.ts";
+import type { CloseInput } from "./close-evidence.ts";
 import { withCloseLock } from "./close-files.ts";
 
 /** journal 条目参数：tool schema 与命令行解析后都归一成这个形状。 */
@@ -66,15 +66,6 @@ const INDEX_FILE = "index.md";
  */
 function escapeMarkdownCell(text: string): string {
   return text.split(/\s+/).join(" ").replace(/\\/g, "\\\\").replace(/\|/g, "\\|");
-}
-
-/** 可选 bullet 节：无内容时整个节省略（与 Trellis _render_bullet_section 一致）。 */
-function renderBulletSection(header: string, items: string[] | undefined, bulletPrefix = "- "): string {
-  if (items === undefined || items.length === 0) {
-    return "";
-  }
-  const bullets = items.map((item) => `${bulletPrefix}${item}`).join("\n");
-  return `\n\n### ${header}\n\n${bullets}`;
 }
 
 // ---------------------------------------------------------------------------
@@ -161,7 +152,7 @@ function resolveNextSession(dir: string, files: { file: string; n: number }[]): 
  * journal 的 commit 证据：单仓只有 oid + subject；polyrepo（ws.repos 存在）多记 repo，
  * 纪律根命中为 null、成员仓命中为仓 id，供 Git Commits 表标注 @<repoId>。
  */
-type CommitEvidence = { oid: string; subject: string; repo?: string | null };
+type CommitEvidence = { oid: string; subject: string; repo: string | null };
 
 /**
  * 解析 oid 并返回（subject, 命中仓 id 或 null）。
@@ -184,14 +175,10 @@ async function resolveCommitEvidence(
   return null;
 }
 
-/**
- * 渲染一条 journal 条目（与 Trellis generate_session_content 同构，design.md §4）：
- * Session N / marker / Date / Task / Branch / Summary / Decisions（可选）/
- * Git Commits / Testing（可选）/ Status / Next Steps（可选）。
- *
- * evidence 带 repo 时（polyrepo）subject 后追加 ` @<repoId>`；repo 为 null/缺省（单仓，
- * 或 polyrepo 里命中纪律根）时行尾保持原样 —— 单仓字节不变由这一处保证。
- */
+/** 自动收尾单独传入已核验的复核信息，手动记录不能从备注推断评审结果。 */
+type JournalReview = Pick<CloseInput["review"], "kind" | "source" | "conclusion">;
+
+/** 保留旧版 Session 标题与标记。续行缩进避免用户内容被编号器当作新条目。 */
 function renderEntry(params: {
   session: number;
   title: string;
@@ -200,43 +187,51 @@ function renderEntry(params: {
   branch: string | null;
   summary: string;
   evidence: CommitEvidence[];
+  polyrepo: boolean;
+  review?: JournalReview;
   decisions?: string[];
   tests?: string[];
   next?: string[];
 }): string {
-  const commitTable =
-    params.evidence.length === 0
-      ? "(No commits - planning session)"
-      : [
-          "| Hash | Message |",
-          "|------|---------|",
-          ...params.evidence.map((e) => {
-            const suffix = e.repo != null ? ` @${e.repo}` : "";
-            return `| \`${e.oid}\` | ${escapeMarkdownCell(e.subject)}${suffix} |`;
-          }),
-        ].join("\n");
+  const { session, title, date, task, branch, summary, evidence, review } = params;
+  const lines = [
+    `## Session ${session}: ${title.replace(/[\r\n\u2028\u2029]+/g, " ")}`,
+    `<!-- nonllis:session ${session} -->`,
+    "",
+  ];
+  function item(text: string) {
+    lines.push("- " + text.replace(/\r\n|[\r\n\u2028\u2029]/g, "\n    "));
+  }
+  function items(label: string, values?: string[]) {
+    for (const value of values ?? []) {
+      if (value.trim()) item(`${label}　${value}`);
+    }
+  }
 
-  const branchLine = params.branch === null ? "" : `\n**Branch**: \`${params.branch}\``;
-
-  // 与 Trellis generate_session_content 同构：节与节之间恰好一个空行，
-  // 可选节（Decisions/Testing/Next Steps）不提供时整个节省略，不留空壳
-  return (
-    `\n\n## Session ${params.session}: ${params.title}\n` +
-    `<!-- nonllis:session ${params.session} -->\n` +
-    `\n` +
-    `**Date**: ${params.date}\n` +
-    `**Task**: ${params.task}${branchLine}\n` +
-    `\n` +
-    `### Summary\n` +
-    `\n` +
-    params.summary +
-    renderBulletSection("Decisions", params.decisions) +
-    `\n\n### Git Commits\n\n${commitTable}` +
-    renderBulletSection("Testing", params.tests, "- [OK] ") +
-    `\n\n### Status\n\n[OK] **Completed**` +
-    renderBulletSection("Next Steps", params.next) +
-    `\n`
-  );
+  const branchInfo = branch === null ? "" : ` · **Branch**: \`${branch}\``;
+  item(`**Date**: ${date} · **Task**: ${task}${branchInfo}`);
+  item(`摘要　${summary}`);
+  if (evidence.length === 0) {
+    item("规划记录（无提交）");
+  } else if (evidence.length === 1 && !params.polyrepo) {
+    item(`提交　\`${evidence[0].oid}\` ${evidence[0].subject}`);
+  } else {
+    // 多笔提交和多仓项目继续沿用证据表，保留原有仓库标注和转义。
+    lines.push("", "| Hash | Message |", "|------|---------|");
+    for (const { oid, subject, repo } of evidence) {
+      const suffix = repo != null ? ` @${repo}` : "";
+      lines.push(`| \`${escapeMarkdownCell(oid)}\` | ${escapeMarkdownCell(subject)}${suffix} |`);
+    }
+    lines.push("");
+  }
+  items("验证", params.tests);
+  if (review) {
+    const source = review.source ? ` (${review.source})` : "";
+    item(`复核　${review.kind} review${source}: ${review.conclusion}`);
+  }
+  items("记录", params.decisions);
+  items("待办", params.next);
+  return "\n\n" + lines.join("\n").trimEnd() + "\n";
 }
 
 /** 新 journal Part 的头部（design.md §4，与 Trellis create_new_journal_file 一致；
@@ -508,8 +503,10 @@ function journalTask(ws: Workspace, name: string | undefined, title: string):
  * @param params 条目内容
  * @param ws     工作区视图（checkout 根 + 主 checkout 根 + sessionKey）
  * @param exec   git 查询（commitSubject 用），运行时传 pi.exec
+ * @param date   本次记录的本地日期
+ * @param review 仅由自动收尾传入的复核证据
  */
-export async function prepareJournal(params: JournalParams, ws: Workspace, exec: ExecFn, date = localDate()): Promise<
+export async function prepareJournal(params: JournalParams, ws: Workspace, exec: ExecFn, date = localDate(), review?: JournalReview): Promise<
   | { ok: false; error: string }
   | { ok: true; result: Extract<JournalResult, { ok: true }>; writes: JournalWrite[] }
 > {
@@ -611,6 +608,8 @@ export async function prepareJournal(params: JournalParams, ws: Workspace, exec:
     branch: branchName,
     summary,
     evidence,
+    polyrepo: ws.repos !== undefined,
+    review,
     decisions: params.decisions,
     tests: params.tests,
     next: params.next,

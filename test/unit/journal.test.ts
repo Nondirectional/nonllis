@@ -10,7 +10,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, w
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { runJournal as runJournalRaw, parseJournalArgs } from "../../extensions/nonllis/journal.ts";
+import { runJournal as runJournalRaw, parseJournalArgs, prepareJournal } from "../../extensions/nonllis/journal.ts";
 import { readJournalInfo } from "../../extensions/nonllis/context.ts";
 import { canonicalPath, fallbackWorkspace, repoViewsFor, type Workspace } from "../../extensions/nonllis/workspace.ts";
 import { loadReposConfig } from "../../extensions/nonllis/repos-config.ts";
@@ -157,6 +157,78 @@ function indexBlock(indexText: string, name: string): string[] {
 }
 
 describe("runJournal 基本写入", () => {
+  it("固定 normal 样例保留全长提交、验证、自检和派发统计", async () => {
+    const { root } = makeRoot();
+    cleanedDirs.push(root);
+    const task = "12-24-search-empty";
+    const oid = "a".repeat(40);
+    makeTask(root, task, { branch: "main" });
+    const result = await prepareJournal({
+      title: "统一搜索空结果提示", task, commits: oid,
+      summary: "两处搜索空状态已统一，查询逻辑不变。",
+      tests: ["npm test 通过"], decisions: ["dispatch: worker=0 reviewer=0"],
+    }, wsFor(root), gitExecWithSubjects({ [oid]: "fix: 统一搜索空结果提示" }), "2026-12-24",
+    { kind: "self", conclusion: "逐行核对提示和回归测试，自检通过。" });
+    if (!result.ok) throw Error(result.error);
+    const { before, after } = result.writes[0];
+    const entry = after.slice(before!.length).trim();
+    expect(entry.split("\n")).toEqual([
+      "## Session 1: 统一搜索空结果提示",
+      "<!-- nonllis:session 1 -->",
+      "",
+      "- **Date**: 2026-12-24 · **Task**: 12-24-search-empty · **Branch**: `main`",
+      "- 摘要　两处搜索空状态已统一，查询逻辑不变。",
+      `- 提交　\`${oid}\` fix: 统一搜索空结果提示`,
+      "- 验证　npm test 通过",
+      "- 复核　self review: 逐行核对提示和回归测试，自检通过。",
+      "- 记录　dispatch: worker=0 reviewer=0",
+    ]);
+  });
+
+  it("手动多行内容不会新增会话或凭空生成成功证据", async () => {
+    const { root } = makeRoot();
+    cleanedDirs.push(root);
+    const extra = "\n## Session 999: 备注";
+    const result = await runJournal({
+      title: "规划" + extra, summary: "继续" + extra, tests: ["验证未运行" + extra],
+      decisions: ["self review: 这是备注", "  "], next: ["继续" + extra],
+    }, root, notGitExec);
+    expect(result.ok).toBe(true);
+    const text = readFileSync(ws(root, "journal-1.md"), "utf8");
+    expect(text).toContain("规划记录（无提交）");
+    expect(text).toContain("验证未运行\n    ## Session 999: 备注");
+    expect(text).not.toMatch(/Completed|\[OK\]|- 复核|^- 记录　 +$/m);
+    expect(readJournalInfo(root)?.sessions).toBe(1);
+    const next = await runJournal({ title: "下次", summary: "继续" }, root, notGitExec);
+    expect(next).toMatchObject({ ok: true, session: 2 });
+  });
+
+  it.each([2000, 2001])("旧日志追加短条目达到 %i 行时按实际长度轮转", async total => {
+    const { root } = makeRoot();
+    cleanedDirs.push(root);
+    const path = ws(root, "journal-1.md");
+    const params = { title: "短日志", summary: "计划" };
+    const old = "## Session 5: 旧条目\n<!-- nonllis:session 5 -->\n\n### Summary\n\n保留原文\n";
+    writeFileSync(path, old);
+    const plan = await prepareJournal(params, wsFor(root), notGitExec);
+    if (!plan.ok) throw Error(plan.error);
+    const padded = old + "填充\n".repeat(total - plan.writes[0].after.trimEnd().split("\n").length);
+    writeFileSync(path, padded);
+    const rotated = total > 2000;
+    const file = rotated ? "journal-2.md" : "journal-1.md";
+    const result = await runJournal(params, root, notGitExec);
+    expect(result).toMatchObject({ ok: true, session: 6, file: ".nonllis/workspace/non/" + file });
+    const first = readFileSync(path, "utf8");
+    expect(first.slice(0, padded.length)).toBe(padded);
+    if (rotated) expect(first).toBe(padded);
+    else expect(readJournalInfo(root)?.lines).toBe(2000);
+    expect(readJournalInfo(root)?.sessions).toBe(rotated ? 1 : 2);
+    const index = readFileSync(ws(root, "index.md"), "utf8");
+    expect(indexBlock(index, "current-status")[0]).toContain(file);
+    expect(indexBlock(index, "active-documents")[2]).toContain(file);
+    expect(indexBlock(index, "session-history")[2]).toContain("| 6 |");
+  });
+
   it("首条：Session 1、条目正文、index 三区块全部更新", async () => {
     const { root } = makeRoot();
     cleanedDirs.push(root);
@@ -178,13 +250,13 @@ describe("runJournal 基本写入", () => {
     expect(journal).toContain("**Date**: ");
     expect(journal).toContain("**Task**: 冒烟任务"); // 无 active 指针 → 用 title
     expect(journal).not.toContain("**Branch**:"); // 非 git → 省略 Branch 行（design §9）
-    expect(journal).toContain("### Summary\n\n第一笔");
-    expect(journal).toContain("| `abc1234` | feat: add login |");
-    expect(journal).toContain("### Testing\n\n- [OK] vitest 全绿");
-    expect(journal).toContain("### Next Steps\n\n- 部署");
-    expect(journal).toContain("### Status\n\n[OK] **Completed**");
+    expect(journal).toContain("- 摘要　第一笔");
+    expect(journal).toContain("- 提交　`abc1234` feat: add login");
+    expect(journal).toContain("- 验证　vitest 全绿");
+    expect(journal).toContain("- 待办　部署");
+    expect(journal).not.toMatch(/Completed|\[OK\]|复核/);
     // 未提供 decisions → 该节省略
-    expect(journal).not.toContain("### Decisions");
+    expect(journal).not.toContain("- 记录　");
 
     // index 三区块
     const today = new Date().toLocaleDateString("sv-SE");
@@ -283,7 +355,7 @@ describe("runJournal commit 证据", () => {
     const planning = await runJournal({ title: "plan", summary: "s" }, root, notGitExec);
     expect(planning.ok).toBe(true);
     let journal = readFileSync(ws(root, "journal-1.md"), "utf8");
-    expect(journal).toContain("(No commits - planning session)");
+    expect(journal).toContain("规划记录（无提交）");
 
     const second = await runJournal(
       { title: "impl", summary: "s", commits: "a11111, b22222" },
@@ -303,9 +375,9 @@ describe("runJournal commit 证据", () => {
     const { root } = makeRoot();
     cleanedDirs.push(root);
     await runJournal(
-      { title: "t", summary: "s", commits: "pipe1" },
+      { title: "t", summary: "s", commits: "pipe1,pipe2" },
       root,
-      gitExecWithSubjects({ pipe1: "feat: a | b" }),
+      gitExecWithSubjects({ pipe1: "feat: a | b", pipe2: "second" }),
     );
     const journal = readFileSync(ws(root, "journal-1.md"), "utf8");
     expect(journal).toContain("| `pipe1` | feat: a \\| b |");
@@ -323,17 +395,17 @@ describe("runJournal 可选节", () => {
       notGitExec,
     );
     const journal = readFileSync(ws(root, "journal-1.md"), "utf8");
-    expect(journal).toContain("### Decisions\n\n- 用 A 不用 B\n- 理由：快");
-    expect(journal).toContain("### Testing\n\n- [OK] t1");
-    expect(journal).toContain("### Next Steps\n\n- n1");
+    expect(journal).toContain("- 记录　用 A 不用 B\n- 记录　理由：快");
+    expect(journal).toContain("- 验证　t1");
+    expect(journal).toContain("- 待办　n1");
 
     const bare = makeRoot();
     cleanedDirs.push(bare.root);
     await runJournal({ title: "bare", summary: "s" }, bare.root, notGitExec);
     const bareJournal = readFileSync(ws(bare.root, "journal-1.md"), "utf8");
-    expect(bareJournal).not.toContain("### Decisions");
-    expect(bareJournal).not.toContain("### Testing");
-    expect(bareJournal).not.toContain("### Next Steps");
+    expect(bareJournal).not.toContain("- 记录　");
+    expect(bareJournal).not.toContain("- 验证　");
+    expect(bareJournal).not.toContain("- 待办　");
   });
 });
 

@@ -463,6 +463,9 @@ describe("Codex skills 构建：独立可用与无死链", () => {
     const brainstorm = read(pluginRoot, skillPath("nonllis-brainstorm"));
     const resource = join(pluginRoot, "skills", "nonllis-brainstorm", INTERACTION_RESOURCE);
     expect(brainstorm).toContain(INTERACTION_RESOURCE);
+    expect(brainstorm).toContain("填完模板三节就展示 PRD 请求批准");
+    expect(brainstorm).toContain("只有用户明确批准");
+    expect(brainstorm).toContain("`large` 必写");
     expect(statSync(resource).isFile()).toBe(true);
     const text = readFileSync(resource, "utf8");
     for (const clause of ["推荐项恒定排在第一位", "门禁不等于决策", "`all A`", "| 候选项编号 | `A` `B` `C` … |"]) {

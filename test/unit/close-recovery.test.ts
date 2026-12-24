@@ -147,6 +147,39 @@ describe("close 分步故障与恢复", () => {
     expect(fx.git(["status", "--porcelain"])).toBe("");
   });
 
+  it.each([false, true])("升级后按旧计划原文恢复，日志已写入=%s", async written => {
+    const fx = repo();
+    const { name, oid, params } = await ready(fx);
+    const path = ".nonllis/workspace/non/journal-1.md";
+    await withWriteFailure(join(fx.root, path), async () => {
+      expect((await fx.close(params)).text).toContain("simulated write failure");
+    });
+
+    // 模拟升级前已保存的计划。日志和索引必须配套，恢复时不能再次调用当前模板。
+    const { data } = JSON.parse(fx.read(PENDING));
+    const [journal, index] = data.journal;
+    const title = JSON.parse(data.metadata).title;
+    const legacy = [
+      "", "", `## Session ${data.session}: ${title}`, `<!-- nonllis:session ${data.session} -->`, "",
+      `**Date**: ${data.date}`, `**Task**: ${name}`, "**Branch**: `main`", "",
+      "### Summary", "", params.summary, "", "### Decisions", "",
+      `- independent review (${params.review.source}): ${params.review.conclusion}`, "",
+      "### Git Commits", "", "| Hash | Message |", "|------|---------|", `| \`${oid}\` | feat: recover |`, "",
+      "### Testing", "", ...params.tests.map(t => "- [OK] " + t), "", "### Status", "", "[OK] **Completed**", "",
+    ].join("\n");
+    journal.after = journal.before + legacy;
+    index.after = index.after.replace(/~\d+ \| Active/, `~${journal.after.split("\n").length - 1} | Active`);
+    fx.write(PENDING, JSON.stringify({ data, checksum: createHash("sha256").update(JSON.stringify(data)).digest("hex") }));
+    if (written) fx.write(path, journal.after);
+
+    const recovered = await fx.close(params);
+    expect(recovered.ok, recovered.text).toBe(true);
+    expect(await fx.close(params)).toEqual(recovered);
+    expect(fx.read(path)).toBe(journal.after);
+    expect(fx.read(index.path)).toBe(index.after);
+    expect(singleCloseState(fx, name)).toMatchObject({ sessions: 1, archived: [name], closeCommits: 1 });
+  });
+
   it("恢复记录被改写时保留现场，拒绝异常内容", async () => {
     const fx = repo();
     const { params } = await ready(fx);

@@ -5,6 +5,8 @@ applies-to:
   - extensions/nonllis/tasks.ts
   - extensions/nonllis/context.ts
   - workflow.md
+  - templates/prd.md
+  - skills/nonllis-brainstorm/SKILL.md
 read-when: 改动档位推断、start 的 tier 写入、archive 的降级校验、注入的 Tier 行，或 workflow.md 的 Task tiers 段
 max-lines: 140
 ---
@@ -28,6 +30,10 @@ max-lines: 140
 | `tier_base` | 同上 | `start`（基线，此后不变） |
 
 写盘顺序：紧跟 `line` 之后（`...notes, line?, tier?, tier_base?`）。旧 `task.json` 两个键都不存在 → 读取方一律等价 `normal`，**不迁移**（`start` 的收养路径不给旧任务追加字段）。
+
+## PRD 与批准
+
+默认模板仅预填 Goal、Requirements、Acceptance Criteria。范围清楚就展示，按实际需要补决策和设计，large 仍须有分片计划。行数只约束固定测试样例。工具核对后两节非占位列表项，主会话单独核对用户批准。不能把 `validatePrd(prd).ok` 当成用户同意启动的信号。保留旧版含可选节的 PRD。
 
 ## 判据（确定性，不靠"感觉小"）
 
