@@ -1848,3 +1848,39 @@ P0 至 P4 综合验收四项通过，五项子任务共 20 项验收记录齐全
 ### Next Steps
 
 - 旧指针没有客户线字段且仓库清单丢失时，先恢复原清单，再开启 Workflow 按名接续。P3 已有的直接新建覆盖指针风险建议另项处理。
+
+
+## Session 47: 发布 nonllis 0.3.0 到 npm
+<!-- nonllis:session 47 -->
+
+**Date**: 2026-12-24
+**Task**: 12-24-npm-release-030
+**Branch**: `main`
+
+### Summary
+
+已发布 nonllis@0.3.0 到公共 npm，latest 为 0.3.0，线上包与评审包一致，空缓存全新安装通过。
+
+### Decisions
+
+- independent review (acp_reviewer 01a2a613-9eb8-7f43-87df-7215250dbcc6): 独立只读评审核对六行版本差异、两份任务文件、隔离拟提交树、100 个发行文件、预演和测试证据，发布前验收通过。提交树和实际发布包均与评审时一致。
+- dispatch: worker=0 reviewer=1(~1m)
+- 主会话逐行核验，沿用既有发行规范，无需改动。保留原有包文件改动与 .openidea/，未推送 Git 或升级本机插件。
+- 通过浏览器恢复 npm 维护者身份并完成发布二次验证。npm 接受上传后，默认下载地址短时缓存 404，等待缓存刷新后再用两次独立空缓存安装验证通过。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `02a1f4e3a04e3d474b4978610f5ff3674ee5a344` | chore(release): 发布 nonllis 0.3.0 |
+
+### Testing
+
+- [OK] npm ci、npm run typecheck、npm run build、npm test（55 个文件 1009 项）、node --test bench/test/*.test.mjs（126 项）及 git diff --check 通过
+- [OK] npm run test:pi、npm run test:codex -- install、npm run test:codex、npm run test:install、npm run test:delegate 通过
+- [OK] npm publish --dry-run、100 个发行文件核对、空缓存离线安装及 MCP 初始化通过，CLI 和 MCP 均为 0.3.0
+- [OK] npm publish 上传成功，npm view nonllis dist-tags 确认 latest 为 0.3.0。公共 tarball 的 SHA-512 和 cmp 比对通过，空缓存 npm install -g nonllis@latest 后 nonllis --version 为 0.3.0
+
+### Status
+
+[OK] **Completed**
