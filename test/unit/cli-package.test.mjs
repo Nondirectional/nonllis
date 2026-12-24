@@ -2,10 +2,11 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join, resolve, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
 import { releaseFiles } from "../../delegate/release.mjs";
+import { aliasContext, aliases, core, entries, piSource } from "../../delegate/skills.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const read = file => readFileSync(file, "utf8");
@@ -13,14 +14,37 @@ const { version } = JSON.parse(read(join(root, "package.json")));
 const archive = join(root, "dist/nonllis-" + version + ".tgz");
 
 it("技能按需加载的参考资料在两个宿主的发布清单内", () => {
-  for (const name of ["before-dev", "check", "update-spec"]) {
-    const dir = "skills/nonllis-" + name + "/";
-    const refs = [...read(join(root, dir, "SKILL.md")).matchAll(/\]\((references\/[\w.-]+\.md)\)/g)];
-    expect(refs.length).toBeGreaterThan(0);
-    for (const [, path] of refs) {
-      expect(releaseFiles).toContain(dir + path);
-      expect(releaseFiles).toContain("dist/codex/plugins/nonllis/" + dir + path);
+  const dir = "skills/nonllis-check/";
+  const refs = [...read(join(root, dir, "SKILL.md")).matchAll(/\]\((references\/[\w.-]+\.md)\)/g)];
+  expect(refs).toHaveLength(3);
+  for (const [, path] of refs) {
+    expect(releaseFiles).toContain(dir + path);
+    expect(releaseFiles).toContain("dist/codex/plugins/nonllis/" + dir + path);
+  }
+});
+
+it("两端各有四个核心流程与五个兼容入口，Pi 原生命令不重复注册", () => {
+  expect(Object.keys(core)).toEqual(["init", "start", "check", "finish"]);
+  expect(entries).toHaveLength(9);
+  expect(new Set(releaseFiles).size).toBe(releaseFiles.length);
+  expect(piSource("journal")).toBeNull();
+  expect(releaseFiles).not.toContain("prompts/nonllis-journal.md");
+  for (const key of entries) {
+    expect(releaseFiles).toContain("dist/codex/plugins/nonllis/skills/nonllis-" + key + "/SKILL.md");
+    const path = piSource(key);
+    if (!path) continue;
+    expect(releaseFiles).toContain(path);
+    const body = read(join(root, path));
+    if (path.startsWith("prompts/")) expect(body).toContain("$ARGUMENTS");
+    if (!aliases[key]) continue;
+    const [target, section] = aliases[key];
+    expect(body).not.toMatch(/^## /m);
+    if (key === "status") {
+      expect(body).toMatch(/nonllis-start.*status.*只读/);
+      continue;
     }
+    expect(body).toContain(relative(dirname(path), piSource(target)) + "#" + section);
+    expect(read(join(root, piSource(target)))).toContain("## " + section);
   }
 });
 
@@ -49,6 +73,13 @@ it.skipIf(!existsSync(archive))("离线全局安装，从项目目录调用，�
   expect(run(bin, ["--version"]).trim()).toBe(version);
   expect(run(bin, ["--help"])).toContain("submodel");
   for (const path of releaseFiles) expect(existsSync(join(pkg, path)), path).toBe(true);
+  for (const file of releaseFiles.filter(p => /^(prompts|skills)\/.*\.md$/.test(p))) {
+    for (const [, link] of read(join(pkg, file)).matchAll(/\]\(([^)#]+)(?:#[^)]*)?\)/g)) {
+      const target = resolve(pkg, dirname(file), link);
+      expect(releaseFiles, file + " -> " + link).toContain(relative(pkg, target));
+      expect(existsSync(target)).toBe(true);
+    }
+  }
   for (const path of [".nonllis", "node_modules", "test", ".openidea"]) expect(existsSync(join(pkg, path))).toBe(false);
   run(bin, ["init", "--project", "."], 1);
   expect(existsSync(join(cwd, ".nonllis"))).toBe(false);
@@ -111,3 +142,18 @@ it.skipIf(!existsSync(archive))("离线全局安装，从项目目录调用，�
   for (const host of ["pi", "codex"]) expect(run(bin, ["submodel", host, "list"])).toContain(host + "/local");
   for (const file of files) expect(read(join(cwd, file))).toBe("invalid project data");
 }, 45000);
+
+it("兼容说明只取包内一节，不把参数和伪路径提升为宿主指令", () => {
+  const lookup = prompt => aliasContext("pi", root, prompt);
+  for (const [key, [target, section]] of Object.entries(aliases)) {
+    if (key === "journal") continue;
+    const trigger = key === "status" ? "<!-- nonllis:status -->" : `<skill name="nonllis-${key}" location="not-trusted">`;
+    const result = lookup(trigger + "\nextra-argument");
+    expect(result).toContain(`nonllis-${target} / ${section}`);
+    expect(result).not.toMatch(/not-trusted|extra-argument|\$ARGUMENTS|^## /m);
+    expect(lookup("讨论 " + trigger)).toBe("");
+    expect(aliasContext("pi", join(root, "missing"), trigger)).toBe("");
+  }
+  expect(lookup('<skill name="nonllis-check" location="foo">')).toBe("");
+  expect(lookup('<skill name="nonllis-journal" location="foo">')).toBe("");
+});

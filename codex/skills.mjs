@@ -2,10 +2,9 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
 import { skillReferences } from "../delegate/release.mjs";
+import { aliases, entries, piSource } from "../delegate/skills.mjs";
 
-const workflows = ["before-dev", "brainstorm", "check", "update-spec"];
-const commands = ["init", "start", "status", "finish", "journal"];
-const names = [...workflows, ...commands].map((suffix) => `nonllis-${suffix}`);
+const names = entries.map((suffix) => `nonllis-${suffix}`);
 // Codex 将插件技能登记在插件命名空间内。短名能出现在技能列表，但不会触发正文加载。
 const invocation = (name) => `$nonllis:${name}`;
 const skillRef = new RegExp(`(?<![\\w$:.\\/-])(?:\\/)?(${names.join("|")})(?![\\w/-])`, "g");
@@ -29,10 +28,11 @@ function adapt(text) {
   return text
     .replace(/`\/nonllis-journal [^`]*`/g, "`/nonllis-journal`")
     .replaceAll("`--task`", "`task`")
-    .replaceAll("`docs/polyrepo-rollout.md` §2", "`nonllis_init` 的参数说明")
     .replaceAll("`prompts/`", "提示模板")
     .replaceAll("`.nonllis/spec/commit-workflow.md`", "`workflow.md` 的提交门禁")
-    .replaceAll("../../.nonllis/spec/interaction.md", "references/interaction.md")
+    .replaceAll("../.nonllis/spec/interaction.md", "references/interaction.md")
+    .replace(/^<!-- nonllis:start -->$/gm, "")
+    .replace(/^请求参数 \$ARGUMENTS$/gm, "")
     .replaceAll("`.nonllis/spec/interaction.md`", "交互规范")
     .replace(/skills\/(nonllis-[a-z-]+)\/SKILL\.md/g, "$1")
     .replaceAll("`acp_delegate`", "Codex 原生子线程")
@@ -44,16 +44,18 @@ function adapt(text) {
     .replace(skillRef, (_, name) => invocation(name));
 }
 
-/** 单独记录日志不需要先执行归档。复用 finish 的证据要求，缺少对应章节时阻止构建。 */
-function journal(finish) {
-  const section = finish.match(/^## 3\. 记录 journal\s+([\s\S]*?)^## 4\./m)?.[1];
-  if (!section) throw new Error("Missing journal section in nonllis-finish");
-  return {
-    description: "手动追加一条 nonllis 开发日志并更新索引，保留当前任务状态。",
-    body: "仅在主 checkout 调用 `nonllis_journal`，传入 `title` 和 `summary`。手动记录不归档、不提交。纯规划可省略 `commits`。\n\n" +
-      section.replace(/^- \*\*必须传 `task:.*$/m, "- 建议显式传 `task`。省略则取活动任务，没有活动任务时以标题记录。")
-        .replace(/^- 用户也可手动运行 .*$/m, ""),
+// 旧名只定位到核心技能的一个操作。相对路径由宿主给出的技能目录解析。
+function aliasBody(key) {
+  const [target, section] = aliases[key];
+  const guards = {
+    status: "只读查询，不启动任务，不写入。",
+    brainstorm: "仅规划，未经批准不得启动。",
+    "before-dev": "只准备上下文，不执行验收或收尾。",
+    "update-spec": "只判断和沉淀规范，不提交。",
+    journal: "仅用 nonllis_journal 单独记录。手动记录不归档、不提交，不调用 close。",
   };
+  return `保留原请求和全部参数，仅用本轮附带的对应章节。缺少时读取 [${section}](../nonllis-${target}/SKILL.md#${section})。
+${guards[key]}`;
 }
 
 export function buildSkills(sourceRoot, pluginRoot) {
@@ -68,16 +70,17 @@ export function buildSkills(sourceRoot, pluginRoot) {
     writeFileSync(file, content.trimEnd() + "\n");
     written.push(file);
   }
-  for (const suffix of [...workflows, ...commands]) {
+  for (const suffix of entries) {
     const name = `nonllis-${suffix}`;
-    const path = workflows.includes(suffix) ? `skills/${name}/SKILL.md` : `prompts/${name}.md`;
-    const skill = suffix === "journal" ? journal(read("prompts/nonllis-finish.md")) : sourceSkill(read(path), path);
+    const path = piSource(suffix);
+    const skill = path ? sourceSkill(read(path), path) : { description: "手动追加一条日志，保留当前任务状态。" };
     const description = `${adapt(skill.description)} (${invocation(name)})`;
     const header = `---\nname: ${name}\ndescription: ${JSON.stringify(description)}\n---`;
-    write(`skills/${name}/SKILL.md`, `${header}\n\n${adapt(skill.body).trim()}\n\n${footer}`);
+    const body = aliases[suffix] ? aliasBody(suffix) : adapt(skill.body).trim() + "\n\n" + footer;
+    write(`skills/${name}/SKILL.md`, `${header}\n\n${body}`);
   }
   const interaction = read(".nonllis/spec/interaction.md").replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, "");
-  write("skills/nonllis-brainstorm/references/interaction.md", adapt(interaction).replaceAll("test/unit/docs.test.ts", "文档契约测试"));
+  write("skills/nonllis-start/references/interaction.md", adapt(interaction).replaceAll("test/unit/docs.test.ts", "文档契约测试"));
   for (const path of skillReferences) write(path, adapt(read(path)));
   write("workflow.md", adapt(read("workflow.md")).replace(/^### Sub-agent dispatch$/m, dispatch));
   write("workflow-solo.md", adapt(read("workflow-solo.md")));

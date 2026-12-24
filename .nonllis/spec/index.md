@@ -7,7 +7,7 @@ max-lines: 80
 # Spec Index
 
 > **路由表，不是必读清单。** 每份 spec 的 front matter 带 `applies-to`（适用路径）与 `read-when`（什么改动必须读）。写代码前按 `git diff --name-only`（或你要改的文件）命中 `applies-to` 来决定读哪几份，**不要全量读**。本文件是零命中时的兜底。
-> 项目规范随任务进行用 nonllis-update-spec 逐次沉淀到本目录；新增文件必须在这里登记，否则 `test/unit/docs.test.ts` 失败。
+> 项目规范随任务进行用 nonllis-check spec 逐次沉淀到本目录；新增文件必须在这里登记，否则 `test/unit/docs.test.ts` 失败。
 
 ---
 
@@ -42,11 +42,11 @@ max-lines: 80
 
 - **提交形态**：PRD 批准授权范围内的本地提交。工作提交默认一次，按逻辑拆合，收尾独立。仅按具体路径暂存本任务文件，journal 的 `commits` 只填实际工作提交 OID。见 [`commit-workflow.md`](./commit-workflow.md)。
 - **spec 自身的健康度**（`test/unit/docs.test.ts` 自动断言，改 spec 时它失败就是信号）：每份 spec 有 `applies-to` / `read-when` / `max-lines` 三字段；行数不超自己的 `max-lines`；`index.md` 登记了每个文件；新拆出的文件在母文件里有跳转指针。超限的处理是**拆**，不是调大 `max-lines`。
-- **改派发规则 / reviewer 阈值时**，这 9 处必须一起看，任一处残留旧口径都算回归：`workflow.md` 的 `### Sub-agent dispatch`、`Phase Index`、`[workflow-state:in_progress]` 块正文（**注入正文比手册段落更有执行力，最容易漏**）；`skills/nonllis-check/SKILL.md`；`skills/nonllis-before-dev/SKILL.md`；`skills/nonllis-update-spec/SKILL.md`；`docs/design.md` §6（逐字副本，有断言）/§7/§8；`prompts/nonllis-finish.md`；`.nonllis/spec/tier.md` 的「各档差异」表；`.nonllis/spec/commit-workflow.md` 的「执行规则」前置。
+- **改派发规则 / reviewer 阈值时**，以下位置必须一起看，任一处残留旧口径都算回归：`workflow.md` 的 `### Sub-agent dispatch`、`Phase Index`、`[workflow-state:in_progress]` 块正文（**注入正文比手册段落更有执行力，最容易漏**）；`skills/nonllis-check/SKILL.md`；`prompts/nonllis-start.md`；`docs/design.md` §6（逐字副本，有断言）/§7/§8；`prompts/nonllis-finish.md`；`.nonllis/spec/tier.md` 的「各档差异」表；`.nonllis/spec/commit-workflow.md` 的「执行规则」前置。
 - **改 `extensions/` 之后**：Pi 启动时加载扩展。通过 `/reload` 或在隔离环境启动新实例，用新工具 schema 与实际返回值验证。单测不能代替宿主验证。
 - 改指针 / 注入时：注入稳定性（同一状态重复注入字节一致）与 `status` doctor 的 anomalies 矩阵不能退化；worktree 相关改动 `test/unit/workspace.test.ts`（含真 `git worktree` 端到端）+ `tasks.test.ts` 的「worktree：…」用例要跟着改。
 - 改 `extensions/` 的注释时：注释里不得引用任务工件。自查 `grep -nE '^\s*(//|\*|/\*\*)' extensions/nonllis/*.ts | grep -E 'prd [RQ][0-9]|（任务 |task 12-|12-[0-9]{2}-[a-z]'` 的输出只剩**字面量示例**（`git.ts` 的 `12-11-fix-exec` 前缀判定、`tasks.ts` 的 `12-12-foo`、`worktree-config.ts` 的 `sampleVars`），其余一律改成「背景见 `spec/xxx.md` §章节」或删掉；`docs/design.md` 只引章节、带 `docs/` 前缀。规则见 [`code-comments.md`](./code-comments.md)。
 - 改档位 / 注入段时：`test/unit/tier.test.ts` 与 `context.test.ts` 的三条档位注入用例要跟着改。
 - polyrepo 相关改动：`test/unit/repos-config.test.ts`（校验文案矩阵）与 `workspace` / `context` / `tasks` 的 polyrepo 用例要跟着改；**无 manifest 的回归锚点不能退化**。夹具只用 `test/fixtures/polyrepo.ts`，禁止对真实项目跑 init / worktree。
 - 改 `nonllis_init` 的骨架清单或参数后，验证单仓和多仓初始化、重复运行、受管块外内容保留，未传 `repos` 时不改变已有多仓语义。受管块的任务指引应与当前小改规则一致。
-- 改交互规范 / 问答手册时：`test/unit/docs.test.ts` 断言 `interaction.md` 的五条必备条款存在、`skills/**/SKILL.md` 正文无被禁编号形态、brainstorm 只引用不复制规范正文。
+- 改交互规范 / 问答手册时：`test/unit/docs.test.ts` 断言 `interaction.md` 的五条必备条款存在、`skills/**/SKILL.md` 正文无被禁编号形态、start plan 只引用不复制规范正文。

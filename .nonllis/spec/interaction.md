@@ -132,12 +132,12 @@ Correct: 门禁用自然语言
 ## 落点与适用范围
 
 - 本规范是**全局交互契约**，不限于 brainstorm：任何向用户提决策问题的场合（planning、check 的设计类问题、finish 的例外确认）都适用。
-- 执行手册在 `skills/nonllis-brainstorm/SKILL.md`「批量问答」一节；本文件是正文，SKILL 只引用不重复——同一规则出现在两处必然漂移。
+- 执行手册在 `nonllis-start` 的 plan 一节；本文件是正文，SKILL 只引用不重复——同一规则出现在两处必然漂移。
 - 目前**没有代码校验**这些规则（`extensions/` 不解析对话文本），靠 agent 每次读本文件。唯一有自动断言的是「禁用符号不得进入正文」——见下。
 - **禁令的作用域**：`①-⑳`、`ⅰ-ⅹ`、`一、`、`A)` 这些禁用形态允许出现在**代码块内**（它们是本文件的反面示例，必须展示才能说明为什么坏），但**不得出现在代码块之外的正文里**。`test/unit/docs.test.ts` 按这个界线断言。
 
 ## 相关文件
 
-- 执行手册：`skills/nonllis-brainstorm/SKILL.md`
-- 断言测试：`test/unit/docs.test.ts`（`skills/**/SKILL.md` 正文不得出现被禁编号形态；本文件必须含五条必需条款；brainstorm 只引用不复制正文）
+- 执行手册：`nonllis-start plan`
+- 断言测试：`test/unit/docs.test.ts`（`skills/**/SKILL.md` 正文不得出现被禁编号形态；本文件必须含五条必需条款；start plan 只引用不复制正文）
 - 上下游：`workflow.md`（start gate 仍需用户明确批准 `prd.md`；批量问答降低往返次数，不降低批准强度）

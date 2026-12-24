@@ -7,7 +7,7 @@ import { execFile, execFileSync, spawn } from "node:child_process";
 import { createServer } from "node:http";
 import { promisify } from "node:util";
 import { setTimeout as delay } from "node:timers/promises";
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -81,6 +81,15 @@ function mockProvider(requests) {
         actions[count] = ["nonllis_task", { action: "start" }];
       }
     }
+    if (model === "plan-reader" && count === 0) {
+      const base = join(temp, "package/prompts");
+      const system = JSON.stringify(messages.filter(m => m.role === "system"));
+      const link = /交互规范\]\(([^)]+)\)/.exec(JSON.stringify(last.content))?.[1];
+      if (system.includes("nonllis-start 模板目录（相对链接基准） " + base) && link === "../references/interaction.md") {
+        actions[0] = ["read", { path: join(base, link) }];
+      }
+    }
+    if (model === "status-reader" && count === 0) actions[0] = ["nonllis_task", { action: "status" }];
     if (model === "solo" && count === 2 && soloClose) actions[count] = ["nonllis_task", soloClose];
     if (model === "independent" && last.role === "user" && count === 2 && independentClose) {
       actions[count] = ["nonllis_task", independentClose];
@@ -127,7 +136,7 @@ async function smoke(jiti) {
   const provider = {
     baseUrl: "http://127.0.0.1:" + server.address().port + "/v1",
     api: "openai-completions", apiKey: "offline",
-    models: ["lines", "solo-init", "solo", "independent", "ok", "cli-global", "denied", "retry", "pause", "parent", "review-parent", "rpc-abort", "rpc-success", "length"].map(id => ({ id, reasoning: id === "cli-global" })),
+    models: ["lines", "plan-reader", "status-reader", "solo-init", "solo", "independent", "ok", "cli-global", "denied", "retry", "pause", "parent", "review-parent", "rpc-abort", "rpc-success", "length"].map(id => ({ id, reasoning: id === "cli-global" })),
   };
   writeFileSync(join(cwd, "marker.txt"), "RESUME_MARKER");
   writeFileSync(join(agentDir, "models.json"), JSON.stringify({ providers: { local: provider } }));
@@ -323,6 +332,80 @@ async function smoke(jiti) {
     assert(existsSync(join(reviewed, ".nonllis/tasks")));
     await realRpc(args, requests, "independent", reviewed);
 
+    // 从发行物副本加载入口，旧项目仍有历史指引；命令参数必须进入真实用户消息。
+    const pkg = join(temp, "package");
+    cpSync(join(root, "dist/nonllis"), pkg, { recursive: true });
+    const old = join(reviewed, ".nonllis/workflow.local.md");
+    const custom = "Legacy: /nonllis-status and nonllis-before-dev";
+    writeFileSync(old, custom);
+    const snapshot = () => execFileSync("git", ["status", "--porcelain", "-uall"], { cwd: reviewed, encoding: "utf8" });
+    const head = () => execFileSync("git", ["rev-parse", "HEAD"], { cwd: reviewed, encoding: "utf8" });
+    const original = [head(), snapshot()];
+    const invoke = async (message, model = "ok", workspace = reviewed) => {
+      const child = promisify(execFile)(process.execPath, [
+        cli, "-ne", "-e", join(pkg, "extensions/nonllis/index.ts"), "--skill", join(pkg, "skills"),
+        "--prompt-template", join(pkg, "prompts"), "--mode", "json", "-p", "--no-session", "--model", "local/" + model, message,
+      ], { cwd: workspace, timeout: 15000 });
+      child.child.stdin.end();
+      const result = await child;
+      assert.doesNotMatch(result.stderr, /conflict|failed to load/i);
+    };
+    const emptyProject = join(temp, "not-initialized");
+    mkdirSync(emptyProject);
+    await invoke("/nonllis-status", "ok", emptyProject);
+    assert.match(JSON.stringify(requests.at(-1).messages.at(-1)), /没有 .*只提示 .*nonllis-init.*停止，不调用工具/);
+    assert(!names(requests.at(-1)).includes("nonllis_task"));
+    assert(!existsSync(join(emptyProject, ".nonllis")));
+    await invoke("/nonllis-start plan", "plan-reader");
+    const reference = requests.at(-1).messages.at(-1);
+    assert.equal(reference.role, "tool");
+    assert.match(JSON.stringify(reference), /推荐项恒定排在第一位/);
+    for (const [command, marker] of [
+      ["nonllis-init", "执行 nonllis 初始化"], ["nonllis-start status", "## status"],
+      ["nonllis-status", "只读汇报"], ["nonllis-finish journal", "## journal"],
+      ["skill:nonllis-brainstorm", "#plan"], ["skill:nonllis-check prepare", "## prepare"],
+      ["skill:nonllis-before-dev", "#prepare"], ["skill:nonllis-update-spec", "#spec"],
+    ]) {
+      const before = requests.length;
+      await invoke("/" + command + " fixture-argument");
+      assert.equal(requests.length, before + 1);
+      const messages = requests.at(-1).messages;
+      assert(JSON.stringify(messages).includes(custom));
+      const context = JSON.stringify(messages.filter(m => m.role === "system"));
+      assert(!context.includes("fixture-argument") && !context.includes("$ARGUMENTS"));
+      const section = command === "nonllis-status" ? "status" : /^#[a-z]+$/.test(marker) ? marker.slice(1) : "";
+      if (section) assert(context.includes(" / " + section + "）"), command);
+      else assert(!context.includes("本轮仅供对应请求参考"));
+      const user = JSON.stringify(messages.at(-1));
+      assert(user.includes(marker) && user.includes("fixture-argument"), command + " " + user.slice(0, 200));
+      assert(!user.includes("$ARGUMENTS"));
+    }
+    for (const name of ["nonllis-start status", "nonllis-status"]) {
+      await invoke("/" + name, "status-reader");
+      assert.match(JSON.stringify(requests.at(-1).messages.at(-1)), /checkouts:.*tasks:.*pointers:/);
+    }
+    for (const mode of ["on", "off", "review"]) {
+      const flag = join(agentDir, mode === "review" ? "nonllis-delegate.review" : "nonllis-delegate.disabled");
+      if (mode !== "on") writeFileSync(flag, "nonllis delegate " + mode + "\n");
+      for (const entry of ["check spec", "update-spec"]) {
+        await invoke("/skill:nonllis-" + entry + " 校验未通过，缺少复核证据");
+        const prompt = JSON.stringify(requests.at(-1).messages);
+        assert.match(prompt, /写规范前先核对校验与复核证据.*逐行自检.*必须先通过独立只读评审.*停止写入/);
+        assert.deepEqual([head(), snapshot()], original);
+      }
+      if (mode !== "on") rmSync(flag);
+    }
+    assert.deepEqual([head(), snapshot()], original);
+    const before = requests.length;
+    await invoke('/nonllis-journal -t "Pi manual" -s "Plan only" -n first -n second');
+    assert.equal(requests.length, before);
+    assert.equal(head(), original[0]);
+    const manual = readFileSync(join(reviewed, ".nonllis/workspace/non/journal-1.md"), "utf8");
+    assert.match(manual, /Session 2: Pi manual[\s\S]*Plan only[\s\S]*待办　first\n- 待办　second/);
+    assert.match(readFileSync(join(reviewed, ".nonllis/workspace/non/index.md"), "utf8"), /Total Sessions\*\*: 2/);
+    assert.equal(snapshot().replace(/^ M \.nonllis\/workspace\/non\/(?:journal-1|index)\.md\n/gm, ""), original[1]);
+    console.log("Pi 独立发行物的九个入口、旧项目指引、参数及原生手动日志通过");
+
     // 使用新进程验证开关，避免同一实例仍保留此前注册的工具。
     const marker = join(agentDir, "nonllis-delegate.disabled");
     const checkMode = async (workspace, expected) => {
@@ -465,7 +548,7 @@ async function realRpc(args, requests, model, workspace = cwd) {
         const prompt = JSON.stringify(requests[start].messages);
         assert(prompt.includes("Status: " + phase));
         assert(prompt.includes("Active task: .nonllis/tasks/" + name));
-        assert(prompt.includes(phase === "in_progress" ? "nonllis-before-dev" : "nonllis-brainstorm"));
+        assert(prompt.includes(phase === "in_progress" ? "nonllis-check prepare" : "nonllis-start plan"));
         if (index === 0) {
           assert.match(prompt, /get approval before nonllis_task start/);
           assert.equal(requests.length - start, 1);

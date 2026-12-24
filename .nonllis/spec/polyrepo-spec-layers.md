@@ -1,8 +1,8 @@
 ---
 applies-to:
   - .nonllis/spec
-  - skills/nonllis-update-spec/SKILL.md
-  - skills/nonllis-before-dev/SKILL.md
+  - skills/nonllis-check/SKILL.md
+  - skills/nonllis-check/references/paths.md
   - prompts/nonllis-start.md
 read-when: 决定一份 spec 放 shared 还是 lines/<line>；改 spec 分层的落点规则、update-spec / before-dev 的阅读顺序
 max-lines: 70
@@ -45,5 +45,5 @@ max-lines: 70
 ## 相关文件
 
 - 注入行形态与出现条件：`polyrepo.md` §注入契约（`Spec layers:`）
-- 落点规则执行手册：`skills/nonllis-update-spec/SKILL.md` 第 3 步
-- 阅读顺序执行手册：`skills/nonllis-before-dev/SKILL.md` 第 5 步
+- 落点规则执行手册：`skills/nonllis-check/SKILL.md` 的 spec 段
+- 阅读顺序执行手册：`skills/nonllis-check/SKILL.md` 的 prepare 段

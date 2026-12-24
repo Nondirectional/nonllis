@@ -1,6 +1,6 @@
 /** 使用临时目录驱动命令 Hook，覆盖历史残留、项目工作流覆盖和异常路径。 */
 import { afterEach, expect, it } from "vitest";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { dispatchPolicy, roleGuidelines } from "../../delegate/guidance.ts";
@@ -183,4 +183,26 @@ it("off 时使用不含派发鼓励的 skillMapping", async () => {
   expect(context).toContain(skillMapping);
   expect(context).not.toContain("Use Codex agents for host-specific delegation");
   expect(context).not.toMatch(/acp_(researcher|planner|oracle|worker|reviewer)\b|主会话调度/);
+});
+
+it("显式兼容入口只附当轮核心章节，项目规则与任务快照优先", async () => {
+  const { dot, host, hook } = fixture();
+  mkdirSync(dot);
+  const dir = join(host.dataDir, "package");
+  mkdirSync(join(dir, "skills/nonllis-start"), { recursive: true });
+  host.packageRoot = dir;
+  writeFileSync(join(dir, "skills/nonllis-start/SKILL.md"), "# start\n## status\nREAD ONLY\n## plan\nOTHER MODE\n");
+  for (const name of ["workflow.md", "workflow-solo.md"]) {
+    writeFileSync(join(dir, name), readFileSync(join(process.cwd(), name)));
+  }
+  const collect = async (prompt: string) => (await hook("UserPromptSubmit", { prompt })).hookSpecificOutput!.additionalContext;
+  const command = "$nonllis:nonllis-status";
+  const selected = await collect(command + " private-argument");
+  expect(selected).toContain("READ ONLY");
+  expect(selected).not.toMatch(/OTHER MODE|private-argument/);
+  for (const input of ["", "解释 " + command, command + "-suffix", "$nonllis:nonllis-start"]) {
+    expect(await collect(input)).not.toContain("READ ONLY");
+  }
+  writeFileSync(join(dot, "workflow.local.md"), "project-override ".repeat(650));
+  expect(await collect(command)).toEqual(await collect(""));
 });

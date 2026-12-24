@@ -1,0 +1,12 @@
+{
+  "name": "12-24-p3-consolidate-skills",
+  "title": "P3 将九个工作流技能的职责合并为四个核心技能",
+  "status": "in_progress",
+  "created_at": "2026-12-24",
+  "completed_at": null,
+  "branch": "main",
+  "parent": "12-24-lightweight-roadmap",
+  "notes": "",
+  "tier": "large",
+  "tier_base": "large"
+}

@@ -1,5 +1,6 @@
 /** Hook 的返回值作为 developer 消息累积。每轮明确覆盖旧状态，压缩后即使没有新输入也能恢复。 */
 import { renderStartup, renderState } from "../extensions/nonllis/runtime.ts";
+import { aliasContext } from "../delegate/skills.mjs";
 import { delegateMode } from "../delegate/toggle.ts";
 import { codexDispatch, codexNotice, enabledNotice, mapping, skillMapping } from "./guidance.ts";
 import { bind, recordTurn, sessionKey, turnId, type Host } from "./session.ts";
@@ -46,7 +47,13 @@ export async function runHook(event: Record<string, unknown>, host: Host) {
       parts.push(await renderState(ws, exec, host.packageRoot, { delegation }),
         delegation === "on" ? mapping : skillMapping);
     }
-    return { hookSpecificOutput: { hookEventName: name, additionalContext: bounded(parts.join("\n")) } };
+    const snapshot = parts.join("\n");
+    const state = bounded(snapshot);
+    // 兼容说明不能挤掉当前任务和项目覆盖。预算不足时使用技能内的相对链接。
+    const operation = name === "UserPromptSubmit" ? aliasContext("codex", host.packageRoot, event.prompt) : "";
+    const additionalContext = operation && snapshot.length + operation.length < 10000
+      ? operation + "\n" + state : state;
+    return { hookSpecificOutput: { hookEventName: name, additionalContext } };
   } catch (error) {
     const systemMessage = `nonllis: ${error instanceof Error ? error.message : String(error)}`;
     const notice = codexNotice(delegateMode("codex", host.env));

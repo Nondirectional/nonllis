@@ -175,17 +175,28 @@ codex plugin marketplace add "$PWD/dist/codex"
 codex plugin add nonllis@nonllis-local
 ```
 
-在项目里打开新的 `codex` 会话，使用 `/hooks` 审阅并信任 nonllis 的 `SessionStart` 与 `UserPromptSubmit`。重开会话后用 `/mcp` 检查 `nonllis`，输入 `$nonllis:nonllis-status` 查看状态。首次安装或 Hook 命令改变后需要再次检查信任状态。工具调用遵守 Codex 的审批设置，worktree 操作可能运行项目声明的脚本，请只在可信项目使用。
+在项目里打开新的 `codex` 会话，使用 `/hooks` 审阅并信任 nonllis 的 `SessionStart` 与 `UserPromptSubmit`。重开会话后用 `/mcp` 检查 `nonllis`，输入 `$nonllis:nonllis-start status` 查看状态。首次安装或 Hook 命令改变后需要再次检查信任状态。工具调用遵守 Codex 的审批设置，worktree 操作可能运行项目声明的脚本，请只在可信项目使用。
 
-| 目的 | Codex 技能 | pi 命令 |
+日常使用四个入口。命令后可补充任务名、操作或具体要求。
+
+| 用途 | Codex | Pi | 选择操作 |
+|---|---|---|---|
+| 初始化 | `$nonllis:nonllis-init` | `/nonllis-init` | 仅显式初始化 |
+| 状态与规划 | `$nonllis:nonllis-start` | `/nonllis-start` | 默认恢复上下文，`status` 只读，`plan` 规划，`resume` 接续指定任务 |
+| 开发与检查 | `$nonllis:nonllis-check` | `/skill:nonllis-check` | `prepare` 准备，默认 `verify` 验证与评审，`spec` 判断规范更新 |
+| 收尾与日志 | `$nonllis:nonllis-finish` | `/nonllis-finish` | 默认正式收尾，`journal` 只记录日志 |
+
+例如用 `/nonllis-start status` 查看状态，用 `$nonllis:nonllis-check prepare` 读取开发规范。恢复上下文不会替用户批准 PRD。单独记日志不提交、不归档，也不改变当前任务。
+
+旧项目和定制工作流可以继续使用下表中的名称，无需迁移。
+
+| 操作 | Codex 兼容入口 | Pi 兼容入口 |
 |---|---|---|
-| 新项目初始化 | `$nonllis:nonllis-init` | `/nonllis-init` |
-| 恢复工作上下文 | `$nonllis:nonllis-start` | `/nonllis-start` |
-| 检查当前任务 | `$nonllis:nonllis-status` | `/nonllis-status` |
-| 归档和收尾 | `$nonllis:nonllis-finish` | `/nonllis-finish` |
-| 手动记录日志 | `$nonllis:nonllis-journal` | `/nonllis-journal` |
-
-另有 `$nonllis:nonllis-brainstorm`、`$nonllis:nonllis-before-dev`、`$nonllis:nonllis-check`、`$nonllis:nonllis-update-spec` 四个流程技能。项目定制的工作流仍可使用原来的 `/nonllis-*` 入口名称，Codex 按表中对应技能执行。
+| start status | `$nonllis:nonllis-status` | `/nonllis-status` |
+| start plan | `$nonllis:nonllis-brainstorm` | `/skill:nonllis-brainstorm` |
+| check prepare | `$nonllis:nonllis-before-dev` | `/skill:nonllis-before-dev` |
+| check spec | `$nonllis:nonllis-update-spec` | `/skill:nonllis-update-spec` |
+| finish journal | `$nonllis:nonllis-journal` | `/nonllis-journal` 直接执行，保留原参数 |
 
 ### 本地提交
 

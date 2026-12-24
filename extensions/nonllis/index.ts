@@ -20,6 +20,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ExecFn } from "./git.ts";
 import { parseJournalArgs } from "./journal.ts";
+import { aliasContext } from "../../delegate/skills.mjs";
 import { delegateMode, modeNotice } from "../../delegate/toggle.ts";
 import { collectInjectionExtras, findRoot, renderStartup, renderState } from "./runtime.ts";
 import { executeTool, toolDefinitions, toolParameters } from "./tools.ts";
@@ -278,6 +279,14 @@ export default function nonllisExtension(pi: ExtensionAPI): void {
     const state = await renderState(ws, exec, PACKAGE_ROOT, { delegation });
     if (delegation !== "on") sections.nonllis_delegation = modeNotice(delegation);
     sections.nonllis_state = state;
+    if (event.messageType === "user") {
+      // Pi 展开模板只传正文，不附文件位置。相对引用应从包内解析，不能取项目同名文件。
+      if (event.prompt.startsWith("<!-- nonllis:start -->")) {
+        sections.nonllis_template = `nonllis-start 模板目录（相对链接基准） ${resolve(PACKAGE_ROOT, "prompts")}`;
+      }
+      const section = aliasContext("pi", PACKAGE_ROOT, event.prompt);
+      if (section) sections.nonllis_operation = section;
+    }
 
     // 多仓会话可中途切线，刷新成员仓 Git 视图和规范层。
     if (firstTurn || ws.repos) {

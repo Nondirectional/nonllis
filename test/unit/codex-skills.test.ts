@@ -2,7 +2,7 @@
  * Codex 技能构建（codex/skills.mjs）的回归测试。
  *
  * 重点盯住四类回归：
- * 1. 生成物结构与接口：同步函数、四个工作流技能 + 五个操作入口 + 默认工作流；
+ * 1. 生成物结构与接口：同步函数、四个核心流程 + 五个兼容入口 + 默认工作流；
  * 2. 派生可追踪：修改原文（技能、prompt、workflow、交互规范）必须反映到产物，且不碰原 pi 文件；
  * 3. 宿主适配：不依赖 pi 专属委托工具/斜杠命令，保留原门禁并明确独立评审不可用的边界；
  * 4. 独立可用：交互规范随插件打包，生成文档里的相对链接与 `$技能` 引用都能落地。
@@ -17,14 +17,14 @@ import { parseWorkflowBlocks } from "../../extensions/nonllis/workflow.ts";
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 
-const WORKFLOW_SKILLS = [
+const PI_SKILLS = [
   "nonllis-before-dev",
   "nonllis-brainstorm",
   "nonllis-check",
   "nonllis-update-spec",
 ] as const;
 
-const OPERATION_SKILLS = [
+const PI_COMMANDS = [
   "nonllis-init",
   "nonllis-start",
   "nonllis-status",
@@ -32,7 +32,8 @@ const OPERATION_SKILLS = [
   "nonllis-journal",
 ] as const;
 
-const ALL_SKILLS = [...WORKFLOW_SKILLS, ...OPERATION_SKILLS];
+const ALL_SKILLS = [...PI_SKILLS, ...PI_COMMANDS];
+const CORE = ["nonllis-init", "nonllis-start", "nonllis-check", "nonllis-finish"];
 const INTERACTION_RESOURCE = "references/interaction.md";
 
 type BuildSkills = (sourceRoot: string, pluginRoot: string) => string[];
@@ -129,7 +130,7 @@ function localMarkdownLinks(text: string): string[] {
 }
 
 describe("Codex skills 构建：产物布局与同步接口", () => {
-  it("同步生成四个工作流技能、五个操作入口、默认工作流与打包的交互规范", () => {
+  it("同步生成四个核心流程、五个兼容入口、默认工作流与打包的交互规范", () => {
     const pluginRoot = makeTemp("plugin");
     const written = buildSkills(REPO_ROOT, pluginRoot);
 
@@ -142,8 +143,8 @@ describe("Codex skills 构建：产物布局与同步接口", () => {
       expect(written).toContain(file);
     }
     expect(existsSync(join(pluginRoot, "workflow.md"))).toBe(true);
-    expect(existsSync(join(pluginRoot, "skills", "nonllis-brainstorm", INTERACTION_RESOURCE))).toBe(true);
-    expect(written).toContain(join(pluginRoot, "skills", "nonllis-brainstorm", INTERACTION_RESOURCE));
+    expect(existsSync(join(pluginRoot, "skills", "nonllis-start", INTERACTION_RESOURCE))).toBe(true);
+    expect(written).toContain(join(pluginRoot, "skills", "nonllis-start", INTERACTION_RESOURCE));
     expect(written.every((path) => isAbsolute(path) && existsSync(path))).toBe(true);
   });
 
@@ -212,11 +213,11 @@ describe("Codex skills 构建：从共用原文派生", () => {
     expect(read(pluginBefore, skillPath("nonllis-check"))).not.toContain("regression-marker-check");
     expect(read(pluginAfter, skillPath("nonllis-check"))).toContain("regression-marker-check");
     expect(read(pluginBefore, skillPath("nonllis-status"))).not.toContain("regression-marker-status");
-    expect(read(pluginAfter, skillPath("nonllis-status"))).toContain("regression-marker-status");
+    expect(read(pluginAfter, skillPath("nonllis-status"))).not.toContain("regression-marker-status"); // 兼容入口只共享描述。
     expect(frontMatter(read(pluginAfter, skillPath("nonllis-status"))).description).toContain("（变体）");
     expect(read(pluginBefore, "workflow.md")).not.toContain("regression-marker-workflow");
     expect(read(pluginAfter, "workflow.md")).toContain("regression-marker-workflow");
-    expect(read(pluginAfter, "skills/nonllis-brainstorm/references/interaction.md")).toContain(
+    expect(read(pluginAfter, "skills/nonllis-start/references/interaction.md")).toContain(
       "regression-marker-interaction",
     );
 
@@ -227,7 +228,7 @@ describe("Codex skills 构建：从共用原文派生", () => {
 
   it("构建真实仓库原文不会修改原 pi 文件", () => {
     const protectedFiles = [
-      ...WORKFLOW_SKILLS.map((name) => `skills/${name}/SKILL.md`),
+      ...PI_SKILLS.map((name) => `skills/${name}/SKILL.md`),
       "prompts/nonllis-init.md",
       "prompts/nonllis-start.md",
       "prompts/nonllis-status.md",
@@ -260,8 +261,9 @@ describe("Codex skills 构建：宿主适配", () => {
       ...ALL_SKILLS.map((name) => join(pluginRoot, skillPath(name))),
     ];
     const forbidden: Array<{ label: string; pattern: RegExp }> = [
+      { label: "Pi 模板参数", pattern: /\$ARGUMENTS/ },
       { label: "acp_delegate", pattern: /acp_delegate/ },
-      { label: "斜杠 nonllis 命令", pattern: /\/nonllis-(?:init|start|status|finish|journal)\b/ },
+      { label: "斜杠 nonllis 命令", pattern: /(?<!\.\.)\/nonllis-(?:init|start|status|finish|journal)\b/ },
       { label: "before_agent_start", pattern: /before_agent_start/ },
       { label: "/reload", pattern: /\/reload/ },
       { label: "docs/polyrepo-rollout.md", pattern: /docs\/polyrepo-rollout\.md/ },
@@ -279,11 +281,11 @@ describe("Codex skills 构建：宿主适配", () => {
   it("五角色按原生名派发，保持工作流门禁和跨宿主日志格式", () => {
     const workflow = read(pluginRoot, "workflow.md");
     const blocks = parseWorkflowBlocks(workflow);
-    expect(blocks.get("planning")).toContain("$nonllis:nonllis-brainstorm");
+    expect(blocks.get("planning")).toContain("$nonllis:nonllis-start plan");
     expect(blocks.get("planning")).toContain("acp_researcher");
     for (const role of ["researcher", "planner", "oracle"]) {
       expect(workflow).toContain("acp_" + role);
-      expect(read(pluginRoot, skillPath("nonllis-brainstorm"))).toContain("acp_" + role);
+      expect(read(pluginRoot, skillPath("nonllis-start"))).toContain("acp_" + role);
     }
     for (const role of ["worker", "reviewer"]) expect(blocks.get("in_progress")).toContain("acp_" + role);
     expect(blocks.get("in_progress")).toContain("fork_context=false");
@@ -298,11 +300,9 @@ describe("Codex skills 构建：宿主适配", () => {
     expect(dispatchSection).toContain("Codex host constraints");
     expect(blocks.get("in_progress")).toContain("On only: When it saves total cost");
     expect(read(pluginRoot, skillPath("nonllis-check"))).toContain("`acp_reviewer` 只读");
-    expect(read(pluginRoot, skillPath("nonllis-before-dev"))).toContain("`acp_worker`");
-    for (const name of ["nonllis-finish", "nonllis-journal"]) {
-      expect(read(pluginRoot, skillPath(name))).toContain("dispatch: worker=1(~3m) reviewer=1(~8m)");
-    }
-    for (const name of ALL_SKILLS) {
+    expect(read(pluginRoot, skillPath("nonllis-check"))).toContain("`acp_worker`");
+    expect(read(pluginRoot, skillPath("nonllis-finish"))).toContain("dispatch: worker=1(~3m) reviewer=1(~8m)");
+    for (const name of CORE) {
       const skill = read(pluginRoot, skillPath(name));
       expect(skill).not.toMatch(/`(?:researcher|planner|oracle|worker|reviewer)`|acp_acp_/);
       expect(skill).toContain("fork_context=false");
@@ -323,7 +323,7 @@ describe("Codex skills 构建：宿主适配", () => {
     expect(finish).toMatch(/用户暂缓提交或归档.*journal 一起暂缓/);
     expect(finish).toContain("禁止盲目重放");
     expect(finish).toContain("已移动目录、task.json、已写日志和索引");
-    expect(read(pluginRoot, skillPath("nonllis-update-spec"))).toContain("单仓遵循本项目索引。仅 polyrepo");
+    expect(read(pluginRoot, skillPath("nonllis-check"))).toContain("单仓遵循本项目索引。仅 polyrepo");
     const journal = read(pluginRoot, skillPath("nonllis-journal"));
     expect(journal).toContain("手动记录不归档、不提交");
     expect(journal).not.toContain("刚归档的任务目录名");
@@ -340,13 +340,13 @@ describe("Codex skills 构建：宿主适配", () => {
     expect(workflow).toContain("Codex host constraints");
     expect(workflow).toContain("never claim an independent reviewer ran");
     expect(workflow).toContain("Sub-agents never own lifecycle writes");
-    expect(workflow).toContain("$nonllis:nonllis-before-dev");
+    expect(workflow).toContain("$nonllis:nonllis-check prepare");
     expect(workflow).toContain("$nonllis:nonllis-check");
     expect(workflow).toContain("$nonllis:nonllis-finish");
     expect(workflow).toContain("nonllis_task");
     expect(workflow).toContain("nonllis_worktree");
     expect(workflow).toContain("merge each into its line checkout");
-    const paths = read(pluginRoot, "skills/nonllis-before-dev/references/paths.md");
+    const paths = read(pluginRoot, "skills/nonllis-check/references/paths.md");
     expect(paths).toContain("任务目录和指针留在纪律根");
     expect(paths).toContain("逐仓合入对应客户线检出");
 
@@ -363,11 +363,9 @@ describe("Codex skills 构建：宿主适配", () => {
     const expectedTools: Record<string, string[]> = {
       "nonllis-init": ["nonllis_init"],
       "nonllis-start": ["nonllis_task", "nonllis_worktree"],
-      "nonllis-status": ["nonllis_task"],
       "nonllis-finish": ["nonllis_task", "nonllis_journal", "nonllis_worktree"],
-      "nonllis-journal": ["nonllis_journal"],
     };
-    for (const name of ALL_SKILLS) {
+    for (const name of CORE) {
       const text = read(pluginRoot, skillPath(name));
       expect(text, `${name} 缺 $技能调用`).toContain(`$nonllis:${name}`);
       expect(text).toContain("待独立评审");
@@ -398,11 +396,9 @@ describe("Codex skills 构建：宿主适配", () => {
   });
 
   it("接续已有任务优先于创建新任务", () => {
-    for (const name of ["nonllis-start", "nonllis-brainstorm"]) {
-      const text = read(pluginRoot, skillPath(name));
-      expect(text).toMatch(/no_task` 时先检查是否要接续已有任务。/);
-      expect(text).toContain("nonllis_task create");
-    }
+    const text = read(pluginRoot, skillPath("nonllis-start"));
+    expect(text).toMatch(/no_task` 时先检查是否要接续已有任务。/);
+    expect(text).toContain("nonllis_task create");
   });
 
   it("小改免任务与 close 双端一致，详细评审字段只在 finish 技能", () => {
@@ -439,6 +435,30 @@ describe("Codex skills 构建：宿主适配", () => {
     expect(start).not.toContain("review.commits");
   });
 
+  it("五个旧名称直接定位到唯一核心章节，保留参数且不内嵌第二份流程", () => {
+    const aliases = [
+      ["status", "start", "status", "只读查询"],
+      ["brainstorm", "start", "plan", "未经批准不得启动"],
+      ["before-dev", "check", "prepare", "不执行验收"],
+      ["update-spec", "check", "spec", "不提交"],
+      ["journal", "finish", "journal", "不调用 close"],
+    ];
+    expect(readdirSync(join(pluginRoot, "skills")).sort()).toEqual([...ALL_SKILLS].sort());
+    for (const [key, owner, operation, guard] of aliases) {
+      const alias = read(pluginRoot, skillPath("nonllis-" + key));
+      expect(alias).toContain("保留原请求和全部参数");
+      expect(alias).toContain(guard);
+      expect(alias).not.toMatch(/^## /m);
+      expect(alias).toContain(`(../nonllis-${owner}/SKILL.md#${operation})`);
+      expect(CORE).toContain("nonllis-" + owner);
+      const target = read(pluginRoot, skillPath("nonllis-" + owner));
+      expect(target.split(`\n## ${operation}\n`)).toHaveLength(2);
+    }
+    for (const file of ["workflow.md", "workflow-solo.md"]) {
+      expect(read(pluginRoot, file)).not.toMatch(/nonllis-(status|brainstorm|before-dev|update-spec|journal)\b/);
+    }
+  });
+
   it("生成的默认工作流仍可被 parseWorkflowBlocks 解析出三个状态块", () => {
     const blocks = parseWorkflowBlocks(read(pluginRoot, "workflow.md"));
     const solo = parseWorkflowBlocks(read(pluginRoot, "workflow-solo.md"));
@@ -459,9 +479,9 @@ describe("Codex skills 构建：独立可用与无死链", () => {
     buildSkills(REPO_ROOT, pluginRoot);
   });
 
-  it("brainstorm 引用的交互规范随技能打包且内容可用", () => {
-    const brainstorm = read(pluginRoot, skillPath("nonllis-brainstorm"));
-    const resource = join(pluginRoot, "skills", "nonllis-brainstorm", INTERACTION_RESOURCE);
+  it("start plan 引用的交互规范随技能打包且内容可用", () => {
+    const brainstorm = read(pluginRoot, skillPath("nonllis-start"));
+    const resource = join(pluginRoot, "skills", "nonllis-start", INTERACTION_RESOURCE);
     expect(brainstorm).toContain(INTERACTION_RESOURCE);
     expect(brainstorm).toContain("填完模板三节就展示 PRD 请求批准");
     expect(brainstorm).toContain("只有用户明确批准");

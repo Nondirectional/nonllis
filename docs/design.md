@@ -334,7 +334,7 @@ parameters: Type.Object({
    ```
    <!-- NONLLIS:START -->
    ## nonllis
-   - Workflow: `.nonllis/workflow.md` if present, else package default; see /nonllis-status.
+   - Workflow: `.nonllis/workflow.md` if present, else package default; see /nonllis-start status.
    - Specs: `.nonllis/spec/index.md` — read before coding.
    - Tasks: `.nonllis/tasks/<name>/` — create via nonllis_task before modifying files when no small-edit exception applies; formal close via nonllis_task close.
    - Journal: `.nonllis/workspace/non/journal-*.md`.
@@ -456,14 +456,14 @@ parameters: Type.Object({
 2. Specs are read, not recalled — open `.nonllis/spec/index.md` and the files it points to before editing.
 3. Keep formal task decisions in the task directory and reusable lessons in `spec/`.
 4. Finish the active task before starting another. Old `finish`/`archive`/`nonllis_journal` stay for manual recovery.
-5. Capture learnings — run `nonllis-update-spec` before the work commit so the deposits travel with the code.
+5. Capture learnings — run `nonllis-check spec` before the work commit so the deposits travel with the code.
 6. Repo-level actions live in the main checkout. In a git worktree you implement and commit only. Check the injected `Checkout:` line to know where you are. The task root and the code root are separate: when `Code root:` is injected (a worktree task held by a main-checkout session, or a polyrepo task tree via `task.json.worktree_path`), use absolute paths under it for file tools and `git -C <Code root>` for git. The session cwd never changes.
 7. With `.nonllis/worktree.json`, use `nonllis_worktree up|merge|down` from the main checkout. Single repo: leave a new task uncommitted until `up` moves it and updates the pointer. Use `Code root:` for specs and edits. With `members`, keep the task, pointer and specs at the project root. Edit member worktrees and merge each into its line checkout. Never copy a task directory by hand. Check `Worktree env:` for slot/ports/project/env, `Specs to read:` for matches and `nonllis_worktree status` for partial setup.
 
 ## Phase Index
 
 Plan     → create task → write prd.md (+ design.md if needed) → user approves → start
-Execute  → implement and validate → self-check (delegation off, trivial or below threshold) or independent read-only review (on or review, normal threshold hit or large) → implementer fixes and retests → repeat required review until clean → spec deposits (nonllis-update-spec)
+Execute  → implement and validate → self-check (delegation off, trivial or below threshold) or independent read-only review (on or review, normal threshold hit or large) → implementer fixes and retests → repeat required review until clean → spec deposits (nonllis-check spec)
 Finish   → commit work → merge in main (`nonllis_worktree merge` with worktree.json, else `git merge --no-ff`) → /nonllis-finish runs `nonllis_task` `action: "close"` once → `nonllis_worktree down` when retiring the tree
 
 If the user defers commit or archive, also defer the journal. Otherwise show the close-out scope before calling the tool in main.
@@ -507,58 +507,47 @@ Answer questions and investigate without a task. Verify explicit handoffs first.
 
 [workflow-state:no_task]
 No active task. Answer directly in requested format. On only: delegate even one lookup to `researcher` when it saves total cost.
-Verify named task and PRD before handoff start. 仅无任务、项目允许的明确低风险小改免任务、审批、归档和日志。限单仓单层、至多两文件，不改契约和核心不变量，不触发大改。先读规范，逐行自检并全量验证，提交须另获授权。存疑或超界先停，保留并说明改动，建任务获批再继续。禁止拆单。 For other edits, call nonllis_task create first, load nonllis-brainstorm.
+Verify named task and PRD before handoff start. 仅无任务、项目允许的明确低风险小改免任务、审批、归档和日志。限单仓单层、至多两文件，不改契约和核心不变量，不触发大改。先读规范，逐行自检并全量验证，提交须另获授权。存疑或超界先停，保留并说明改动，建任务获批再继续。勿拆单。 For other edits, call nonllis_task create first. Use nonllis-start plan.
 [/workflow-state:no_task]
 
 [workflow-state:planning]
-Planning only. Main writes task artifacts only. No product edits. Load nonllis-brainstorm before planning. Stop if unavailable. On only: When it saves total cost, delegate even one investigation to read-only `researcher` via acp_delegate.
+Planning only. Main writes task artifacts only. No product edits. Load nonllis-start plan before planning. Stop if unavailable. On only: When it saves total cost, delegate even one investigation to read-only `researcher` via acp_delegate.
 Show PRD and get approval before nonllis_task start. Approval covers local commits within scope.
 [/workflow-state:planning]
 
 [workflow-state:in_progress]
-Implementation allowed. Main owns lifecycle/git. Load nonllis-before-dev before edits, nonllis-check for checks/review. Stop if unavailable. Only raise tiers. Get approval for scope changes.
+Implementation allowed. Main owns lifecycle/git. Use nonllis-check prepare before edits, verify after. Stop if unavailable. Only raise tiers. Get approval for scope changes.
 Run full checks. Self-check every diff line and new file unless independent review required. On only: When it saves total cost, delegate even one approved implementation or test to `worker` via acp_delegate.
 - `trivial`: no design or independent review.
 - `normal` (default): require independent read-only `reviewer` for ≥2 top-level directories, invariants, new public interfaces/tool signatures, diff > 300 lines or no added test coverage.
 - `large`: verify each ≤45-minute Plan slice. Always require independent read-only `reviewer`.
 Implementers fix, retest and resubmit. Missing, failed, cancelled or stale required reviews stay pending and block commits and close-out.
-Load nonllis-update-spec before commit, /nonllis-finish for `nonllis_task` `action: "close"` once in main after merge. Use `Task: <name>` in each work commit. Squash `wip:` before merge or archive. Never amend or push. If asked to defer, stop before commit, archive and journal.
+Load nonllis-check spec before commit, /nonllis-finish for `nonllis_task` `action: "close"` once in main after merge. Use `Task: <name>` in each work commit. Squash `wip:` before merge or archive. Never amend or push. If asked to defer, stop before commit, archive and journal.
 [/workflow-state:in_progress]
 ```
 
-每轮只取当前阶段的内置摘要。进入规划、开发、检查、规范沉淀和收尾时分别加载 nonllis-brainstorm、nonllis-before-dev、nonllis-check、nonllis-update-spec 和 nonllis-finish。规划、执行和评审技能各自包含该阶段的派发细节。恢复后按当前状态重新读取缺失材料。项目覆盖块及本地追加规则仍按原样注入。
+每轮只注入当前阶段的内置摘要。规划使用 start plan，开发、验证和规范判断使用 check 的相应部分，正式收尾使用 finish。按需读取参考资料。项目覆盖块和本地追加规则原样保留。
 
 **行数预算按注入面算，不按全文算**：三个 `[workflow-state:*]` 块正文合计 ≤15 行——它们每轮真进上下文，需要控制长度；块以外的段落按需读取，全文预算 ≤80 行。曾按「全文 ≤70 行」表述，导致给常驻注入面加规则时被误判为越界。项目覆盖时只需保留三个块；`workflow.local.md` 内容追加在面包屑之后，适合放"本项目提交前必须跑 `pnpm lint:py`"之类规则。
 
 ## 7. Skills
 
-off 与 review 由主会话调研、规划、实现与验证。下文的可选派发仅适用于 on。review 与 on 都执行分档独立评审，评审失败或缺失会阻止提交和收尾。
+`delegate/skills.mjs` 定义四个核心流程和五个兼容名称。Pi 保留原注册类型，Codex 用 `codex/skills.mjs` 适配同一组流程，全部使用 `$nonllis:nonllis-*` 命名空间。兼容入口只选择一个核心操作。仅显式调用时从包内取对应章节，参数留在用户消息。未提供章节时用入口中的链接。入口数量与流程数量分开统计。
 
-所有 description 以 "Only in projects with a `.nonllis/` directory." 开头（PRD 验收 9）。
+| 核心 | 操作 | 旧名 |
+|---|---|---|
+| init | 显式初始化，不改已有项目的自定义指引 | — |
+| start | 恢复上下文、接续已批准的任务、只读查询、规划 | status、brainstorm |
+| check | 按代码根和规范索引准备、实现者验证、按档位评审、判断规范落点 | before-dev、update-spec |
+| finish | 正式收尾，或显式单独记录日志 | journal |
 
-### nonllis-brainstorm
-批量询问独立决策；能从代码/配置/文档查到的不要问用户；每次回答后立即更新 `prd.md`；满足 design.md 触发条件时写 design.md；主会话取得 PRD 批准后调用 `nonllis_task start`。预计能降低总成本时，单项调研也主动派给只读 `researcher`。按需派 `planner`、`oracle`，主会话按需写入 `research/`。禁止在 planning 阶段改产品代码。
-
-### nonllis-before-dev
-读 `prd.md` → `design.md`（若有）→ 按将要改动的文件路由 `.nonllis/spec/*`（各 spec front matter 的 `applies-to`；`index.md` 是路由表，**不全量读**）。非平凡任务（跨多文件/跨层/改公共接口）先写下变更边界：行为差距、改动文件及理由、明确不做什么。预计能降低总成本时，主会话主动派 `worker` 完成已获批的实现或验证，单项也适用。指定独占的可写文件，要求返回验证命令和结果。
-
-### nonllis-check
-对 diff 做五类检查：正确性、测试、spec 同步（代码契约变了要写回 spec）、scope 纪律（只动任务范围内文件）、跨层影响。实现者跑 lint / typecheck / test。用户关闭派发时所有档位逐行自检并完整验证。review 与 on 模式下 `trivial` 与未命中阈值的 `normal` 由主会话逐行自检。命中任一阈值的 `normal` 和全部 `large` 交独立只读 `reviewer` 核验文件、边界与证据并报告缺陷。实现者修复、复验后交回复审。独立评审缺失、失败或取消时保持待独立评审，阻止提交和收尾。
-
-
-### nonllis-update-spec
-触发时机：发现新的模式/约定、修了本可由规范预防的 bug、同一 bug反复修（吸收 break-loop：根因类别 / 上次为何没修好 / 预防机制 / 是否系统性扩展 / 落盘到哪个 spec 文件）、做了技术决策。写入 `.nonllis/spec/` 对应文件并在 `index.md` 登记；即使结论是"无需更新"也要走一遍判断。
+off 和 review 由主会话调研、规划、实现与验证。review 和 on 使用相同的独立评审门槛，必需评审未通过时停止提交与收尾。规划等待 PRD 批准，准备不启动评审，规范判断不代行提交。
 
 ## 8. Prompts
 
-| 文件 | 作用 | 正文要点 |
-|---|---|---|
-| `nonllis-init.md` | 初始化 | 调用 `nonllis_init` 工具（模型可自主调用）；列出生成文件；提示下一步用 `/nonllis-status` 确认；说明旧项目显式运行新版 init 刷新受管块且保留块外内容与数据 |
-| `nonllis-start.md` | 手动恢复上下文 | 核实本会话指针和实际任务目录 → task.json → prd/design → spec/index.md；汇报 Status / Task / Artifacts / Next；按当前模式的工作流状态块行动，review 只派发独立评审 |
-| `nonllis-status.md` | 查看状态 | 调 `nonllis_task current` + `list`；读 journal 最新一条；数 `.nonllis/spec/` 下除 `index.md` 外的文件数（只报数量）；汇报 |
-| `nonllis-finish.md` | 收尾 | 主路径：工作提交与按需合并后，在主检出一次调用 `nonllis_task` `action: "close"`，传 `name`、`summary`、`tests` 和 `review`（`outcome: "passed"` 必填、`commits` 为全部工作提交完整 OID、`conclusion` 详细、独立评审必填可追溯 `source`；主会话核对真实评审身份，工具不独立认证）。review 与 on 使用相同的评审门槛。工具归档、写一次日志和索引并单独提交收尾文件。分步 `archive` / `nonllis_journal` / 收尾提交仅用于异常手动恢复，不重复已完成步骤，不得绕过评审 |
+Pi 用 `prompts/nonllis-{init,start,finish}.md` 和 `skills/nonllis-check/SKILL.md` 承载核心流程。模板通过 `$ARGUMENTS` 接收参数。旧 status 模板只请求只读摘要，旧技能按相对路径定位到对应章节，手动日志仍为扩展原生命令。Codex 不展开 Pi 模板变量，兼容技能指向同一插件中的核心章节。交互规范随发行包交付，路径、检查清单和规范写法随 check 交付。
 
-`nonllis-finish.md` 只执行收尾提交。PRD 批准后，范围内的工作默认一次提交，允许按逻辑拆合和追加修复。相关 spec 随工作提交，仅事后补写的内容随收尾提交。
+正式任务合入后用 close 一次完成归档、日志和独立收尾提交。手动日志只追加条目和更新索引。异常恢复先核对实际落盘结果，不能重复执行已成功步骤。
 
 ## 9. 错误处理矩阵
 

@@ -701,7 +701,7 @@ export interface StartView {
  *
  * @param ws          工作区视图（checkout 根 + 主 checkout 根 + sessionKey）
  * @param packageRoot package 根（读模板与内置工作流）
- * @param view        宿主派发模式和技能前缀，仅影响 start 提示
+ * @param view        宿主派发模式和技能前缀，仅影响 create 和 start 提示
  * @param exec        git 查询用的 exec 函数（运行时传 pi.exec）
  */
 export async function runTaskAction(
@@ -726,7 +726,7 @@ export async function runTaskAction(
   }
   switch (params.action) {
     case "create":
-      return actionCreate(params, ws, packageRoot);
+      return actionCreate(params, ws, packageRoot, view.skillPrefix);
     case "start":
       return actionStart(params, ws, exec, packageRoot, view);
     case "finish":
@@ -814,6 +814,7 @@ function actionCreate(
   params: TaskActionParams,
   ws: Workspace,
   packageRoot: string,
+  skillPrefix = "/",
 ): ActionResult {
   // 目录建在第一个候选根：有线 → tasks/lines/<line>/，无线/单仓 → tasks/。
   const root = ws.checkoutRoot;
@@ -880,7 +881,7 @@ function actionCreate(
       `Created .nonllis/${first.rel}/${name}`,
       `Status: planning`,
       ...(tierResult.tier !== undefined ? [`Tier: ${tierResult.tier}`] : []),
-      `Next: fill in prd.md (Goal / Requirements / Acceptance Criteria). Load the nonllis-brainstorm skill if requirements are unclear, and get user approval before calling nonllis_task with action start.`,
+      `Next: fill in prd.md (Goal / Requirements / Acceptance Criteria). Use ${skillPrefix}nonllis-start plan, and get user approval before calling nonllis_task with action start.`,
     ].join("\n"),
   };
 }
@@ -936,7 +937,7 @@ function startNextLine(
     // 指针已在磁盘上。保留 start 的真实结果，读不到规则时不授权继续实施。
     return `${next}. [nonllis-warning] Cannot read workflow. Resolve before implementation. ${defer}`;
   }
-  return `${next} per ${skillPrefix}nonllis-before-dev. Apply ${skillPrefix}nonllis-check. ${defer}`;
+  return `${next} per ${skillPrefix}nonllis-check prepare. Verify after edits. ${defer}`;
 }
 
 /**

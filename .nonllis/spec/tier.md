@@ -6,7 +6,8 @@ applies-to:
   - extensions/nonllis/context.ts
   - workflow.md
   - templates/prd.md
-  - skills/nonllis-brainstorm/SKILL.md
+  - prompts/nonllis-start.md
+  - skills/nonllis-check/SKILL.md
 read-when: 改动档位推断、start 的 tier 写入、archive 的降级校验、注入的 Tier 行，或 workflow.md 的 Task tiers 段
 max-lines: 140
 ---
@@ -130,5 +131,5 @@ const task = readTaskJson(...); if (task.tier) lines.push(`Tier: ${task.tier}`);
 
 - 实现：`extensions/nonllis/tier.ts`（纯函数：`isTier` / `tierRank` / `inferTier` / `parseTierDeclaration` / `resolveTier`）、`tasks.ts`（`requestedTier` / create / start / archive）、`context.ts`（`Tier:` 行）、`index.ts`（`nonllis_task` 的 `tier` 参数 schema）
 - 测试：`test/unit/tier.test.ts`（纯函数矩阵）、`test/unit/tasks.test.ts`「任务档位（tier）」、`test/unit/context.test.ts`「任务档位注入」
-- 流程文本：`workflow.md` 的 `### Task tiers` 与两个状态块、`skills/nonllis-before-dev`、`skills/nonllis-check`
+- 流程文本：`workflow.md` 的 `### Task tiers` 与两个状态块、`prompts/nonllis-start.md`、`skills/nonllis-check`
 - 设计：`docs/design.md` §2（task.json 字段）、§3.3（state 段 Tier 行）、§3.5（action 表）

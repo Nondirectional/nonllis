@@ -291,6 +291,66 @@ async function check() {
       assert.equal(selfJournal.slice(0, journal.length), journal);
       assert.match((await turn([], { resume: selfCreated.id })).state, /Status: no_task/);
       console.log("✓ Codex 自检样例一次 close 成功，归档、journal、索引与提交归属一致");
+      const custom = "Legacy: /nonllis-status and nonllis-before-dev";
+      writeFileSync(override, custom);
+      const head = git("rev-parse", "HEAD");
+      const before = git("status", "--porcelain", "-uall");
+      for (const mode of ["on", "off", "review"]) {
+        const flag = mode === "review" ? reviewMarker : marker;
+        if (mode !== "on") writeFileSync(flag, "nonllis delegate " + mode + "\n");
+        for (const entry of ["check spec", "update-spec"]) {
+          const guard = await turn([], { message: "$nonllis:nonllis-" + entry + " 校验未通过，缺少复核证据" });
+          assert.match(JSON.stringify(guard.first.input), /写规范前先核对校验与复核证据.*逐行自检.*必须先通过独立只读评审.*停止写入/);
+          assert.equal(git("status", "--porcelain", "-uall"), before);
+        }
+        if (mode !== "on") rmSync(flag);
+      }
+      const markers = {
+        init: "执行 nonllis 初始化", start: "## status", check: "## prepare", finish: "## journal",
+        status: "#status", brainstorm: "#plan", "before-dev": "#prepare", "update-spec": "#spec", journal: "#journal",
+      };
+      for (const [key, marker] of Object.entries(markers)) {
+        const message = "$nonllis:nonllis-" + key + " fixture-argument";
+        const sample = await turn([], { message });
+        assert(sample.state.includes(custom));
+        assert.equal(requests.length, 1);
+        if (marker.startsWith("#") && !marker.startsWith("##")) {
+          assert(sample.state.includes(" / " + marker.slice(1) + "）"), key);
+          assert(!sample.state.includes("fixture-argument"));
+        } else assert(!sample.state.includes("本轮仅供对应请求参考"));
+        const input = JSON.stringify(sample.first.input);
+        assert(input.includes("<name>nonllis:nonllis-" + key + "</name>") && input.includes(marker), key);
+        assert(input.includes("fixture-argument") && !input.includes("$ARGUMENTS"));
+      }
+      assert.equal(git("rev-parse", "HEAD"), head);
+      assert.equal(git("status", "--porcelain", "-uall"), before);
+      rmSync(override);
+      const planning = await turn([task("create", { title: "Manual planning", slug: "manual" })]);
+      const manualName = readdirSync(join(base, "tasks")).find(file => file.endsWith("-manual"));
+      const taskPath = join(base, "tasks", manualName, "task.json");
+      const taskText = text(taskPath);
+      const relevant = () => git("status", "--porcelain=v1", "-uall", "--", ".nonllis/tasks");
+      const original = relevant();
+      for (const skill of ["status", "start status"]) {
+        const query = await turn([task("status")], { resume: planning.id, message: "$nonllis:nonllis-" + skill });
+        assert.match(query.state, /Status: planning/);
+        const receipt = requests.at(-1).input.findLast(item => item.type === "function_call_output");
+        assert(JSON.stringify(receipt.output).includes(manualName));
+        assert.equal(text(taskPath), taskText);
+        assert.equal(text(join(base, "workspace/non/journal-1.md")), selfJournal);
+        assert.equal(git("rev-parse", "HEAD"), head);
+      }
+      const manual = await turn([["nonllis_journal", {
+        task: manualName, title: "Codex manual", summary: "Plan only", next: ["first", "second"],
+      }]], { resume: planning.id, message: "$nonllis:nonllis-journal Codex manual Plan only" });
+      assert.match(manual.state, /Status: planning/);
+      assert.match((await turn([], { resume: planning.id })).state, /Status: planning/);
+      assert.equal(text(taskPath), taskText);
+      assert.equal(relevant(), original);
+      assert.equal(git("rev-parse", "HEAD"), head);
+      assert.match(text(join(base, "workspace/non/journal-1.md")), /Session 3: Codex manual[\s\S]*Plan only[\s\S]*待办　first\n- 待办　second/);
+      assert.match(text(join(base, "workspace/non/index.md")), /Total Sessions\*\*: 3/);
+      console.log("✓ Codex 旧项目九个技能实际展开、参数和规划日志");
       // 默认或显式构建的自定义变量都必须同时传到两个进程，不能仅观察 Hook 的摘要。
       const lineKey = transport.mcpServers.nonllis.env_vars.includes("CUSTOMER_LINE") ? "CUSTOMER_LINE" : "NONLLIS_LINE";
       env[lineKey] = "qa";

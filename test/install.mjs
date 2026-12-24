@@ -78,7 +78,7 @@ try {
   const b = machine("machine b");
   // 用同一个打包程序在隔离副本中重建，验证不会夹带额外文件或读取符号链接。
   const c = machine("build");
-  for (const name of ["build.mjs", "release.mjs"]) {
+  for (const name of ["build.mjs", "release.mjs", "skills.mjs"]) {
     copyFileSync(fileURLToPath(new URL("../delegate/" + name, import.meta.url)), join(c.root, "delegate", name));
   }
   const build = join(c.root, "delegate/build.mjs");
@@ -114,7 +114,10 @@ try {
   const rpc = a.run("pi", ["--mode", "rpc", "--no-session"], '{"type":"get_commands","id":"probe"}\n');
   assert.doesNotMatch(rpc.stderr, /Extension package|Failed to load|conflicts with/i);
   const commands = rpc.stdout.trim().split("\n").map(line => JSON.parse(line)).find(e => e.id === "probe").data.commands;
-  for (const name of ["submodel", "acp-fleet", "nonllis-journal"]) {
+  for (const name of [
+    "submodel", "acp-fleet", "nonllis-journal", "nonllis-init", "nonllis-start", "nonllis-finish", "nonllis-status",
+    "skill:nonllis-brainstorm", "skill:nonllis-before-dev", "skill:nonllis-check", "skill:nonllis-update-spec",
+  ]) {
     assert.equal(commands.filter(c => c.name === name).length, 1);
   }
   assert(!existsSync(join(a.cwd, ".nonllis")));

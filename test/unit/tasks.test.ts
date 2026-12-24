@@ -156,7 +156,7 @@ describe("nonllis_task full lifecycle", () => {
     fillPrd(s.root, name);
     const started = await runTaskAction({ action: "start", name }, s.root, s.packageRoot, notGitExec);
     expect(started.ok).toBe(true);
-    if (started.ok) expect(started.text).toContain(`Read ${join(s.root, ".nonllis", "tasks", name, "prd.md")} per nonllis-before-dev. Apply nonllis-check.`);
+    if (started.ok) expect(started.text).toContain(`Read ${join(s.root, ".nonllis", "tasks", name, "prd.md")} per nonllis-check prepare. Verify after edits.`);
     if (started.ok) expect(started.text).not.toContain("$nonllis:");
     const startedTask = readTask(s.root, name);
     expect(startedTask.status).toBe("in_progress");
@@ -427,6 +427,11 @@ describe("nonllis_task pointer handling", () => {
     cleanedDirs.push(s.root, s.packageRoot);
     // 手工写一个指向不存在任务的指针
     writePointer(s.root, "99-99-ghost");
+
+    // start status 走只读诊断。随后显式 current 仍能看到并清理同一个过期指针。
+    const report = await runTaskAction({ action: "status" }, s.root, s.packageRoot, notGitExec);
+    expect(report.ok && report.text).toContain("99-99-ghost");
+    expect(readPointer(s.root)).toBe("99-99-ghost");
 
     // current 动作发现 stale、清理指针并把这件事报告出来
     const current = await runTaskAction({ action: "current" }, s.root, s.packageRoot, notGitExec);
@@ -806,7 +811,7 @@ describe("worktree：start 收养（R3）", () => {
     if (adopted.ok) {
       expect(adopted.text).toContain(`Adopted ${name}`);
       expect(adopted.text).toContain("Branch note: task.json records main, this checkout is on feat/wt.");
-      expect(adopted.text).toContain(`Read ${join(wt, ".nonllis", "tasks", name, "prd.md")} per nonllis-before-dev. Apply nonllis-check.`);
+      expect(adopted.text).toContain(`Read ${join(wt, ".nonllis", "tasks", name, "prd.md")} per nonllis-check prepare. Verify after edits.`);
     }
     // 指针落在 repoRoot（主 checkout）的 sessions/ 下，指向 worktree
     const pointerFile = join(repo.main, ".nonllis", "RUNTIME", "sessions", "s-wt.json");
@@ -838,7 +843,7 @@ describe("worktree：start 收养（R3）", () => {
       expect(adopted.text).toContain(`Code root: ${wt}`);
       expect(adopted.text).toContain("use absolute paths under Code root");
       expect(adopted.text).not.toContain("start a session");
-      expect(adopted.text).toContain(`Read ${join(wt, ".nonllis", "tasks", name, "prd.md")} per nonllis-before-dev. Apply nonllis-check.`);
+      expect(adopted.text).toContain(`Read ${join(wt, ".nonllis", "tasks", name, "prd.md")} per nonllis-check prepare. Verify after edits.`);
     }
   });
 
@@ -1070,7 +1075,7 @@ describe("worktree：AC2 收养后的状态与幂等（R3）", () => {
     expect(again.ok).toBe(true);
     if (again.ok) {
       expect(again.text).toContain("pointer unchanged");
-      expect(again.text).toContain(`Read ${join(repo.main, ".nonllis", "tasks", name, "prd.md")} per nonllis-before-dev. Apply nonllis-check.`);
+      expect(again.text).toContain(`Read ${join(repo.main, ".nonllis", "tasks", name, "prd.md")} per nonllis-check prepare. Verify after edits.`);
     }
     expect(readFileSync(pointerFile, "utf8")).toBe(before);
   });
@@ -2590,7 +2595,7 @@ describe("start 的下一步提示服从项目工作流", () => {
       if (kind === "missing" || kind === "empty") expect(text).toContain("[nonllis-warning] Resolve the missing in_progress");
       expect(text).toContain("Do not bypass its approval gates");
       expect(text).toContain("defer commit or archive");
-      expect(text).not.toMatch(/nonllis-before-dev|nonllis-check/);
+      expect(text).not.toMatch(/nonllis-check/);
     }
   });
 
@@ -2605,7 +2610,7 @@ describe("start 的下一步提示服从项目工作流", () => {
     const unreadable = await start();
     if (!unreadable.ok) throw Error(unreadable.error);
     expect(unreadable.text).toContain("[nonllis-warning] Cannot read workflow");
-    expect(unreadable.text).not.toContain("nonllis-before-dev");
+    expect(unreadable.text).not.toContain("nonllis-check prepare");
     expect(readActiveTask(root)?.name).toBe(name);
   });
 });

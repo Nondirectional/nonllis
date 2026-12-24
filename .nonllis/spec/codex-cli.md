@@ -44,6 +44,13 @@ verifyTurn(host.dataDir, turn, bound);
 - 兼容清单的 MCP 保留会话 cwd，`args` 不展开 `${PLUGIN_ROOT}`。插件版本、marketplace 名和缓存入口保持一致。`env_vars` 只传 CODEX_HOME、NONLLIS_LINE 和构建时列出的自定义线变量名。不要打包变量值。升级 CLI 时用真实安装回归，特别检查 cwd、环境及 `_meta`。
 - 插件的真实技能调用名带命名空间，例如 `$nonllis:nonllis-status`。只检查说明文字会漏掉短名无法加载正文的问题，集成测试须断言请求中有 `<name>nonllis:nonllis-status</name>`。
 
+## 工作流入口
+
+- `delegate/skills.mjs` 同时供两端与发行清单使用。核心正文为 init、start、check、finish。新增操作先确定所属章节。兼容入口只选择对应操作，保留参数，禁止反向或多级转发。Pi 的 journal 保持原生命令，不能再注册同名 prompt。
+- 仅匹配当前输入开头的显式兼容调用。按固定表从包内取一节，用户参数和路径不进入系统指引。不从历史消息、安装目录外或项目同名文件加载。任务状态、项目指引优先。无章节或长度超限时使用入口内相对链接。核对实际展开、链接、参数和落盘，不能以命令已登记代替。
+- 查询状态用当轮快照和 `nonllis_task status`。显式 current 或 list 可能清理过期指针，不用于只读查询。回归见 `test/unit/tasks.test.ts` 的 stale 用例。
+- 两端的默认引导、任务回执和交付文档均指向核心入口。保留旧名称和项目覆盖。交互规范与 check 的参考文档必须能脱离源码仓访问。发行包复建只读包内资源。
+
 ## 验证
 
 `npm run build:codex` 后执行 `npm run test:codex -- install` 验证原始发行配置，再用 `npm run test:codex` 运行临时仓流程。测试会让本地响应服务报告高于阈值的 token 用量，触发 CLI 自动压缩。核对压缩后的请求带有更新后的任务状态。只允许在隔离 HOME 的测试副本对本插件授权，构建产物保留默认审批。`npm test -- codex index` 同时覆盖 SDK 协议、pi 注册、镜像归属、拒写、worktree 和成员仓。

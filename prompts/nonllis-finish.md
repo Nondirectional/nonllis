@@ -1,7 +1,16 @@
 ---
-description: 核对工作提交，归档、记录日志并单独提交收尾
+description: 正式收尾或按明确请求单独记录日志
 ---
-仅主会话执行。用户暂缓提交或归档时停止，连同 journal 一起暂缓。PRD 批准涵盖范围内本地提交，无需再问笔数，范围变化重新审批。禁止 push 和 amend。
+仅主会话执行。保留请求中的任务与参数。
+请求参数 $ARGUMENTS
+
+## journal
+
+仅明确要求单独记录时执行本段并停止。主检出调用 `nonllis_journal` 一次，传 `title` 和 `summary`，保留显式 `task`、逗号分隔的 `commits`、`tests`、`decisions` 和 `next`。规划可无提交。手动记录不归档、不提交，不调用 close，不改变当前任务。核对 Session 和索引，成功后不要再记一次。
+
+## close
+
+仅正式收尾执行。用户暂缓提交或归档时停止，连同 journal 一起暂缓。PRD 批准涵盖范围内本地提交，无需再问笔数，范围变化重新审批。禁止 push 和 amend。
 
 ## 常规收尾
 
@@ -26,7 +35,7 @@ description: 核对工作提交，归档、记录日志并单独提交收尾
 
 - 核对测试、实际变更和评审结论。`Delegation: review` 和 on 模式下 `large` 和命中阈值的 `normal` 必须通过独立只读评审。实现者修复复验后再交审。失败、取消或缺失均保持待独立评审，停止收尾。明确 `Delegation: off` 或无需独立评审时，主模型须逐行自检并完成全量校验。
 - 一次只读查询核对 `git status --porcelain`、分支和 `git log` 中本任务工作提交的完整 OID、标题及 `Task: <name>` 归属行。已核实且未变的证据不重读。工作文件未提交或验证不全须先返回实施阶段。完成校验、评审、规范判断并展示范围后，实施阶段可用一次调用按 `git add -- <paths> && git commit ... -- <paths> && git log -1 --format=%H%n%s%n%b` 取得工作提交证据。默认一次工作提交，可按逻辑拆分或追加修复。无关改动列出并留在原处。
-- 工作提交前完成 nonllis-update-spec 判断。已沉淀或无需更新时直接说明。兜底补写的规范与索引随收尾提交。
+- 工作提交前完成 nonllis-check spec 判断。已沉淀或无需更新时直接说明。兜底补写的规范与索引随收尾提交。
 - 工作树的工作提交留在分支。先整理本任务的 `wip:` 检查点，再回主检出合并（有 worktree.json 用 `nonllis_worktree merge`，否则 `git merge --no-ff`）。合并提交不计工作提交，收尾后按需 down。
 
 ## 2. 归档任务

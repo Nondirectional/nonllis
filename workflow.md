@@ -6,14 +6,14 @@
 2. Specs are read, not recalled — open `.nonllis/spec/index.md` and the files it points to before editing.
 3. Keep formal task decisions in the task directory and reusable lessons in `spec/`.
 4. Finish the active task before starting another. Old `finish`/`archive`/`nonllis_journal` stay for manual recovery.
-5. Capture learnings — run `nonllis-update-spec` before the work commit so the deposits travel with the code.
+5. Capture learnings — run `nonllis-check spec` before the work commit so the deposits travel with the code.
 6. Repo-level actions live in the main checkout. In a git worktree you implement and commit only. Check the injected `Checkout:` line to know where you are. The task root and the code root are separate: when `Code root:` is injected (a worktree task held by a main-checkout session, or a polyrepo task tree via `task.json.worktree_path`), use absolute paths under it for file tools and `git -C <Code root>` for git. The session cwd never changes.
 7. With `.nonllis/worktree.json`, use `nonllis_worktree up|merge|down` from the main checkout. Single repo: leave a new task uncommitted until `up` moves it and updates the pointer. Use `Code root:` for specs and edits. With `members`, keep the task, pointer and specs at the project root. Edit member worktrees and merge each into its line checkout. Never copy a task directory by hand. Check `Worktree env:` for slot/ports/project/env, `Specs to read:` for matches and `nonllis_worktree status` for partial setup.
 
 ## Phase Index
 
 Plan     → create task → write prd.md (+ design.md if needed) → user approves → start
-Execute  → implement and validate → self-check (delegation off, trivial or below threshold) or independent read-only review (on or review, normal threshold hit or large) → implementer fixes and retests → repeat required review until clean → spec deposits (nonllis-update-spec)
+Execute  → implement and validate → self-check (delegation off, trivial or below threshold) or independent read-only review (on or review, normal threshold hit or large) → implementer fixes and retests → repeat required review until clean → spec deposits (nonllis-check spec)
 Finish   → commit work → merge in main (`nonllis_worktree merge` with worktree.json, else `git merge --no-ff`) → /nonllis-finish runs `nonllis_task` `action: "close"` once → `nonllis_worktree down` when retiring the tree
 
 If the user defers commit or archive, also defer the journal. Otherwise show the close-out scope before calling the tool in main.
@@ -57,20 +57,20 @@ Answer questions and investigate without a task. Verify explicit handoffs first.
 
 [workflow-state:no_task]
 No active task. Answer directly in requested format. On only: delegate even one lookup to `researcher` when it saves total cost.
-Verify named task and PRD before handoff start. 仅无任务、项目允许的明确低风险小改免任务、审批、归档和日志。限单仓单层、至多两文件，不改契约和核心不变量，不触发大改。先读规范，逐行自检并全量验证，提交须另获授权。存疑或超界先停，保留并说明改动，建任务获批再继续。禁止拆单。 For other edits, call nonllis_task create first, load nonllis-brainstorm.
+Verify named task and PRD before handoff start. 仅无任务、项目允许的明确低风险小改免任务、审批、归档和日志。限单仓单层、至多两文件，不改契约和核心不变量，不触发大改。先读规范，逐行自检并全量验证，提交须另获授权。存疑或超界先停，保留并说明改动，建任务获批再继续。勿拆单。 For other edits, call nonllis_task create first. Use nonllis-start plan.
 [/workflow-state:no_task]
 
 [workflow-state:planning]
-Planning only. Main writes task artifacts only. No product edits. Load nonllis-brainstorm before planning. Stop if unavailable. On only: When it saves total cost, delegate even one investigation to read-only `researcher` via acp_delegate.
+Planning only. Main writes task artifacts only. No product edits. Load nonllis-start plan before planning. Stop if unavailable. On only: When it saves total cost, delegate even one investigation to read-only `researcher` via acp_delegate.
 Show PRD and get approval before nonllis_task start. Approval covers local commits within scope.
 [/workflow-state:planning]
 
 [workflow-state:in_progress]
-Implementation allowed. Main owns lifecycle/git. Load nonllis-before-dev before edits, nonllis-check for checks/review. Stop if unavailable. Only raise tiers. Get approval for scope changes.
+Implementation allowed. Main owns lifecycle/git. Use nonllis-check prepare before edits, verify after. Stop if unavailable. Only raise tiers. Get approval for scope changes.
 Run full checks. Self-check every diff line and new file unless independent review required. On only: When it saves total cost, delegate even one approved implementation or test to `worker` via acp_delegate.
 - `trivial`: no design or independent review.
 - `normal` (default): require independent read-only `reviewer` for ≥2 top-level directories, invariants, new public interfaces/tool signatures, diff > 300 lines or no added test coverage.
 - `large`: verify each ≤45-minute Plan slice. Always require independent read-only `reviewer`.
 Implementers fix, retest and resubmit. Missing, failed, cancelled or stale required reviews stay pending and block commits and close-out.
-Load nonllis-update-spec before commit, /nonllis-finish for `nonllis_task` `action: "close"` once in main after merge. Use `Task: <name>` in each work commit. Squash `wip:` before merge or archive. Never amend or push. If asked to defer, stop before commit, archive and journal.
+Load nonllis-check spec before commit, /nonllis-finish for `nonllis_task` `action: "close"` once in main after merge. Use `Task: <name>` in each work commit. Squash `wip:` before merge or archive. Never amend or push. If asked to defer, stop before commit, archive and journal.
 [/workflow-state:in_progress]

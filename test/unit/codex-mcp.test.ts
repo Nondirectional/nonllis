@@ -599,23 +599,24 @@ it("start 同轮 Next 提示按宿主映射技能名，项目覆盖与自定义�
   const call = await connect(host);
   await call("init");
   const created = await call("task", { action: "create", title: "next", slug: "next" });
+  expect(created).toContain("$nonllis:nonllis-start plan");
   const name = created.match(/Created \.nonllis\/tasks\/(.+)/)![1];
   const taskDir = join(host.cwd, ".nonllis", "tasks", name);
   writeFileSync(join(taskDir, "prd.md"), "## Requirements\n\n- Write tests\n\n## Acceptance Criteria\n\n- [ ] Tests pass\n");
 
   const first = await call("task", { action: "start", name });
-  expect(first).toContain(`Read ${join(taskDir, "prd.md")} per $nonllis:nonllis-before-dev. Apply $nonllis:nonllis-check.`);
+  expect(first).toContain(`Read ${join(taskDir, "prd.md")} per $nonllis:nonllis-check prepare. Verify after edits.`);
   expect(first).toContain("If asked to defer commit or archive, do not commit, archive or call nonllis_journal.");
-  expect(first).not.toContain("per nonllis-before-dev");
+  expect(first).not.toContain("per nonllis-check prepare");
 
   const again = await call("task", { action: "start", name });
-  expect(again).toContain(`Read ${join(taskDir, "prd.md")} per $nonllis:nonllis-before-dev. Apply $nonllis:nonllis-check.`);
+  expect(again).toContain(`Read ${join(taskDir, "prd.md")} per $nonllis:nonllis-check prepare. Verify after edits.`);
 
   await prompt(host, "adopt");
   const adopted = await call("task", { action: "start", name }, meta("adopt"));
   expect(existsSync(join(host.cwd, ".nonllis/RUNTIME/sessions", sessionKey("adopt") + ".json"))).toBe(true);
   expect(adopted).toContain("Adopted " + name);
-  expect(adopted).toContain(`Read ${join(taskDir, "prd.md")} per $nonllis:nonllis-before-dev. Apply $nonllis:nonllis-check.`);
+  expect(adopted).toContain(`Read ${join(taskDir, "prd.md")} per $nonllis:nonllis-check prepare. Verify after edits.`);
 
   writeFileSync(join(host.cwd, ".nonllis/workflow.md"), "[workflow-state:in_progress]\nWait for special approval before implementation.\n[/workflow-state:in_progress]\n");
   const custom = await call("task", { action: "start", name });
@@ -648,6 +649,6 @@ it("设置损坏时三个阶段都暂停派发，保留独立评审门禁", asyn
   writeFileSync(join(tasks, name, "prd.md"), "## Requirements\n- Example requirement\n## Acceptance Criteria\n- [ ] Example criterion\n");
   const started = await call("task", { action: "start", name });
   expect(started).toContain("Keep required reviews pending");
-  expect(started).not.toContain("nonllis-before-dev");
+  expect(started).not.toContain("nonllis-check prepare");
   expect(await state("in_progress")).toContain("Missing required reviews block commits");
 });

@@ -133,7 +133,7 @@ it.each(["pi", "codex"])("%s 内置摘要可独立恢复，异常不授权自检
   expect(active).toContain("independent read-only");
   expect(active).toContain("stay pending and block commits and close-out");
   expect(active).not.toMatch(/worker|On only:/);
-  for (const skill of ["before-dev", "check", "update-spec", "finish"]) {
+  for (const skill of ["check prepare", "check spec", "finish"]) {
     expect(active).toContain((host === "pi" ? "" : "$nonllis:") + "nonllis-" + skill);
   }
   const solo = await state("off");

@@ -92,8 +92,8 @@ describe("执行手册：skills/**/SKILL.md", () => {
     }
   });
 
-  it("brainstorm 引用 interaction.md，不复制规范正文", () => {
-    const skill = readFileSync(join(SKILLS_DIR, "nonllis-brainstorm", "SKILL.md"), "utf8");
+  it("start plan 引用 interaction.md，不复制规范正文", () => {
+    const skill = readFileSync(join(REPO_ROOT, "prompts/nonllis-start.md"), "utf8");
     expect(skill).toContain("interaction.md");
     // 规范正文（编号表 / 回答语法表）只该在 spec 里出现一次
     expect(skill).not.toContain("| 候选项编号 |");
@@ -267,8 +267,8 @@ describe("spec 分层：按改动路径路由的实际效果", () => {
     expect(routeSpecs(["extensions/nonllis/pointers.ts"])).toEqual(["worktree.md"]);
   });
 
-  it("纯文档改动（skills + prompts）命中 interaction + commit-workflow，且不超过总量 35%", () => {
-    const hit = routeSpecs(["skills/nonllis-brainstorm/SKILL.md", "prompts/nonllis-finish.md"]);
+  it("纯文档改动（start + finish）命中 interaction + commit-workflow，且不超过总量 35%", () => {
+    const hit = routeSpecs(["prompts/nonllis-start.md", "prompts/nonllis-finish.md"]);
     expect(hit).toContain("interaction.md");
     expect(hit).toContain("commit-workflow.md");
     const total = specFiles().reduce((sum, n) => sum + readFileSync(join(SPEC_DIR, n), "utf8").length, 0);
@@ -320,12 +320,12 @@ describe("spec 分层：按内容性质分工，不建跨线交付模型", () =>
   // 按文件逐个列出，避免“删掉一个词就漏掉整条命题”的空洞断言。
   const OLD_WORDING: Array<{ file: string; label: string; forbidden: string[] }> = [
     {
-      file: "skills/nonllis-update-spec/SKILL.md",
+      file: "skills/nonllis-check/SKILL.md",
       label: "落点规则",
       forbidden: ["覆盖层", "同相对路径", "同步债", "别的线也该有", "客户差异"],
     },
     {
-      file: "skills/nonllis-before-dev/SKILL.md",
+      file: "skills/nonllis-check/references/paths.md",
       label: "阅读顺序",
       forbidden: ["覆盖层", "同相对路径", "同步债", "别的线也该有"],
     },
@@ -344,7 +344,7 @@ describe("spec 分层：按内容性质分工，不建跨线交付模型", () =>
   });
 
   it("判据只有一句话：手册与判据文件必须同源", () => {
-    for (const file of ["skills/nonllis-update-spec/SKILL.md", ".nonllis/spec/polyrepo-spec-layers.md"]) {
+    for (const file of ["skills/nonllis-check/SKILL.md", ".nonllis/spec/polyrepo-spec-layers.md"]) {
       expect(readFileSync(join(REPO_ROOT, file), "utf8"), `${file} 丢了判据句`).toContain("是否依赖某条线的分支");
     }
   });
@@ -359,13 +359,13 @@ describe("spec 分层：按内容性质分工，不建跨线交付模型", () =>
 describe("派发手册与收尾门禁", () => {
   const skill = (name: string) => readFileSync(join(SKILLS_DIR, "nonllis-" + name, "SKILL.md"), "utf8");
 
-  it.each(["brainstorm", "before-dev"])("%s 的只读调研由主会话保存", name => {
-    expect(skill(name)).toMatch(/researcher.*planner.*oracle.*只读.*主会话.*research\//);
+  it.each(["start", "check"])("%s 的只读调研由主会话保存", name => {
+    expect(name === "check" ? skill(name) : readFileSync(join(REPO_ROOT, "prompts/nonllis-start.md"), "utf8")).toMatch(/researcher.*planner.*oracle.*只读.*主会话.*research\//);
   });
 
   it("关闭模式适用于规划、执行、检查、规范、接续与收尾", () => {
     const prompts = ["start", "finish"].map(name => readFileSync(join(REPO_ROOT, "prompts/nonllis-" + name + ".md"), "utf8"));
-    for (const text of [...["brainstorm", "before-dev", "check", "update-spec"].map(skill), ...prompts]) {
+    for (const text of [skill("check"), ...prompts]) {
       expect(text).toContain("Delegation: off");
       expect(text).toContain("Delegation: review");
     }
@@ -378,10 +378,13 @@ describe("派发手册与收尾门禁", () => {
     expect(check).toContain("交实现者修复并复验");
     expect(check).toContain("不可用自检替代");
     expect(check).not.toContain("发现问题直接修复");
-    for (const text of [skill("update-spec"), readFileSync(join(REPO_ROOT, "prompts/nonllis-finish.md"), "utf8")]) {
-      expect(text).toMatch(/large.*命中阈值.*normal.*独立只读/);
-      expect(text).not.toContain("自检结论已进 journal");
-    }
+    const spec = check.split("## spec")[1];
+    expect(spec).toMatch(/Delegation: off.*逐行自检.*完整验证/);
+    expect(spec).toMatch(/Delegation: review.*on.*large.*命中阈值.*normal.*必须先通过独立只读评审/);
+    expect(spec).toMatch(/校验未通过.*必需评审缺失.*停止写入/);
+    const finish = readFileSync(join(REPO_ROOT, "prompts/nonllis-finish.md"), "utf8");
+    expect(finish).toMatch(/large.*命中阈值.*normal.*独立只读/);
+    expect(finish).not.toContain("自检结论已进 journal");
   });
 });
 
@@ -408,7 +411,7 @@ describe("自动收尾与小改免任务的双端契约", () => {
     }
   });
 
-  it("start、check、update-spec、before-dev、brainstorm 与 README 对齐两条路径", () => {
+  it("start、check 与 README 对齐两条路径", () => {
     const start = read("prompts/nonllis-start.md");
     expect(start).toContain("符合小改边界");
     expect(start).toContain("其他需要改文件的新工作调用 `nonllis_task create`");
@@ -420,11 +423,14 @@ describe("自动收尾与小改免任务的双端契约", () => {
     expect(check).toContain("不得退回自检或手动分步绕过");
     expect(check).toContain("无活动任务的小改免任务");
 
-    const updateSpec = read("skills/nonllis-update-spec/SKILL.md");
-    expect(updateSpec).toContain("无活动任务的小改免任务");
-    expect(updateSpec).toContain("仅用于异常手动恢复");
+    const spec = check.split("## spec")[1];
+    expect(spec).toContain("无活动任务的小改免任务");
+    expect(spec).toContain("不代行提交、归档或日志");
+    expect(check).toMatch(/prepare[\s\S]*verify[\s\S]*## spec/);
+    expect(start.split("## status")[1].split("## resume")[0]).toContain("`nonllis_task status`");
+    expect(start).toMatch(/## status[\s\S]*只读查询[\s\S]*旧 Summary、Next Steps/);
 
-    for (const file of ["skills/nonllis-before-dev/SKILL.md", "skills/nonllis-brainstorm/SKILL.md"]) {
+    for (const file of ["skills/nonllis-check/SKILL.md", "prompts/nonllis-start.md"]) {
       const text = read(file);
       expect(text, `${file} 缺小改边界`).toContain("小改");
       expect(text, `${file} 缺已有任务例外`).toMatch(/已有任务（含显式 `trivial`）/);

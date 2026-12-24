@@ -178,7 +178,7 @@ describe("默认工作流的实际注入", () => {
   });
 
   it("规划只读，执行按档位评审，修复与复验交回实现者", () => {
-    expect(blocks.get("planning")).toMatch(/No product edits.*Load nonllis-brainstorm.*read-only .*researcher/);
+    expect(blocks.get("planning")).toMatch(/No product edits.*Load nonllis-start plan.*read-only .*researcher/);
     expect(text).toMatch(/researcher.*planner.*oracle/);
     const progress = blocks.get("in_progress")!;
     expect(progress).toMatch(/trivial.*no design or independent review/);
