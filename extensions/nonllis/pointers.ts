@@ -176,6 +176,7 @@ export function readOwnPointer(ws: Workspace): OwnPointer | null {
   if (session !== null) {
     return { task: session.task, source: "session", checkout: session.checkout, line: session.line ?? null };
   }
+  if (ws.sessionOnly) return null;
   const mirror = readLegacyPointer(ws.repoRoot);
   if (mirror !== null) {
     if (!mirrorInheritable(ws, mirror)) {

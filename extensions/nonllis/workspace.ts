@@ -138,6 +138,8 @@ export interface RepoView {
  * `line === undefined` 表示单仓（没有 manifest）；`line === null` 表示多仓但无线。
  */
 export interface Workspace {
+  /** 严格隔离的宿主只按会话恢复，旧镜像无法证明归属。 */
+  sessionOnly?: boolean;
   checkoutRoot: string;
   repoRoot: string;
   isWorktree: boolean;

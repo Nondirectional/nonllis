@@ -150,6 +150,11 @@ export async function renderState(
       workflow.blocks.set(status, body.replace(/ On only: .*$/gm, ""));
     }
   }
+  // omp 尚无受管收尾路径，项目覆盖和本地追加规则保持原文。
+  if (options.capabilities?.host === "omp" && workflow.source === "package") {
+    const body = workflow.blocks.get("in_progress");
+    if (body) workflow.blocks.set("in_progress", body.replace(/, \/nonllis-finish .*? after merge\./, "."));
+  }
   // 异常时暂停派发，但不能借用明确关闭时的自检授权。
   if (typeof delegation === "object" && workflow.source === "package") {
     const blocked = workflow.blocks.get("review_pending");

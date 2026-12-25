@@ -5,7 +5,7 @@ import type { DelegateHost, DelegateMode, WorkflowMode } from "../../delegate/to
 import { PENDING } from "./close-files.ts";
 import type { Workspace } from "./workspace.ts";
 
-export type Capabilities = { host: DelegateHost; workflow: WorkflowMode; delegation: DelegateMode };
+export type Capabilities = { host: DelegateHost | "omp"; workflow: WorkflowMode; delegation: DelegateMode };
 
 function source(mode: DelegateMode): string {
   return typeof mode === "object" ? "blocked" : mode + (mode === "on" ? " (default)" : " (user)");
@@ -21,7 +21,8 @@ export function memberPaths(ws: Workspace): string {
 /** 仅在启动和显式查询展示设置来源，项目规则按当次检出解析。 */
 export function capabilitySummary(ws: Workspace, caps: Capabilities): string {
   const rules = ["workflow.md", "workflow.local.md"].filter(file => existsSync(join(ws.checkoutRoot, ".nonllis", file)));
-  return `Core: ${ws.checkoutRoot.replace(/[\x00-\x1f\u2028\u2029]/g, "?")} | ${caps.host} Workflow ${source(caps.workflow)} | Delegate ${source(caps.delegation)}` +
+  const delegation = caps.host === "omp" && caps.delegation === "review" ? "review" : source(caps.delegation);
+  return `Core: ${ws.checkoutRoot.replace(/[\x00-\x1f\u2028\u2029]/g, "?")} | ${caps.host} Workflow ${source(caps.workflow)} | Delegate ${delegation}` +
     (rules.length ? " | Project: " + rules.join(", ") : "");
 }
 
@@ -48,5 +49,6 @@ export function recoveryWarning(ws: Workspace): string {
 export function coreNotice({ host, workflow }: Capabilities): string {
   if (workflow === "on") return "";
   const reason = typeof workflow === "object" ? "[nonllis-warning] " + workflow.warning + " 修复设置后重启。" : "";
+  if (host === "omp") return `Workflow: off. ${reason}nonllis 只读，仅可查询状态。保留项目规则和审批评审，冲突时停止改动。检查当前 omp profile 的工作流设置并重启。`;
   return `Workflow: off. ${reason}nonllis 只读，可用 nonllis_task status 加 name 定位。跳过内置流程，不加载写入章节。保留项目规则与审批评审，冲突或已有任务时停止相关改动，禁止代写。恢复用 nonllis workflow on ${host} 并新开会话。`;
 }

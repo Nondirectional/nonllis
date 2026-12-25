@@ -101,8 +101,11 @@ export function pointerTarget(ws: Workspace, name: string, pointer: OwnPointer) 
 }
 
 /** override 仅用于预检 use / clear，不提前改动偏好文件。 */
-export function sessionView(host: Workspace, override?: string | null, coreOnly = false): View | Failure | null {
-  const manifest = host.repos ? loadReposConfig(host.checkoutRoot) : null;
+export function sessionView(
+  host: Workspace, override?: string | null, coreOnly = false,
+  // init 尚未写入清单，先用候选值核对真实目录和会话选线。
+  manifest = host.repos ? loadReposConfig(host.checkoutRoot) : null,
+): View | Failure | null {
   // 未列入 lines.repos 的共享仓和缺失线成员的回退路径也必须属于主检出。
   if (manifest?.ok && coreOnly) {
     const { root, repos, lines } = manifest.config;
