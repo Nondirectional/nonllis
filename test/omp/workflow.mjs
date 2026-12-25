@@ -111,7 +111,7 @@ if (process.argv[2] === 'entries') await withFixture(async fx => {
   await fx.turn(rpc, 'init', steps(action('nonllis_init')));
   writeFileSync(join(fx.work, '.nonllis/workflow.md'), '[workflow-state:no_task]\nPROJECT_RULE\n[/workflow-state:no_task]');
   for (const [key, expected] of Object.entries({
-    init: '创建', start: '交互规范', check: '独立评审', finish: '正式收尾未接通',
+    init: '创建', start: '交互规范', check: '独立评审', finish: 'nonllis:preview',
     status: '只读查询，到此停止', brainstorm: '批准单独询问', 'before-dev': '核对当轮',
     'update-spec': '只做规范判断', journal: '仅明确要求单独记录',
   })) {
@@ -140,7 +140,8 @@ async function trees(fx) {
   writeFileSync(join(root, 'tasks', name, 'prd.md'),
     '# tree\n## Goal\nBuild the tree\n## Requirements\n- Check branch\n## Acceptance Criteria\n- [ ] tests pass\n');
   const [, start] = await fx.turn(rpc, 'approved', steps(action('nonllis_task', { action: 'start', name })));
-  assert(!JSON.stringify(start.messages.at(-1)).includes("/nonllis-finish"));
+  assert(JSON.stringify(start.messages.at(-1)).includes('/nonllis-finish'));
+  assert(JSON.stringify(start.messages.at(-1)).includes('selective eval commits'));
   assert(contains(start, 'Started ' + name), JSON.stringify(start.messages.at(-1)));
   const sessions = join(root, 'RUNTIME/sessions');
   const pointer = join(sessions, readdirSync(sessions)[0]);

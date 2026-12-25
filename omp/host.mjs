@@ -1,3 +1,4 @@
+import { installFinish } from './finish.mjs';
 import { entries, expand } from './entries.mjs';
 import { fileURLToPath } from 'node:url';
 import { Value } from 'typebox/value';
@@ -9,7 +10,7 @@ import { modeNotice } from '../delegate/toggle.ts';
 
 const packageRoot = fileURLToPath(new URL('../', import.meta.url));
 const result = (text, isError = false) => ({ content: [{ type: 'text', text }], details: {}, isError });
-const pending = 'omp 尚未接通安全收尾。需要独立评审时保持待评审，禁止提交、归档或用手动步骤绕过。';
+const pending = 'Use /nonllis-finish for verified review and selective eval commits. Never bypass pending review or close.';
 
 function strict(schema) {
   if (schema && typeof schema === 'object') {
@@ -37,8 +38,8 @@ function definitions(binding) {
     if (tool.name === 'nonllis_task') {
       description = 'Create, inspect or start approved tasks. ' + pending;
       const fields = inputSchema.properties;
-      fields.action.enum = fields.action.enum.filter(action => !['close', 'archive'].includes(action));
-      for (const key of ['tests', 'review', 'summary', 'decisions', 'next']) delete fields[key];
+      fields.action.enum = fields.action.enum.filter(action => action !== 'archive');
+      delete fields.review;
     }
     return { ...tool, description, inputSchema };
   });
@@ -57,6 +58,12 @@ export function install(api, home) {
     return current;
   }
   const resolve = (ctx, signal) => bind(ctx, executor(api, identity(ctx).cwd, signal), capabilities());
+
+  const close = installFinish(api, home, packageRoot, async ctx => {
+    const binding = await resolve(ctx);
+    if (!turn || binding.stamp !== turn.stamp) throw Error('Stale workflow turn');
+    return binding;
+  }, refresh, () => turn);
 
   async function execute(name, params, signal, ctx) {
     try {
@@ -79,7 +86,9 @@ export function install(api, home) {
       }
       if (name === 'nonllis_init') verifyInit(binding.cwd, binding.key, params);
       signal?.throwIfAborted();
-      const output = await executeTool(name, params, {
+      const output = name === 'nonllis_task' && params.action === 'close'
+        ? await close(ctx, binding, params, signal)
+        : await executeTool(name, params, {
         ...binding, signal, packageRoot, startView: { delegation: binding.capabilities.delegation, skillPrefix: '/' },
       });
       if (!output.ok) return result(output.error, true);
@@ -110,7 +119,7 @@ export function install(api, home) {
           if (ctx.agent?.kind !== 'main') return;
           const binding = await resolve(ctx);
           const notice = coreNotice(capabilities()) || binding.repair;
-          await api.sendUserMessage(notice || expand(packageRoot, key, args));
+          await api.sendUserMessage(notice || expand(packageRoot, key, args, binding.capabilities.delegation));
         },
       });
     }

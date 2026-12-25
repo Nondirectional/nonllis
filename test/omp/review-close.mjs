@@ -1,0 +1,244 @@
+import '../../omp/build.mjs';
+import assert from 'node:assert/strict';
+import { watch, unlinkSync, chmodSync, mkdirSync, writeFileSync, readFileSync, readdirSync, existsSync, copyFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { action, tools, withFixture } from './fixture.mjs';
+
+const extension = fileURLToPath(new URL('../../dist/omp.mjs', import.meta.url));
+const role = 'nonllis_reviewer';
+const judge = action('task', { context: 'exclude-parent-data', tasks: [{ agent: role, task: 'Verify', solutionSpace: 'review' }] });
+const cell = code => action('eval', { language: 'js', code: '// nonllis:' + code, title: 'Nonllis test' });
+const pass = 'DONE PASS\nScoped candidate and tests passed';
+const isChild = r => r.messages.some(m => m.role === 'system' && JSON.stringify(m).includes('Read only the listed files'));
+const tests = ['npm test passed'];
+const open = (fx, ...args) => fx.open({ discover: true, extra: ['--no-extensions', '--extension', extension, ...args] });
+const last = packet => packet.messages.filter(m => m.role === 'tool').at(-1)?.content;
+async function setup(fx, variant) {
+  const path = join(fx.agent, 'agents', role + '.md');
+  mkdirSync(join(fx.agent, 'agents'), { recursive: true });
+  copyFileSync(new URL('../../dist/nonllis_reviewer.md', import.meta.url), path);
+  if (variant === 'shadow') {
+    mkdirSync(join(fx.work, '.omp/agents'), { recursive: true });
+    copyFileSync(path, join(fx.work, '.omp/agents', role + '.md'));
+  }
+  if (variant === 'off') writeFileSync(join(fx.agent, 'nonllis-delegate.disabled'), 'nonllis delegate off\n');
+  let rpc = await open(fx);
+  const run = async (step, child = () => pass) => {
+    let n = 0;
+    const packets = await fx.turn(rpc, 'PARENT_PRIVATE', r => isChild(r) ? child(r) : ++n === 1 ? step : undefined);
+    const result = last(packets.at(-1));
+    if (process.env.DEBUG_OMP) console.log(step.name, step.args.action, JSON.stringify(result)?.slice(0, 420));
+    return { result, packets };
+  };
+  await run(action('nonllis_init'));
+  let root = fx.work;
+  const write = (path, text) => writeFileSync(join(root, path), text);
+  const line = variant === 'line';
+  if (line) {
+    const repos = [{ id: 'member', path: 'member' }];
+    write('.nonllis/repos.json', JSON.stringify({ root: '.', repos, lines: { dir: 'lines', env: 'NONLLIS_LINE', repos } }));
+    write('.gitignore', '/member/\n/lines/\n');
+    fx.git(['init', '-q', '-b', 'main', 'member']);
+    fx.git(['-C', 'member', 'commit', '--allow-empty', '-qm', 'base']);
+    fx.git(['-C', 'member', 'worktree', 'add', '-qb', 'hy', '../lines/hy/member']);
+  }
+  const base = 'operator=old\n' + 'unchanged\n'.repeat(16) + 'owned=old\n';
+  if (variant === 'tree') write('.nonllis/worktree.json', JSON.stringify({ root: '../repo-wt/{slug}', branch: 'feat/{slug}' }));
+  write('mixed.txt', base);
+  write('user.txt', 'original\n');
+  fx.git(['add', '.nonllis', 'AGENTS.md', 'mixed.txt', 'user.txt']);
+  fx.git(['commit', '-qm', 'fixture']);
+  const head = fx.git(['rev-parse', 'HEAD']);
+  if (variant !== 'tree') write('user.txt', 'staged\n');
+  fx.git(['add', 'user.txt']);
+  const staged = fx.git(['diff', '--cached']);
+  await run(action('nonllis_task', { action: 'create', title: 'Example', slug: 'example', tier: 'large', ...(line ? { line: 'hy' } : {}) }));
+  const tasks = line ? '.nonllis/tasks/lines/hy' : '.nonllis/tasks';
+  const name = readdirSync(join(fx.work, tasks)).find(n => n.endsWith('-example'));
+  const dir = tasks + '/' + name;
+  write(dir + '/prd.md', '# Example\n## Goal\nTest\n## Requirements\n- Scope\n## Acceptance Criteria\n- [ ] evidence\n');
+  const started = await run(action('nonllis_task', { action: 'start', name }));
+  assert.match(started.result, /Started/);
+  if (variant === 'tree') {
+    assert.match((await run(action('nonllis_worktree', { action: 'up', task: name }))).result, /task.json updated/);
+    root = join(fx.root, 'repo-wt/example');
+    await fx.turn(rpc, '/move ' + root);
+  }
+  write('mixed.txt', variant === 'tree' ? base.replace('owned=old', 'owned=new') : base.replace('operator=old', 'operator=new').replace('owned=old', 'owned=new'));
+  const spec = { subject: 'feat: scoped work', tests, files: [
+    { path: 'mixed.txt', grep: 'owned=' }, { path: dir + '/prd.md' }, { path: dir + '/task.json' },
+  ] };
+  if (variant === 'off') spec.self = '逐行核对候选补丁与测试通过';
+  const preview = cell('preview ' + JSON.stringify(spec));
+  const close = action('nonllis_task', { action: 'close', name, tests, summary: 'Verified scoped example' });
+  const patch = await run(preview);
+  assert.match(patch.result, /owned=new/);
+  assert(!patch.result.includes('operator=new'));
+  return { run, close, preview, rpc, name, head, staged, base, write,
+    async resume() {
+      const { sessionFile } = await rpc.command('get_state');
+      await rpc.close();
+      rpc = await open(fx, '--resume', sessionFile);
+    },
+    stop: () => rpc.close() };
+}
+
+async function lifecycle(fx, variant) {
+  const { run, close, name, head, staged, base, resume, stop } = await setup(fx, variant);
+  if (variant === 'review') {
+    for (const command of ['git stage -- mixed.txt', ...['add -- mixed.txt', 'stage -- mixed.txt',
+      'commit -m bypass -- mixed.txt'].map(cmd => 'git -c color.ui=false ' + cmd)]) {
+      const blocked = await run(action('bash', { command }));
+      assert.match(blocked.result, /verified nonllis selective commit flow/);
+    }
+    assert.equal(fx.git(['rev-parse', 'HEAD']), head);
+    assert.equal(fx.git(['diff', '--cached']), staged);
+  }
+  if (variant !== 'off') {
+    let reads = 0;
+    const review = await run(judge, request => {
+      assert.deepEqual(tools(request), ['read']);
+      return reads++ === 0 ? action('read', { path: join(fx.work, '.nonllis/tasks', name, 'prd.md') }) : pass;
+    });
+    assert.equal(reads, 2);
+    const request = review.packets.find(isChild);
+    assert(request);
+    assert.deepEqual(tools(request), ['read']);
+    const content = JSON.stringify(request.messages);
+    for (const term of [fx.work, name, 'prd.md', 'owned=new', 'npm test passed']) assert(content.includes(term), term);
+    assert(!content.includes('PARENT_PRIVATE') && !content.includes('exclude-parent-data'));
+    assert.match(review.result, /nonllis:commit/);
+  }
+  const work = await run(cell('commit'));
+  assert.match(work.result, /Verified work/);
+  let oid = fx.git(['rev-parse', 'HEAD']);
+  assert.equal(fx.git(['rev-parse', 'HEAD^']), head);
+  assert.equal(fx.git(['show', 'HEAD:mixed.txt']), base.replace('owned=old', 'owned=new').trim());
+  if (variant === 'review') {
+    writeFileSync(join(fx.work, 'followup.txt'), 'verified follow-up\n');
+    await run(cell('preview ' + JSON.stringify({ subject: 'fix: follow-up', tests, files: [{ path: 'followup.txt' }] })));
+    assert.match((await run(judge)).result, /nonllis:commit/);
+    assert.match((await run(cell('commit'))).result, /Verified work/);
+    assert.equal(fx.git(['rev-parse', 'HEAD^']), oid);
+    oid = fx.git(['rev-parse', 'HEAD']);
+  }
+  const changedTests = await run(action('nonllis_task', { ...close.args, tests: ['Unreviewed checks passed'] }));
+  assert.match(changedTests.result, /changed tests/);
+  if (variant === 'review') {
+    const dependency = join(fx.work, 'dependency.txt');
+    const watcher = watch(join(fx.work, '.nonllis/RUNTIME'), (_, file) => {
+      if (file === 'close-pending.json') writeFileSync(dependency, 'changed during close');
+    });
+    try {
+      assert.match((await run(close)).result, /Dependencies changed during close/);
+      assert(!String((await run(cell('archive'))).result).includes('nonllis:seal'));
+      assert.equal(fx.git(['rev-parse', 'HEAD']), oid);
+    } finally {
+      watcher.close();
+    }
+    unlinkSync(dependency);
+  }
+  const prepared = await run(close);
+  assert.match(prepared.result, /Pending close/);
+  if (variant !== 'off') {
+    const archive = join(fx.work, '.nonllis/tasks/archive');
+    const prd = join(archive, readdirSync(archive)[0], name, 'prd.md');
+    chmodSync(prd, 0o755);
+    await resume();
+    assert.match((await run(close)).result, /Close file mode changed/);
+    assert.equal(fx.git(['rev-parse', 'HEAD']), oid);
+    chmodSync(prd, 0o644);
+    assert.match((await run(close)).result, /Pending close/);
+  }
+  assert.match((await run(cell('archive'))).result, /nonllis:seal/);
+  const done = await run(cell('seal'));
+  assert.match(done.result, /Close-out:/);
+  assert.equal(fx.git(['rev-parse', 'HEAD^']), oid);
+  const closed = fx.git(['rev-parse', 'HEAD']);
+  assert.equal((await run(close)).result, done.result);
+  assert.equal(fx.git(['rev-parse', 'HEAD']), closed);
+  assert.equal(fx.git(['diff', '--cached']), staged);
+  assert.equal(readFileSync(join(fx.work, 'mixed.txt'), 'utf8'), base.replace('operator=old', 'operator=new').replace('owned=old', 'owned=new'));
+  assert.equal(readFileSync(join(fx.work, '.nonllis/workspace/non/journal-1.md'), 'utf8').split('Verified scoped example').length, 2);
+  assert(!existsSync(join(fx.work, '.nonllis/RUNTIME/close-pending.json')));
+  await stop();
+  console.log('Passed selective work, archive and journal', variant);
+}
+
+async function denied(fx, variant) {
+  const { run, rpc, close, head, stop, write } = await setup(fx, variant);
+  if (variant === 'cancel') {
+    let parent = 0;
+    let aborted;
+    fx.reply(r => {
+      if (isChild(r)) {
+        aborted = rpc.command('abort');
+        return 'BLOCKED';
+      }
+      if (++parent === 1) return judge;
+    });
+    const result = await rpc.finishPrompt(rpc.submit('prompt', { message: 'cancel review' }));
+    await aborted;
+    assert.equal(result.status, 'aborted');
+  } else {
+    if (variant === 'disabled') writeFileSync(join(fx.agent, 'nonllis-delegate.disabled'), 'nonllis delegate off\n');
+    let child = 0;
+    const review = await run(judge, request => {
+      assert.deepEqual(tools(request), ['read']);
+      if (variant === 'denied') return 'BLOCKED Incorrect scope';
+      if (variant === 'write' && !child++) return action('nonllis_task', { action: 'create', title: 'unexpected' });
+      if (variant === 'issue' && !child++) return action('report_issue', { issue: 'disallowed' });
+      return pass;
+    });
+    if (variant === 'shadow' || variant === 'disabled') assert(!review.packets.some(isChild));
+    if (variant === 'write' || variant === 'issue') assert(child);
+    if (variant === 'changed') {
+      assert.match(review.result, /nonllis:commit/);
+      write('dependency.txt', 'changed');
+    } else assert(!review.result.includes('Run eval // nonllis:commit'), review.result);
+  }
+  await run(cell('commit'));
+  await run(close);
+  assert.equal(fx.git(['rev-parse', 'HEAD']), head);
+  assert(!readdirSync(join(fx.work, '.nonllis/tasks')).some(n => n.includes('unexpected')));
+  assert(!existsSync(join(fx.work, '.nonllis/RUNTIME/close-pending.json')));
+  await stop();
+  console.log('Blocked', variant);
+}
+
+async function temporaryLine(fx) {
+  const { run, resume, close, stop } = await setup(fx, 'line');
+  assert.match((await run(judge)).result, /nonllis:commit/);
+  assert.match((await run(cell('commit'))).result, /Verified work/);
+  assert.match((await run(close)).result, /Pending close/);
+  await resume();
+  assert.match((await run(close)).result, /Pending close/);
+  assert.match((await run(cell('archive'))).result, /nonllis:seal/);
+  assert.match((await run(cell('seal'))).result, /Close-out:/);
+  assert.match((await run(close)).result, /Close-out:/);
+  assert.equal(readFileSync(join(fx.work, '.nonllis/workspace/non/journal-1.md'), 'utf8').split('Verified scoped example').length, 2);
+  await stop();
+  console.log('Passed temporary line close and replay');
+}
+
+async function transfer(fx) {
+  const { run, rpc, close, stop } = await setup(fx, 'tree');
+  assert.match((await run(judge)).result, /nonllis:commit/);
+  assert.match((await run(cell('commit'))).result, /Verified work/);
+  fx.git(['merge', '--no-ff', '-m', 'merge task', 'feat/example']);
+  await fx.turn(rpc, '/move ' + fx.work);
+  assert.match((await run(close)).result, /Pending close/);
+  assert.match((await run(cell('archive'))).result, /nonllis:seal/);
+  assert.match((await run(cell('seal'))).result, /Close-out:/);
+  await stop();
+  console.log('Passed merged worktree close');
+}
+
+if (process.argv[2] === 'close') {
+  await withFixture(temporaryLine);
+  await withFixture(transfer);
+  for (const mode of ['review', 'off']) await withFixture(fx => lifecycle(fx, mode));
+} else if (process.argv[2] === 'review') {
+  for (const mode of ['shadow', 'denied', 'changed', 'disabled', 'write', 'issue', 'cancel']) await withFixture(fx => denied(fx, mode));
+} else throw Error('Specify review or close');

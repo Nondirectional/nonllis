@@ -18,7 +18,7 @@ import { Value } from "typebox/value";
 import { Type, type TUnsafe } from "typebox";
 import { inspectTask } from "../../delegate/context.ts";
 import { capabilitySummary, coreNotice, memberPaths, recoveryWarning, type Capabilities } from "./capabilities.ts";
-import { runClose } from "./close.ts";
+import { runClose, type SelectiveClose } from "./close.ts";
 import { describeLine, runLineAction, sessionView, toolWorkspace } from "./session-line.ts";
 import type { ExecFn } from "./git.ts";
 import { runInit, type InitOptions, type ReposManifestInput } from "./init.ts";
@@ -182,6 +182,7 @@ export interface ToolContext {
   signal?: AbortSignal;
   startView?: StartView;
   capabilities?: Capabilities;
+  selectiveClose?: SelectiveClose;
 }
 
 /** 业务结果：失败时只回错误文本，由宿主统一包装成 isError。 */
@@ -284,7 +285,8 @@ async function executeBoundTool(name: string, params: Record<string, unknown>, c
         return { ok: false, error: NOT_ACTIVE_ERROR };
       }
       if (params.action === "close") {
-        return runClose(params, ctx.ws, ctx.exec, ctx.capabilities?.delegation ?? ctx.startView?.delegation, ctx.signal);
+        if (ctx.capabilities?.host === "omp" && !ctx.selectiveClose) return { ok: false, error: "Missing omp commit strategy." };
+        return runClose(params, ctx.ws, ctx.exec, ctx.capabilities?.delegation ?? ctx.startView?.delegation, ctx.signal, ctx.selectiveClose);
       }
       const result = params.action === "status" && typeof params.name === "string" && ctx.capabilities && ctx.capabilities.workflow !== "on"
         ? await inspectTask(ctx.ws, params.name, ctx.exec, availableLines)

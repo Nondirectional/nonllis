@@ -16,7 +16,14 @@ import {
 } from "./tasks.ts";
 import { isValidLineName, type Workspace } from "./workspace.ts";
 
+export interface SelectiveClose {
+  head: string;
+  branch: string;
+  preview(draft: { head: string; paths: string[]; subject: string }): string;
+}
+
 interface Plan extends CloseFiles {
+  selective?: boolean;
   request: string;
   name: string;
   line: string | null;
@@ -175,6 +182,7 @@ async function finishCommit(git: Git, root: string, plan: Plan) {
   const paths = pathList(plan);
   const current = await git("rev-parse", "HEAD");
   if (current === plan.head) {
+    if (plan.selective) throw Error("Awaiting selective close commit.");
     requireComplete(root, plan);
     if (!await alreadyStaged(git, paths)) await git("add", "-A", "--", ...paths);
     if (await git("rev-parse", "HEAD") !== plan.head) throw Error("HEAD changed before commit.");
@@ -217,6 +225,7 @@ interface Receipt {
 /** 对同一请求只写一次。恢复记录仅位于检出内的 RUNTIME，提交路径由任务和日志计划推导。 */
 export async function runClose(
   params: Record<string, unknown>, ws: Workspace, exec: ExecFn, mode: DelegateMode = "on", signal?: AbortSignal,
+  selective?: SelectiveClose,
 ): Promise<ActionResult> {
   let stage = "preflight";
   try {
@@ -241,6 +250,7 @@ export async function runClose(
       let plan = readRecord<Plan>(pending);
       const target = resolveTaskTarget(ws, name, true);
       if (!target.ok) throw Error(target.error);
+      if (plan && !!plan.selective !== !!selective) throw Error("Resume close with the original commit strategy.");
       if (plan && (plan.name !== name || plan.request !== request)) {
         throw Error(`Pending close for ${plan.name}. Resume with its original evidence first.`);
       }
@@ -261,6 +271,15 @@ export async function runClose(
       } else {
         plan = await preflight(input, ws, exec, mode, git, request);
         signal?.throwIfAborted();
+        if (selective) {
+          if (plan.head !== selective.head || plan.branch !== selective.branch ||
+              await git("symbolic-ref", "--short", "HEAD") !== plan.branch || await git("rev-parse", "HEAD") !== plan.head) {
+            throw Error("Verified close base changed.");
+          }
+          // 不支持的路径必须在移动任务前拒绝，否则恢复时同一份清单也无法提交。
+          selective.preview({ head: plan.head, paths: pathList(plan), subject: subject(plan.name) });
+          plan.selective = true;
+        }
         saveRecord(pending, { ...plan, input });
       }
       if (await git("rev-parse", "HEAD") === plan.head) {
@@ -269,6 +288,13 @@ export async function runClose(
         clearPointersForTask(root, name, plan.line);
       }
       stage = "close-out commit";
+      // omp 的草稿在宿主 eval 内提交。等待期间保留恢复记录，回执仍须核验实际 Git 对象。
+      if (selective && await git("rev-parse", "HEAD") === plan.head) {
+        requireComplete(root, plan);
+        const paths = pathList(plan);
+        if (await alreadyStaged(git, paths)) throw Error("Selective close requires unstaged close paths.");
+        return { ok: true, text: selective.preview({ head: plan.head, paths, subject: subject(plan.name) }) };
+      }
       const oid = await finishCommit(git, root, plan);
       const text = report(plan, oid);
       stage = "completion receipt";

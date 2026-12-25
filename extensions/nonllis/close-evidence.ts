@@ -106,7 +106,7 @@ export function validateCloseInput(params: Record<string, unknown>): CloseInput 
     review: { kind, outcome, ...(source ? { source } : {}), conclusion, commits } };
 }
 
-function conclusionProblem(conclusion: string): string | undefined {
+export function conclusionProblem(conclusion: string): string | undefined {
   if (!hasDetail(conclusion)) return "review.conclusion must be a substantive description, not just DONE or passed.";
   if (LAUNCH.test(conclusion) || !passed(conclusion) || /\b(?:wip|todo)\b/i.test(conclusion))
     return "review.conclusion must describe the verified scope and a passing result.";
@@ -177,7 +177,7 @@ function triggers(tier: Tier, facts: Awaited<ReturnType<typeof diffFacts>>): str
 }
 
 /** 结论与测试采用同一标准。去除标点、计数和通用状态，至少还应有被检查的对象。 */
-function hasDetail(value: string): boolean {
+export function hasDetail(value: string): boolean {
   const detail = value
     .replace(/\b(?:the|all|has|have|was|is|done|pass(?:ed)?|ok|success(?:ful)?|approved|review(?:er)?|self|check(?:ed)?|tests?|independent|no|issues?|findings|failed|failures?)\b/gi, "")
     .replace(/未发现|无(?:遗留)?问题|独立|评审|审查|复核|检查|自检|验证|校验|测试|验收|全部|已经|已|均|完成|通过|成功|启动|失败|项|个|条|次/g, "");
@@ -185,7 +185,7 @@ function hasDetail(value: string): boolean {
 }
 
 /** 同时消费通过和失败的计数。“通过 2 项 失败 0 项”中 2 属于通过，不能被下一项借用。 */
-function passed(value: string): boolean {
+export function passed(value: string): boolean {
   // “未通过 1 项”必须整体归为失败。先取正向计数再检查文本会丢失否定关系。
   const normalized = value.normalize("NFKC")
     .replace(/(?:未|没|没有|不|无法|不能|并非)(?:能|予以|全部|完全|正常|顺利|正式|确认|获得|被)*\s*通过/g, "失败")

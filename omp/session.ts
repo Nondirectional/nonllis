@@ -205,7 +205,8 @@ export async function bind(ctx: Context, exec: ExecFn, capabilities: Capabilitie
   }
   const live = identity(ctx);
   if (key !== live.key || cwd !== live.cwd || findRoot(cwd) !== root) throw new Error("Changed omp binding");
-  return { cwd, key, ws, exec, capabilities, stamp, available: view?.available ?? [] };
+  const project = JSON.stringify([location(ws.repoRoot), config, policy, ws.line, view?.selected]);
+  return { cwd, key, ws, exec, capabilities, stamp, project, taskLine: view?.active ?? null, available: view?.available ?? [] };
 }
 
 // A named handoff can target another checkout or a task outside the current line.

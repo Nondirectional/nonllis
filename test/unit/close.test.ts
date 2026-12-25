@@ -369,3 +369,29 @@ describe("nonllis_task close 写前拒绝", () => {
     expect(right.ok, right.text).toBe(true);
   });
 });
+
+it("选择性收尾拒绝在宿主核验后换到未评审的 HEAD", async () => {
+  const fx = repo();
+  const { name, oid } = await ready(fx);
+  fx.commit("chore: concurrent dependency", ["dependency.txt"]);
+  const result = await runClose({ ...params(name, oid) }, fallbackWorkspace(fx.root, "close-test"),
+    fx.exec, "review", undefined, { head: oid, branch: "main", preview: () => "unexpected" });
+  expect(result.ok ? result.text : result.error).toContain("Verified close base changed");
+  expect(existsSync(join(fx.root, ".nonllis/tasks", name))).toBe(true);
+  expect(existsSync(join(fx.root, ".nonllis/RUNTIME/close-pending.json"))).toBe(false);
+});
+
+it("选择性草稿的路径限制在保存恢复计划之前检查", async () => {
+  const fx = repo();
+  const { name } = await ready(fx);
+  const oid = fx.commit("chore: add notes", [`.nonllis/tasks/${name}/review notes.md`]);
+  const work = fx.git(["rev-parse", "HEAD^"]);
+  const result = await runClose({ ...params(name, work) }, fallbackWorkspace(fx.root, "close-test"),
+    fx.exec, "review", undefined, { head: oid, branch: "main", preview({ paths }) {
+      if (paths.some(path => path.includes(" "))) throw Error("Unsafe draft selector");
+      return "";
+    } });
+  expect(result.ok ? result.text : result.error).toContain("Unsafe draft selector");
+  expect(existsSync(join(fx.root, ".nonllis/tasks", name))).toBe(true);
+  expect(existsSync(join(fx.root, ".nonllis/RUNTIME/close-pending.json"))).toBe(false);
+});
