@@ -1901,3 +1901,19 @@ P0 至 P4 综合验收四项通过，五项子任务共 20 项验收记录齐全
 - 记录　修复无效选线值回显、初始化预检、关联工作树归属、失效偏好恢复、错误时恢复警告及工作树配置变更后复验通过。
 - 记录　dispatch: reviewer=5（合计约 5 分钟），前三轮发现问题，第四轮及补规范后的最终独立复审通过。
 - 待办　子任务 3 单独审批，继续验证 omp 原生 reviewer 身份和工具隔离，接入选择性提交及安全收尾。
+
+
+## Session 49: 接入 omp 独立评审与安全收尾
+<!-- nonllis:session 49 -->
+
+- **Date**: 2026-12-25 · **Task**: 12-25-omp-review-close · **Branch**: `main`
+- 摘要　接入 omp 原生只读独立评审、多笔选择性工作提交和可恢复的归档与日志提交。
+- 提交　`d08f7042109e633b5d6cb16738333c6807dc19a2` feat(omp): 接入独立评审与选择性收尾
+- 验证　npm test 全部 1054 项通过
+- 验证　npm run typecheck 通过，Node 20.20.2 构建通过
+- 验证　npm run test:pi 与 npm run build:codex && npm run test:codex 通过
+- 验证　node test/omp/workflow.mjs lifecycle 和 entries、node test/omp/review-close.mjs review 和 close 在 omp/19.8.14 回环 Completions 通过
+- 复核　independent review (/root/review_ids3): 独立只读复审通过，受管角色来源、只读请求、候选证据、选择性提交与中断恢复符合验收要求。
+- 记录　dispatch: worker=0 reviewer=11（含修复及全量复验约 26 分钟）。首轮及多次复审发现多提交、工作树接续、依赖变化、Git 对象、构建兼容性、收尾预检、命令拦截、临时客户线及注册 ID 问题，逐项修复复验，最终独立复审通过。
+- 记录　仅验证回环 Completions，无法核实请求隔离时保持待评审。主会话仍保留原生代码执行能力。
+- 待办　子任务 4 另行审批，验证发行安装。
