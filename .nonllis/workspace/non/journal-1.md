@@ -1884,3 +1884,20 @@ P0 至 P4 综合验收四项通过，五项子任务共 20 项验收记录齐全
 ### Status
 
 [OK] **Completed**
+
+
+## Session 48: 接入 omp Core 与任务工作流
+<!-- nonllis:session 48 -->
+
+- **Date**: 2026-12-25 · **Task**: 12-25-omp-workflow · **Branch**: `main`
+- 摘要　接入 omp Core、共享任务工具和九个工作流入口，隔离主会话指针并逐次校验工作区和设置。
+- 提交　`b9b1495d108e86b2da0bef6666d45c4cc51f1b08` feat(omp): 接入 Core 与任务工作流
+- 验证　npm test 全部 1021 项通过
+- 验证　npm run typecheck 类型检查通过
+- 验证　node test/omp/workflow.mjs lifecycle 和 entries 在 omp/19.8.14 通过
+- 验证　npm run test:pi 真实宿主回归通过
+- 验证　npm run build:codex && npm run test:codex 构建和真实 CLI 回归通过
+- 复核　independent review (/root/review_final): 独立只读复审通过，主会话绑定、客户线、工具门禁、工作树配置变更拒写、九个入口、共享兼容性与规范均符合验收要求。
+- 记录　修复无效选线值回显、初始化预检、关联工作树归属、失效偏好恢复、错误时恢复警告及工作树配置变更后复验通过。
+- 记录　dispatch: reviewer=5（合计约 5 分钟），前三轮发现问题，第四轮及补规范后的最终独立复审通过。
+- 待办　子任务 3 单独审批，继续验证 omp 原生 reviewer 身份和工具隔离，接入选择性提交及安全收尾。

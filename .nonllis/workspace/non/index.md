@@ -8,8 +8,8 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-1.md`
-- **Total Sessions**: 47
-- **Last Active**: 2026-12-24
+- **Total Sessions**: 48
+- **Last Active**: 2026-12-25
 <!-- @@@/auto:current-status -->
 
 ---
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-1.md` | ~1886 | Active |
+| `journal-1.md` | ~1903 | Active |
 <!-- @@@/auto:active-documents -->
 
 ---
@@ -29,6 +29,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 48 | 2026-12-25 | 接入 omp Core 与任务工作流 | `b9b1495d108e86b2da0bef6666d45c4cc51f1b08` | `main` |
 | 47 | 2026-12-24 | 发布 nonllis 0.3.0 到 npm | `02a1f4e3a04e3d474b4978610f5ff3674ee5a344` | `main` |
 | 46 | 2026-12-24 | nonllis 轻量化改造第二阶段路线图与验收 | `01dbec8d88daecbddd9128940e1b257bb52193b1` | `main` |
 | 45 | 2026-12-24 | P4 支持独立启用 Core、Workflow 和 Delegate | `3836faa2dac8cf688cf364c348c55639c732bf53` | `main` |
