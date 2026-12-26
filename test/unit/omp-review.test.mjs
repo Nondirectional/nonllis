@@ -12,9 +12,15 @@ describe('managed omp reviewer', () => {
     const { file } = definitions(process.cwd())[role];
     expect(file).toContain(readFileSync('agents/_shared/subagent-conduct.md', 'utf8').trim());
     expect(file).toContain('tools: [read]\nmcp: none');
+    expect(file).toContain('DONE FAIL');
+    expect(file).toContain('受管格式优先');
     expect(file).not.toContain('tools: read, bash');
     expect(verdict(run, event()).source).toBe('omp/child');
   });
+  it.each(['DONE FAIL\nincorrect scope', 'BLOCKED missing evidence', 'DONE PASS', 'DONE PASS\n   '])(
+    'requires a pass with evidence even when host and child both return %j', output => {
+      expect(() => verdict({ ...run, final: output }, event({ output }))).toThrow();
+    });
   it.each([{ agentSource: 'project' }, { agentSource: undefined }, { id: 'other' }, { aborted: true },
     { output: 'DONE PASS' }, { truncated: true }, { truncated: undefined }, { exitCode: 1 }, { error: 'error' }])(
     'does not accept a partial or unrelated result %j', partial => {

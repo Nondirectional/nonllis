@@ -1,6 +1,7 @@
 /** 构建与宿主共用的兼容入口。只在显式调用时读取包内固定章节。 */
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { roleNames } from "./models.mjs";
 
 // 唯一的入口清单。Pi 的 journal 由扩展直接注册，不能再发同名模板。
 export const core = { init: "prompt", start: "prompt", check: "skill", finish: "prompt" };
@@ -12,6 +13,23 @@ export const aliases = {
   journal: ["finish", "journal", "command"],
 };
 export const entries = [...Object.keys(core), ...Object.keys(aliases)];
+
+/** Only transform role references in packaged templates. Preserve journal
+ * fields, project rules and user input, which may name other native agents. */
+export function ompRoleNames(text) {
+  return text.replace(/`([a-z]+)`/g, (match, name) => roleNames.includes(name) ? "`nonllis_" + name + "`" : match);
+}
+
+// Both the live state and explicit omp commands must describe the same
+// commit gate. A routine self-check cannot authorize a managed commit.
+export function ompCommitRule(mode = "review") {
+  if (!["review", "on", "off"].includes(mode)) return "暂停提交与收尾，核实派发设置并重启，保留独立评审要求。";
+  const evidence = mode === "off"
+    ? "在预览中填写 self，附逐行自检通过结论。"
+    : "所有档位（包括 trivial 和未命中阈值的 normal）须用原生 task 单独派发只读 nonllis_reviewer，取得对预览补丁的独立评审通过结论。常规自检不能替代。";
+  return "omp 每笔正式工作提交都要按 /nonllis-finish 预览并选择性提交。" + evidence + "保留更严格的项目要求。";
+}
+
 export function piSource(key) {
   const kind = core[key] ?? aliases[key][2];
   if (kind === "command") return null;

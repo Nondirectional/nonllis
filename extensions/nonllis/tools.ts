@@ -290,7 +290,10 @@ async function executeBoundTool(name: string, params: Record<string, unknown>, c
       }
       const result = params.action === "status" && typeof params.name === "string" && ctx.capabilities && ctx.capabilities.workflow !== "on"
         ? await inspectTask(ctx.ws, params.name, ctx.exec, availableLines)
-        : await runTaskAction(params as unknown as TaskActionParams, ctx.ws, ctx.packageRoot, ctx.exec, ctx.startView);
+        : await runTaskAction(params as unknown as TaskActionParams, ctx.ws, ctx.packageRoot, ctx.exec, {
+          ...ctx.startView,
+          ...(ctx.capabilities && { host: ctx.capabilities.host, delegation: ctx.capabilities.delegation }),
+        });
       if (result.ok && params.action === "status" && ctx.capabilities) {
         const caps = ctx.capabilities;
         return { ok: true, text: [capabilitySummary(ctx.ws, caps), coreNotice(caps),

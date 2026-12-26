@@ -50,7 +50,12 @@ async function setup(fx, mode, options = {}) {
   await run(action('nonllis_init'));
   fx.git(['add', '.nonllis', 'AGENTS.md']);
   fx.git(['commit', '-qm', 'initial']);
-  await run(action('nonllis_task', { action: 'create', title: 'Test', slug: 'test', tier: 'large' }));
+  const created = await run(action('nonllis_task', { action: 'create', title: 'Test', slug: 'test', tier: 'large' }));
+  if (mode === 'on') {
+    const notice = system(created.packets[0]);
+    assert(!notice.includes('delegate even one lookup'));
+    assert(notice.includes('无活动任务时自行调查'));
+  }
   const dir = join(fx.work, '.nonllis/tasks');
   const name = readdirSync(dir).find(n => n.endsWith('-test'));
   const prd = join(dir, name, 'prd.md');
@@ -71,6 +76,8 @@ async function positive(fx) {
     const { packets, children, result } = await run(dispatch(key), () => ++count === 1 ?
       key === 'worker' ? action('write', { path: target, content: 'scoped' }) : action('read', { path: prd }) : done);
     assert(system(packets[0]).includes('Delegation: on.'));
+    assert(system(packets[0]).includes('`nonllis_worker` via native task'));
+    assert(system(packets[0]).includes('independent read-only `nonllis_reviewer`'));
     assert.equal(result, done);
     assert.equal(children.length, 2);
     for (const packet of children) {

@@ -46,6 +46,8 @@ import {
 } from "./tier.ts";
 import { loadReposConfig } from "./repos-config.ts";
 import { resolveWorkflow } from "./workflow.ts";
+import { ompCommitRule } from "../../delegate/skills.mjs";
+import type { Capabilities } from "./capabilities.ts";
 import type { DelegateMode } from "../../delegate/toggle.ts";
 import {
   canonicalPath,
@@ -693,6 +695,7 @@ export interface TaskActionParams {
 
 /** 来自宿主的当前设置。仅用于展示下一步，不接受模型传参。 */
 export interface StartView {
+  host?: Capabilities["host"];
   delegation?: DelegateMode;
   skillPrefix?: string;
 }
@@ -909,6 +912,19 @@ function pointerLineOf(ws: Workspace, task: TaskJson, dir: string): string | nul
   return taskDirectoryLine(ws, dir) ?? task.line ?? null;
 }
 
+/** 启动和交付可能在同一轮。阈值取自安装包的状态块，避免等到下一轮才看到必审条件。 */
+function startReviewRule(block: string, tier: Tier, host: Capabilities["host"], solo: boolean): string {
+  const check = "Run full checks and review every diff line and new file.";
+  if (solo || tier === "trivial") return (tier === "large" ? "Verify each ≤45-minute Plan slice. " : "") + check;
+  const line = block.split("\n").find(s => s.startsWith("- `" + tier + "`"));
+  if (!line) return "[nonllis-warning] Check the workflow for required review before proceeding.";
+  const role = host === "omp" ? "nonllis_reviewer" : host === "codex" ? "acp_reviewer" : "reviewer";
+  const condition = tier === "normal" ? "任一条件即必审，哪怕只改一行。只运行已有测试也属于无新增覆盖。仅未触发时逐行自检。" : "";
+  const output = host === "omp" ? "" : "无指定格式时，要求评审者首行仅写 DONE PASS 或 DONE FAIL，另起行列证据。无法验证写 BLOCKED。";
+  return line.replace("`reviewer`", "`" + role + "`") + "\n" + condition +
+    "全量验证。必审时即使暂缓提交也要在交付前新开只读上下文，等待独立评审并核实结论。修正后复验复审。" + output;
+}
+
 /** 当前轮还可能持有启动前的状态。先核对工作流覆盖，再按宿主给出可调用的技能名。 */
 function startNextLine(
   dir: string,
@@ -917,28 +933,31 @@ function startNextLine(
   packageRoot: string,
   view: StartView,
 ): string {
-  const { delegation = "on", skillPrefix = "" } = view;
+  const { delegation = "on", skillPrefix = "", host = "pi" } = view;
   const mode = tier === undefined ? "Default normal. " : "";
   const next = `Next: ${mode}Read ${join(dir, "prd.md")}`;
   const defer = "If asked to defer commit or archive, do not commit, archive or call nonllis_journal.";
   if (typeof delegation === "object") {
     return `${next}. [nonllis-warning] Resolve the delegation settings first. Keep required reviews pending. ${defer}`;
   }
+  const commit = host === "omp" ? " " + ompCommitRule(delegation) : "";
   try {
     const workflow = resolveWorkflow(ws.checkoutRoot, packageRoot, ["in_progress"], delegation === "off");
     const local = join(ws.checkoutRoot, ".nonllis", "workflow.local.md");
     const files = workflow.local === null ? workflow.file : `${workflow.file} and ${local}`;
-    if (!workflow.blocks.get("in_progress")?.trim()) {
+    const block = workflow.blocks.get("in_progress");
+    if (!block?.trim()) {
       return `${next} and follow the project workflow in ${files}. [nonllis-warning] Resolve the missing in_progress block first. Do not bypass its approval gates. ${defer}`;
     }
     if (workflow.source === "project" || workflow.local !== null) {
-      return `${next} and follow the project workflow in ${files} before implementation. Do not bypass its approval gates. ${defer}`;
+      return `${next} and follow the project workflow in ${files} before implementation. Do not bypass its approval gates.${commit} ${defer}`;
     }
+    const review = startReviewRule(block, tier ?? "normal", host, delegation === "off");
+    return `${next} per ${skillPrefix}nonllis-check prepare. Verify after edits.\n${review}${commit} ${defer}`;
   } catch {
     // 指针已在磁盘上。保留 start 的真实结果，读不到规则时不授权继续实施。
     return `${next}. [nonllis-warning] Cannot read workflow. Resolve before implementation. ${defer}`;
   }
-  return `${next} per ${skillPrefix}nonllis-check prepare. Verify after edits. ${defer}`;
 }
 
 /**

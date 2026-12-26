@@ -5,8 +5,10 @@ import { fallbackWorkspace } from "../../extensions/nonllis/workspace.ts";
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { isolatedOmpHome } from "../fixtures/omp.ts";
 
 it("uses the entire main session ID and never borrows the legacy mirror", () => {
+  isolatedOmpHome();
   const cwd = mkdtempSync(join(tmpdir(), "omp-session-"));
   try {
     const key = (id: string, kind = "main") => identity({ cwd, agent: { kind }, sessionManager: { getSessionId: () => id } }).key;
@@ -29,6 +31,21 @@ it("uses the entire main session ID and never borrows the legacy mirror", () => 
   } finally { rmSync(cwd, { recursive: true }); }
 });
 
+it("an existing receipt for a different profile still blocks self-review", () => {
+  const home = isolatedOmpHome();
+  const agent = join(home, ".omp", "agent");
+  const plugins = join(home, ".omp", "plugins");
+  mkdirSync(agent, { recursive: true });
+  mkdirSync(plugins);
+  writeFileSync(join(agent, "nonllis-omp-delegate.disabled"), "nonllis delegate off\n");
+  const env = { PI_CODING_AGENT_DIR: agent };
+  expect(settings(agent, env).delegation).toBe("off");
+  writeFileSync(join(plugins, "nonllis-managed.json"), JSON.stringify({
+    profile: "other", agent, dest: join(plugins, "nonllis-managed"),
+  }));
+  expect(settings(agent, env).delegation).toMatchObject({ warning: expect.stringContaining("Unexpected omp profile") });
+});
+
 it("passes per-call cwd, deadline, cancellation and exit status", async () => {
   const signal = new AbortController().signal;
   const exec = executor({ async exec(_cmd, _args, opts) {
@@ -44,6 +61,7 @@ it("failed Git queries never redirect a linked checkout's session pointer", asyn
   const { existsSync } = await import("node:fs");
   const root = mkdtempSync(join(tmpdir(), "omp-worktrees-"));
   const cwd = join(root, "linked");
+  isolatedOmpHome();
   const main = join(root, "main");
   try {
     mkdirSync(join(main, ".nonllis"), { recursive: true });

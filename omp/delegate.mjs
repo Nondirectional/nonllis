@@ -8,8 +8,8 @@ import { git, paths as draftPaths } from './draft.mjs';
 import { dispatchPolicy, roleGuidelines } from '../delegate/guidance.ts';
 
 export const guidance = [
-  'Delegation: on.', ...roleGuidelines('nonllis_'), dispatchPolicy,
-  '用原生 task 单项派发，等待结果。reviewer 只按 /nonllis-finish 派发。其余角色的 task 写目标，solutionSpace 填 JSON 字符串，含 acceptance 验收说明和 read 绝对文件名数组。仅获批 worker 加 approvedTask 当前任务目录名和 write 绝对文件名数组。只给必要文件，主会话负责验证和检查 diff。模型遵循项目和宿主配置。',
+  'Delegation: on. 以下分工只适用于本检出内的规划或实施任务，无活动任务时自行调查。', ...roleGuidelines('nonllis_'), dispatchPolicy,
+  '用原生 task 单项派发，等待结果。nonllis_reviewer 只按 /nonllis-finish 派发。其余角色的 task 写目标，solutionSpace 填 JSON 字符串，含 acceptance 验收说明和 read 绝对文件名数组。仅获批 nonllis_worker 加 approvedTask 当前任务目录名和 write 绝对文件名数组。只给必要文件，主会话负责验证和检查 diff。模型遵循项目和宿主配置。',
 ].join('\n');
 
 // omp advertises every installed agent in the task description, even when

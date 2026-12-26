@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { roleNames } from '../delegate/models.mjs';
 
-const protocol = '仅在验收通过时输出 DONE PASS，换行后写明确通过的结论与核验依据。否则输出 BLOCKED 和原因。';
+const protocol = '本宿主受管格式优先。仅在验收通过时首行输出 DONE PASS，换行后写明确通过的结论与核验依据。否则输出 BLOCKED 和原因。';
 
 // Emit native resources and the expected definitions from the same build input.
 // Keep raw templates out of the host's agent discovery directory.

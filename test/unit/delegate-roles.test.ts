@@ -112,6 +112,13 @@ it("Pi 与 Codex 从同一文件生成相同角色正文，各自保留交付规
     const encoded = body.trim().split("\n").map(line => JSON.stringify(line).slice(1, -1)).join("\n");
     expect(toml).toContain(encoded);
     expect(role.systemPrompt).toContain(body.trim());
+    if (role.name === "reviewer") {
+      for (const prompt of [role.systemPrompt, toml]) {
+        expect(prompt).toContain("DONE PASS");
+        expect(prompt).toContain("DONE FAIL");
+        expect(prompt).toContain("无法验证");
+      }
+    }
     for (const prompt of [toml, role.systemPrompt]) expect(prompt).toContain("禁止再派发");
     expect(toml).not.toContain("acp_delegate_wait");
   }

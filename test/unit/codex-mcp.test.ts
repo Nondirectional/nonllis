@@ -608,6 +608,9 @@ it("start 同轮 Next 提示按宿主映射技能名，项目覆盖与自定义�
   expect(first).toContain(`Read ${join(taskDir, "prd.md")} per $nonllis:nonllis-check prepare. Verify after edits.`);
   expect(first).toContain("If asked to defer commit or archive, do not commit, archive or call nonllis_journal.");
   expect(first).not.toContain("per nonllis-check prepare");
+  expect(first).toContain("independent read-only `acp_reviewer`");
+  expect(first).toContain("no added test coverage");
+  expect(first).toContain("即使暂缓提交");
 
   const again = await call("task", { action: "start", name });
   expect(again).toContain(`Read ${join(taskDir, "prd.md")} per $nonllis:nonllis-check prepare. Verify after edits.`);

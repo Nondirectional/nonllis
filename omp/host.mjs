@@ -155,7 +155,7 @@ export function install(api, home, env = process.env, native) {
         const startup = await renderStartup(ws, exec, packageRoot, caps);
         const state = await renderState(ws, exec, packageRoot, { capabilities: caps });
         text = ['Current omp nonllis state. Supersedes prior snapshots.', startup, state,
-          text || (caps.delegation === 'on' ? guidance : modeNotice(caps.delegation)), caps.workflow === 'on' ? pending : ''].filter(Boolean).join('\n');
+          text || (caps.delegation === 'on' ? guidance : modeNotice(caps.delegation, 'nonllis_reviewer')), caps.workflow === 'on' ? pending : ''].filter(Boolean).join('\n');
       }
       if (ws) binding.models = projectModels(binding);
       turn = binding;

@@ -118,6 +118,10 @@ if (process.argv[2] === 'entries') await withFixture(async fx => {
     const [packet] = await fx.turn(rpc, '/nonllis-' + key + ' uniqueXYZ');
     const message = JSON.stringify(packet.messages.at(-1));
     assert(message.includes(expected) && message.includes('uniqueXYZ'), key);
+    if (['check', 'update-spec', 'start', 'finish'].includes(key)) {
+      assert(message.includes('每笔正式工作提交') && message.includes('nonllis_reviewer'), key);
+      assert(!message.includes('填写 self'), key);
+    }
     assert(!/acp_delegate|\$nonllis:|\$ARGUMENTS/.test(message));
     assert(system(packet).includes('PROJECT_RULE'));
   }
@@ -142,6 +146,7 @@ async function trees(fx) {
   const [, start] = await fx.turn(rpc, 'approved', steps(action('nonllis_task', { action: 'start', name })));
   assert(JSON.stringify(start.messages.at(-1)).includes('/nonllis-finish'));
   assert(JSON.stringify(start.messages.at(-1)).includes('selective eval commits'));
+  assert(JSON.stringify(start.messages.at(-1)).includes('每笔正式工作提交'));
   assert(contains(start, 'Started ' + name), JSON.stringify(start.messages.at(-1)));
   const sessions = join(root, 'RUNTIME/sessions');
   const pointer = join(sessions, readdirSync(sessions)[0]);

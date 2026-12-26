@@ -41,6 +41,7 @@ nonllis delegate status omp
 
 - 重启后，在已有项目中用 `/nonllis-status` 查任务，核对原 PRD 和批准范围，再用 `/nonllis-start <任务目录名>` 接续。返回 Pi 或 Codex 也要按名接续，无需重新 init。新项目用 `/nonllis-init`。
 - 默认 Workflow 开启，派发为 review。用 `/nonllis-finish` 预览、评审和选择性提交。实测使用回环 OpenAI Completions。角色被遮蔽、请求隔离或评审来源无法核实时，停止提交和收尾，运行 `nonllis doctor omp`，检查项目同名角色和宿主设置，修复后重新验证和评审。
+- `/nonllis-check verify` 按档位做常规验证。omp 的 `review` 和 `on` 对每笔正式工作提交都要求预览并由 `nonllis_reviewer` 独立评审，包括 `trivial` 和未命中常规评审阈值的 `normal`。仅明确 `off` 时在预览中提供 `self` 逐行自检结论。项目要求更严格时也要满足。
 - `nonllis workflow off omp` 只保留 Core 查询，`nonllis workflow on omp` 恢复。仅用户明确选择 `nonllis delegate off omp` 时改为逐行自检，`nonllis delegate review omp` 恢复。修改后重启。原生 task 及其他角色保留。
 - 显式运行 `nonllis delegate on omp` 并重启后，在活动任务检出根用原生 `task`，一次派发一个角色并等待结果。调研、规划、比选分别使用 `nonllis_researcher`、`nonllis_planner`、`nonllis_oracle`。在 `task` 字段写目标，`solutionSpace` 传 JSON 字符串，例如 `{"read":["/repo/src/a.ts"],"acceptance":"列出调用链"}`。工具只能读取交接清单和任务材料。
 - 实施阶段用 `nonllis_worker` 时，主会话核对用户授权并补上 `approvedTask`（任务目录名）和 `write`（可写文件的绝对路径数组）。只开放 read 和 write，目录须已存在。可写路径须能用于当前检出的选择性提交，不能含空格、被 Git 忽略或属于其他独立仓。独立成员仓可按清单只读调研。受管角色绑定当前检出，不支持另传 `isolated: true` 或自定义工具集，遇到这些请求会拒绝派发。主会话检查实际差异并执行验证，预览提交时用 `grep` 明确选择 worker 的行。独立评审仍由 `/nonllis-finish` 绑定候选补丁。
@@ -88,7 +89,7 @@ nonllis delegate status codex
 nonllis delegate on
 ```
 
-`review` 与 `on` 保留相同门槛。免任务小改与 `trivial` 自检。`normal` 跨层、触及不变量、新增公共接口或工具签名、变更超过 300 行或没有新增测试覆盖时须独立评审。`large` 始终必审。缺失、失败或过期的必需评审会阻止提交和收尾。修正后须复验、复审。临时额度不足不会自动切换模式。
+Pi 和 Codex 的 `review` 与 `on` 保留相同门槛。免任务小改与 `trivial` 自检。`normal` 跨层、触及不变量、新增公共接口或工具签名、变更超过 300 行或没有新增测试覆盖时须独立评审。`large` 始终必审。内置流程在启动回执中就提示当前档位的验证要求。暂缓提交时仍须在交付前完成必需评审。缺失、失败或过期的必需评审会阻止提交和收尾。修正后须复验、复审。临时额度不足不会自动切换模式。
 
 Pi 在 `review` 下只接受受管的只读 reviewer，在 `off` 下关闭派发工具、通知和 Fleet。Codex 通过受管技能与提示引导原生角色，宿主自身的权限和显式指令仍生效。项目规则、审批要求和模型偏好保留。
 
@@ -159,6 +160,8 @@ nonllis submodel pi reset worker
 Pi 把调度规则加入主会话系统提示和工具指引。Codex 在已初始化项目的会话启动、恢复和压缩后通过 Hook 提供规则，在会话内首次调用 `nonllis_init` 初始化项目时，工具结果会补充指引。若从外部终端初始化，重开或恢复会话即可加载完整指引。未初始化目录仍可显式使用 `$acp-delegate`。
 
 主会话收到 `DONE` 后核对证据，收到 `PARTIAL` 后补齐缺口，遇到 `BLOCKED` 时核实阻塞，遇到 `NEEDS_DECISION` 时处理取舍。评审员完成检查后仍可判定验收不通过。
+
+Pi 和 Codex 的评审员默认首行用 `DONE PASS` 或 `DONE FAIL` 单独给出完成度和验收结论，后续列证据。缺关键证据时用 `BLOCKED 无法验证`。omp 受管评审只接受与任务、预览和宿主回执一致的 `DONE PASS` 以及核验依据。只有状态词或缺少独立身份与范围证据时，必需评审仍待完成。
 
 在 Codex 对话中可输入以下内容。
 

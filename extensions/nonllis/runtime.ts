@@ -30,6 +30,7 @@ import { loadReposConfig } from "./repos-config.ts";
 import { collectChangedFiles, loadSpecMetas, routeSpecs, type CodeRootInput } from "./spec-routing.ts";
 import { sessionView } from "./session-line.ts";
 import { resolveWorkflow } from "./workflow.ts";
+import { ompCommitRule, ompRoleNames } from "../../delegate/skills.mjs";
 import type { Workspace } from "./workspace.ts";
 
 /** 每轮关心的 workflow 状态块集合。 */
@@ -150,6 +151,17 @@ export async function renderState(
       workflow.blocks.set(status, body.replace(/ On only: .*$/gm, ""));
     }
   }
+  const managed = !coreOnly && options.capabilities?.host === "omp";
+  // omp 的原生 task 和正式提交预览比通用工作流更严格。保留项目正文与追加项。
+  if (managed && workflow.source === "package" && !solo) {
+    for (const [status, body] of workflow.blocks) {
+      // omp 受管派发必须绑定当前检出的活动任务，不能在空闲阶段建议调研员。
+      const active = status === "no_task" ? body.replace(/ On only: .*$/gm, "") : body;
+      workflow.blocks.set(status, ompRoleNames(active)
+        .replaceAll("via acp_delegate", "via native task")
+        .replace("no design or independent review.", "no design. Self-check for routine validation only."));
+    }
+  }
   // 异常时暂停派发，但不能借用明确关闭时的自检授权。
   if (typeof delegation === "object" && workflow.source === "package") {
     const blocked = workflow.blocks.get("review_pending");
@@ -177,6 +189,7 @@ export async function renderState(
   const unchanged = before && "task" in before && before.dir === current?.dir &&
     before.worktreePath === current.worktreePath && before.line === current.line;
   const state = buildStateSection({ ws, workflow, coreOnly, ...(unchanged ? extras : {}), taskPaths });
+  if (managed && current?.task.status === "in_progress") return state.trimEnd() + "\n" + ompCommitRule(delegation) + "\n";
   if (!coreOnly) return state;
   return [recoveryWarning(ws), state].filter(Boolean).join("\n");
 }

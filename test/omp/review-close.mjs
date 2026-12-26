@@ -1,5 +1,6 @@
 import '../../omp/build.mjs';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { rmSync, watch, unlinkSync, chmodSync, mkdirSync, writeFileSync, readFileSync, readdirSync, existsSync, copyFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -27,6 +28,7 @@ async function setup(fx, variant) {
     copyFileSync(path, join(fx.work, '.omp/agents', role + '.md'));
   }
   if (variant === 'off') writeFileSync(join(fx.agent, 'nonllis-omp-delegate.disabled'), 'nonllis delegate off\n');
+  if (variant === 'normal-on') writeFileSync(join(fx.agent, 'nonllis-omp-delegate.enabled'), 'nonllis delegate on\n');
   let rpc = await open(fx);
   const run = async (step, child = () => pass) => {
     let n = 0;
@@ -62,13 +64,17 @@ async function setup(fx, variant) {
   if (variant !== 'tree') write('user.txt', 'staged\n');
   fx.git(['add', 'user.txt']);
   const staged = fx.git(['diff', '--cached']);
-  await run(action('nonllis_task', { action: 'create', title: 'Example', slug: 'example', tier: 'large', ...(line ? { line: 'hy' } : {}) }));
+  const tier = variant === 'normal-on' ? 'normal' : variant === 'trivial-review' ? 'trivial' : 'large';
+  await run(action('nonllis_task', { action: 'create', title: 'Example', slug: 'example', tier, ...(line ? { line: 'hy' } : {}) }));
   const tasks = line ? '.nonllis/tasks/lines/hy' : '.nonllis/tasks';
   const name = readdirSync(join(fx.work, tasks)).find(n => n.endsWith('-example'));
   const dir = tasks + '/' + name;
   write(dir + '/prd.md', '# Example\n## Goal\nTest\n## Requirements\n- Scope\n## Acceptance Criteria\n- [ ] evidence\n');
   const started = await run(action('nonllis_task', { action: 'start', name }));
   assert.match(started.result, /Started/);
+  assert.match(started.result, new RegExp('Tier: ' + tier));
+  assert.match(started.result, /每笔正式工作提交/);
+  assert.match(started.result, variant === 'off' ? /填写 self/ : /只读 nonllis_reviewer/);
   if (variant === 'handoff') {
     for (const host of ['pi', 'codex']) {
       await rpc.close();
@@ -94,11 +100,37 @@ async function setup(fx, variant) {
     spec.files.push({ path: 'removed/last.txt' });
   }
   if (variant === 'off') spec.self = '逐行核对候选补丁与测试通过';
+  if (variant === 'normal-on') {
+    // Same layer, added coverage and no API or invariant changes.
+    write('mixed.test.js', "require('node:assert').match(require('node:fs').readFileSync('mixed.txt','utf8'), /^owned=new$/m);\n");
+    execFileSync(process.execPath, ['--test', 'mixed.test.js'], { cwd: root });
+    spec.files.push({ path: 'mixed.test.js' });
+    spec.tests = ['node --test mixed.test.js passed'];
+  }
+  if (tier !== 'large') {
+    // A routine verify can be self-checked. The host must still reject self
+    // evidence for a formal commit, even on a trivial task.
+    const [check] = await fx.turn(rpc, '/nonllis-check verify');
+    const message = JSON.stringify(check.messages.at(-1));
+    assert(message.includes('每笔正式工作提交') && message.includes('nonllis_reviewer'));
+    assert(!message.includes('填写 self'));
+    assert.match((await run(cell('preview ' + JSON.stringify({ ...spec, self: '逐行自检通过' })))).result, /Invalid self review/);
+    assert.match((await run(action('bash', { command: 'git commit -m bypass -- mixed.txt' }))).result, /verified nonllis selective commit flow/);
+    assert.equal(fx.git(['rev-parse', 'HEAD']), head);
+    assert.equal(fx.git(['diff', '--cached']), staged);
+  }
   const preview = cell('preview ' + JSON.stringify(spec));
-  const close = action('nonllis_task', { action: 'close', name, tests, summary: 'Verified scoped example' });
+  const close = action('nonllis_task', { action: 'close', name, tests: spec.tests, summary: 'Verified scoped example' });
   const patch = await run(preview);
   assert.match(patch.result, /owned=new/);
   assert(!patch.result.includes('operator=new'));
+  if (tier !== 'large') {
+    if (tier === 'normal') assert.match(patch.result, /mixed\.test\.js/);
+    assert.match((await run(cell('commit'))).result, /Review or preview pending/);
+    assert.equal(fx.git(['rev-parse', 'HEAD']), head);
+    assert.equal(fx.git(['diff', '--cached']), staged);
+    assert.match((await run(preview)).result, /owned=new/);
+  }
   return { run, close, preview, rpc, name, head, staged, base, write,
     async resume() {
       const { sessionFile } = await rpc.command('get_state');
@@ -211,12 +243,13 @@ async function denied(fx, variant) {
     let child = 0;
     const review = await run(judge, request => {
       assert.deepEqual(tools(request), ['read']);
-      if (variant === 'denied') return 'BLOCKED Incorrect scope';
+      if (['denied', 'trivial-review', 'normal-on'].includes(variant)) return 'BLOCKED Incorrect scope';
       if (variant === 'write' && !child++) return action('nonllis_task', { action: 'create', title: 'unexpected' });
       if (variant === 'issue' && !child++) return action('report_issue', { issue: 'disallowed' });
       return pass;
     });
     if (variant === 'shadow' || variant === 'disabled') assert(!review.packets.some(isChild));
+    if (variant === 'trivial-review' || variant === 'normal-on') assert(review.packets.some(isChild));
     if (variant === 'write' || variant === 'issue') assert(child);
     if (variant === 'changed') {
       assert.match(review.result, /nonllis:commit/);
@@ -266,5 +299,7 @@ else if (process.argv[2] === 'close') {
   await withFixture(transfer);
   for (const mode of ['review', 'off']) await withFixture(fx => lifecycle(fx, mode));
 } else if (process.argv[2] === 'review') {
-  for (const mode of ['shadow', 'denied', 'changed', 'disabled', 'write', 'issue', 'cancel']) await withFixture(fx => denied(fx, mode));
+  for (const mode of ['shadow', 'denied', 'changed', 'disabled', 'write', 'issue', 'cancel', 'trivial-review', 'normal-on']) {
+    await withFixture(fx => denied(fx, mode));
+  }
 } else throw Error('Specify review or close');

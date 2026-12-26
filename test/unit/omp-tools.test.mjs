@@ -3,8 +3,10 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync, readdirSync, symlinkSync
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { install } from '../../omp/host.mjs';
+import { isolatedOmpHome } from '../fixtures/omp.ts';
 
 function fixture() {
+  isolatedOmpHome();
   const agent = mkdtempSync(join(tmpdir(), 'nonllis-omp-'));
   const cwd = join(agent, 'project');
   mkdirSync(cwd);

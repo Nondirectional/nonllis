@@ -6,6 +6,7 @@
  */
 
 import { afterEach, describe, expect, it } from "vitest";
+import { isolatedOmpHome } from "../fixtures/omp.ts";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -290,6 +291,7 @@ describe.skipIf(spawnSync("git", ["--version"]).status !== 0)("nonllis_journal �
   }
 
   it("omp session_start → journal 查询实际成员仓", async () => {
+    isolatedOmpHome();
     const tmp = mkdtempSync(join(tmpdir(), "nonllis-omp-journal-"));
     cleanedDirs.push(tmp);
     const fx = makePolyrepo(tmp);

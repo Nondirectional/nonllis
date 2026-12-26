@@ -2579,6 +2579,48 @@ describe("start 的下一步提示服从项目工作流", () => {
     return { root, packageRoot, name };
   }
 
+  it.each(["trivial", "normal", "large"] as const)("同轮启动 %s 只展示命中档位，并区分正式提交和暂缓", async tier => {
+    const { root, packageRoot, name } = await task();
+    const prd = join(root, ".nonllis/tasks", name, "prd.md");
+    writeFileSync(prd, "Tier: " + tier + "\n" + readFileSync(prd, "utf8"));
+    for (const file of ["workflow.md", "workflow-solo.md"]) {
+      writeFileSync(join(packageRoot, file), readFileSync(resolve(file)));
+    }
+    for (const host of ["pi", "codex", "omp"] as const) {
+      for (const delegation of ["review", "on", "off", { warning: "invalid" }] as const) {
+        const result = await runTaskActionRaw({ action: "start", name }, wsFor(root), packageRoot, notGitExec, { host, delegation });
+        if (!result.ok) throw Error(result.error);
+        const { text } = result;
+        expect(text).toContain("defer commit or archive");
+        if (typeof delegation === "object") {
+          expect(text).toContain("Keep required reviews pending");
+          expect(text).not.toMatch(/DONE PASS|self|self-check/i);
+          continue;
+        }
+        if (host === "omp") expect(text).toContain("选择性提交");
+        if (delegation === "off" || tier === "trivial") {
+          expect(text).toContain("every diff line");
+          expect(text).not.toMatch(/DONE PASS|Always require independent|no added test coverage/);
+        } else {
+          expect(text.includes("no added test coverage")).toBe(tier === "normal");
+          expect(text.includes("Always require independent")).toBe(tier === "large");
+          expect(text.includes("只运行已有测试")).toBe(tier === "normal");
+          expect(text.includes("仅未触发时")).toBe(tier === "normal");
+          expect(text).toContain("即使暂缓提交");
+          expect(text).toContain("等待独立评审");
+          expect(text).toContain(host === "pi" ? "`reviewer`" : host === "codex" ? "`acp_reviewer`" : "`nonllis_reviewer`");
+          if (host !== "omp") {
+            expect(text).toContain("DONE PASS");
+            expect(text).toContain("DONE FAIL");
+            expect(text).toContain("BLOCKED");
+          }
+        }
+        if (delegation === "off") expect(text).not.toMatch(/reviewer|独立评审/);
+        else if (host === "omp") expect(text).toContain("只读 nonllis_reviewer");
+      }
+    }
+  });
+
   it.each(["override", "local", "both", "missing", "empty"])("%s 下启动、重复与收养均保留审批和暂缓收尾要求", async (kind) => {
     const { root, packageRoot, name } = await task();
     const project = join(root, ".nonllis/workflow.md");
@@ -2599,7 +2641,7 @@ describe("start 的下一步提示服从项目工作流", () => {
       if (kind === "missing" || kind === "empty") expect(text).toContain("[nonllis-warning] Resolve the missing in_progress");
       expect(text).toContain("Do not bypass its approval gates");
       expect(text).toContain("defer commit or archive");
-      expect(text).not.toMatch(/nonllis-check/);
+      expect(text).not.toMatch(/nonllis-check|DONE PASS|no added test coverage/);
     }
   });
 
