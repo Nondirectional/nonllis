@@ -26,6 +26,7 @@ export function comparisonHash(config, judgeAnswer) {
     judge: judgeAnswer.toString(),
     // Exclude the early v5 collector that lacked replay and output-order guards.
     closeCollector: 2,
+    usageCollector: 2,
     protocol,
   }).slice(0, 16);
 }
@@ -44,7 +45,7 @@ function fields(input, allowed) {
 }
 
 export function validateConfig(input) {
-  const { kind, model, prices, seed, rounds, timeout, limit, endpointHash, effort } = fields(input, [
+  const { kind, model, prices, seed, rounds, timeout, limit, endpointHash, effort, parallel = 1 } = fields(input, [
     'kind',
     'model',
     'prices',
@@ -54,6 +55,7 @@ export function validateConfig(input) {
     'limit',
     'endpointHash',
     'effort',
+    'parallel',
   ]);
   if (kind !== 'live' && kind !== 'offline') throw Error('Select --offline or --live');
   if (typeof model !== 'string' || !/^[a-z0-9][a-z0-9._:/-]{0,199}$/i.test(model))
@@ -64,6 +66,7 @@ export function validateConfig(input) {
     throw Error('Invalid endpoint hash');
   for (const n of [seed, rounds, timeout, limit])
     if (!Number.isSafeInteger(n) || n < 1 || n > 2147483647) throw Error('Bad numeric option');
+  if (!Number.isInteger(parallel) || parallel < 1 || parallel > 16) throw Error('Invalid parallelism');
   let rates;
   if (prices !== undefined) {
     rates = fields(prices, ['version', 'input', 'cached', 'output']);
@@ -76,7 +79,7 @@ export function validateConfig(input) {
     )
       throw Error('Invalid price table');
   }
-  return { kind, model, prices: rates, seed, rounds, timeout, limit, endpointHash, effort };
+  return { kind, model, prices: rates, seed, rounds, timeout, limit, endpointHash, effort, parallel };
 }
 
 export function plan(blocks, options) {

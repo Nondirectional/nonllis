@@ -322,3 +322,156 @@ test('route labels distinguish name, echo, unknown, redaction and stream conflic
   assert.equal(u.estimatedUsd, null);
   assert.equal(u.total, 48);
 });
+
+test('batch spending includes failures and interrupted known costs without pricing the unknown', async () => {
+  const { spending } = await import('../meter.mjs');
+  const usage = meter([resp('x', { input_tokens: 100, output_tokens: 5, input_tokens_details: { cached_tokens: 0 } }),
+    chat('y', null)], { prices: PRICES });
+  const budget = spending([
+    { status: 'interrupted', usage },
+    { status: 'timeout', usage: meter([chat('z', { prompt_tokens: 6, completion_tokens: 2 })]) },
+    { status: 'fail', usage: meter([chat('f', { prompt_tokens: 7, completion_tokens: 9 })]) },
+    { status: 'error' },
+  ]);
+  assert.equal(budget.attempts, 4);
+  assert.equal(budget.known.total, 129);
+  assert.equal(budget.known.requests, 4);
+  assert.equal(budget.known.estimatedUsd, 240 / 1e6);
+  assert.equal(budget.known.actualUsd, null);
+  assert.deepEqual(budget.missing, { requests: 1, total: 2, actualUsd: 4, estimatedUsd: 4 });
+  assert.equal(spending([]).known.actualUsd, null);
+});
+
+test('usage fragments preserve earlier counters and only price known components', async () => {
+  const { spending } = await import('../meter.mjs');
+  const usage = meter([resp('partial', { output_tokens: 50 })], { prices: PRICES });
+  assert.equal(usage.estimatedUsd, null);
+  const { known, missing } = spending([{ usage }]);
+  assert.equal(known.estimatedUsd, 400 / 1e6);
+  assert.equal(missing.estimatedUsd, 1);
+  const merged = meter([resp('a', { input_tokens: 100, input_tokens_details: { cached_tokens: 10 }, output_tokens: 1 }),
+    resp('a', { output_tokens: 50 }), resp('a', { unrelated: 'PRIVATE' })], { prices: PRICES });
+  assert.equal(merged.total, 150);
+  assert.equal(merged.requests, 1);
+  assert.equal(merged.estimatedUsd, 585 / 1e6);
+  assert(!JSON.stringify(merged).includes('PRIVATE'));
+});
+
+test('unallocated stream totals count once per request without inventing input or output prices', async () => {
+  const { spending } = await import('../meter.mjs');
+  const rows = [
+    { ...chat('a', { total_tokens: 11 }), partial: true },
+    { ...resp('b', { input_tokens: 8, total_tokens: 11 }), partial: true },
+    resp('c', { output_tokens: 5 }), resp('d', { input_tokens: 10, output_tokens: 2, total_tokens: 12 }),
+  ];
+  const usage = meter(rows, { prices: { version: 'v', input: 2, output: 8 } });
+  assert.equal(usage.total, null);
+  assert.equal(usage.known.total, 39);
+  assert.equal(usage.known.input, 18);
+  assert.equal(usage.known.output, 7);
+  const summary = spending([{ usage }]);
+  assert.equal(summary.known.total, 39);
+  assert.equal(summary.missing.total, 1);
+  assert.equal(summary.missing.estimatedUsd, 1);
+  assert(Math.abs(summary.known.estimatedUsd - 92 / 1e6) < 1e-12);
+  const subsequent = meter([resp('x', { input_tokens: 8, output_tokens: 2, total_tokens: 10 }),
+    resp('x', { output_tokens: 3 })]);
+  assert.equal(subsequent.total, 11);
+  const conflict = meter([chat('c', { prompt_tokens: 8, completion_tokens: 3, total_tokens: 4 })]);
+  assert.equal(conflict.complete, false);
+  assert.equal(conflict.known.total, 11);
+});
+
+test('a later cumulative total can outgrow earlier components, including incomplete historical rows', async () => {
+  const { spending } = await import('../meter.mjs');
+  for (const api of ['chat', 'responses']) {
+    const first = api === 'chat' ? chat('x', { prompt_tokens: 8, completion_tokens: 2, total_tokens: 10 }) :
+      resp('x', { input_tokens: 8, output_tokens: 2, total_tokens: 10 });
+    const second = { id: 'x', api, role: 'main', usage: { total_tokens: 20 }, partial: true };
+    const usage = meter([first, second], { prices: { version: 'test', input: 2, output: 8 } });
+    assert.equal(usage.complete, false);
+    assert.equal(usage.known.total, 20);
+    assert.equal(usage.knownEstimatedUsd, 32 / 1e6);
+    const summary = spending([{ usage }, { usage: { complete: false, input: 50, output: 30, total: 80 } },
+      { usage: { input: 50, output: 30 } }, { usage: { complete: false, output: 20 } }]);
+    assert.equal(summary.known.total, 200);
+    assert.equal(summary.missing.total, 4);
+  }
+});
+
+test('malformed work and legacy incomplete estimates contribute only known costs', async () => {
+  const { spending } = await import('../meter.mjs');
+  const prices = { version: 'v', input: 2, output: 8 };
+  const usage = meter([chat('a', { prompt_tokens: 8, completion_tokens: 2 }), null], { prices });
+  assert.equal(usage.complete, false);
+  assert.equal(usage.total, null);
+  assert.equal(usage.known.total, 10);
+  assert.equal(usage.estimatedUsd, null);
+  assert.equal(usage.knownEstimatedUsd, 32 / 1e6);
+  const budget = spending([{ usage },
+    { usage: { total: 10, requests: 1, complete: false, estimatedUsd: 32 / 1e6 } }]);
+  assert.equal(budget.known.total, 20);
+  assert.equal(budget.known.estimatedUsd, 64 / 1e6);
+  assert.equal(budget.missing.total, 2);
+  assert.equal(budget.missing.estimatedUsd, 2);
+  assert.equal(budget.missing.requests, 1);
+  const empty = meter([null], { prices });
+  assert.equal(empty.total, null);
+  assert.equal(spending([{ usage: empty }]).known.total, null);
+});
+
+test('invalid counters cannot resurrect stale usage, cost, cache or a contradictory total', async () => {
+  const { cumulativeUsage, spending } = await import('../meter.mjs');
+  for (const api of ['chat', 'responses']) {
+    const input = api === 'chat' ? 'prompt_tokens' : 'input_tokens';
+    const output = api === 'chat' ? 'completion_tokens' : 'output_tokens';
+    const first = { [input]: 10, [output]: 10, [input + '_details']: { cached_tokens: 3 } };
+    const m = packets => {
+      const decoded = packets.reduce((previous, packet) => cumulativeUsage(previous, packet, api), undefined);
+      const event = usage => ({ id: 'a', api, role: 'main', usage });
+      const viaStream = meter([event(decoded)], { prices: PRICES });
+      assert.deepEqual(viaStream, meter(packets.map(event), { prices: PRICES }));
+      return viaStream;
+    };
+    for (const bad of [-3, null, '10', 1.25, Number.NaN]) {
+      const result = m([first, { [input]: 20, [output]: bad }]);
+      assert.equal(result.total, null);
+      assert.equal(result.complete, false);
+      assert.equal(result.output, null);
+      assert.equal(result.cached, null);
+      assert.equal(result.estimatedUsd, null);
+      assert.equal(spending([{ usage: result }]).missing.estimatedUsd, 1);
+      assert.equal(m([first, { total_tokens: bad }]).complete, false);
+      assert.equal(m([first, { [input + '_details']: { cached_tokens: bad } }]).estimatedUsd, null);
+    }
+    const conflict = { ...first, total_tokens: 11 };
+    assert.equal(m([conflict, { [input]: 10 }]).complete, false);
+    assert.equal(m([conflict, { [output]: 12 }]).complete, false);
+    assert.equal(m([conflict, { total_tokens: 20 }]).complete, true);
+    assert.equal(m([first, { [output]: null }, { [output]: 12 }]).total, 22);
+  }
+});
+
+test('non-object usage cannot be mistaken for an omitted packet or a null placeholder', async () => {
+  const { cumulativeUsage, spending } = await import('../meter.mjs');
+  const prices = { version: 'v', input: 2, output: 8 };
+  for (const api of ['chat', 'responses']) {
+    const initial = api === 'chat' ? { prompt_tokens: 8, completion_tokens: 2, total_tokens: 10 } :
+      { input_tokens: 8, output_tokens: 2, total_tokens: 10 };
+    const event = usage => ({ id: 'a', api, usage, role: 'main' });
+    for (const invalid of ['SECRET', '', 0, 1, false, true, []]) {
+      const merged = cumulativeUsage(cumulativeUsage(null, initial, api), invalid, api);
+      const usage = meter([event(merged)], { prices });
+      assert.deepEqual(usage, meter([event(initial), event(invalid)], { prices }));
+      assert.equal(usage.complete, false);
+      assert.equal(usage.known.total, 10);
+      assert.equal(usage.estimatedUsd, null);
+      const bill = spending([{ usage }]);
+      assert.equal(bill.known.estimatedUsd, 32 / 1e6);
+      assert.equal(bill.missing.estimatedUsd, 1);
+      assert.equal(bill.missing.total, 1);
+      assert(!JSON.stringify(usage).includes('SECRET'));
+    }
+    for (const absent of [null, undefined]) assert.equal(meter([event(initial), event(absent)]).total, 10);
+  }
+});

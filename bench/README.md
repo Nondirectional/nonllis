@@ -59,9 +59,24 @@ node bench/report.mjs dist/bench/next --baseline dist/bench/current > dist/bench
 - 结果保存在忽略的 dist/bench 目录。manifest.json 是冻结清单，results.jsonl 每行一个尝试，pending.json 是恢复点。保留两份正式文件即可复核。模型回答、凭据和项目路径不进入明细。调试输出仅供本机排查。脚本返回非零时检查基础设施错误和串组，业务失败通过结果中的 status 判断。
 - 可选 `--prices rates.json` 做假设计费，示例 `{"version":"example-1","input":2,"cached":0.5,"output":8}`，单位为美元每百万 Token。缓存计入输入，推理计入输出，不能再加一次。路由组没有统一实付证明，所有角色的实付均为未知。没有价表时估价未知，未测电费、显卡占用或折旧。
 
+## 分批与恢复
+
+同一构建、同一输出目录沿用冻结清单。下面先预览上限，再从一批 3 项续跑到完成。离线示例不连接网关。
+
+```sh
+node bench/run.mjs --offline --matrix --parallel 2 --batch 3 --dry-run
+node bench/run.mjs --offline --matrix --parallel 2 --batch 3 --out dist/bench/example
+node bench/run.mjs --offline --matrix --parallel 2 --out dist/bench/example
+```
+
+- `--batch N` 只限制这次新启动的尝试，未指定时按清单继续。预览给出整份计划和空目录下本批上限。并发 `--parallel N` 默认为 1，范围 1–16，计入比较指纹。按清单顺序启动，按完成顺序写入。每个尝试使用独立沙箱。Linux 抽象套接字保证本机同一网络命名空间中同一路径只有一个写入进程。不要跨设备或网络命名空间共享目录。
+- 每次开始前的 `budget` 和结束时的 `summary` 展示已知请求、Token、实付和估价，`missing` 逐字段给出缺失或不完整的尝试数。包含已记录的在途、失败、中断和重试消耗。已知部分不等于总量，完全未知显示 null。报告另外统计全部真实消耗，业务分母仍只含有效样本。断流保留已接收的用量，未观察到的部分不能从本地推算。
+- 退出后用原命令恢复。`pass`、`fail`、`timeout` 不重跑。执行器会把确实未结束的尝试记为 `interrupted` 并补跑。基础设施的 `error` 和 `invalid` 须显式加 `--retry-errors`，每次调用每个作业至多新试一次。退出码及 `errors` 反映尚未解决的错误。核对 `remaining` 才能确定是否跑完。
+- `pending.json` 同时保存多项断点及待追加的终态。崩溃后只补写经过身份核对且字节前缀一致的残行。清单、终态或断点冲突时停止并保留现场。请保留未完成目录的全部文件，使用独立目录复测不同构建、网关地址、价格或并发设置。
+
 ## 交替运行两版
 
-协议 6 将请求路由和响应中可见的模型名分开记录。每个 `requests[].backend` 为允许的模型标识或固定状态。echo 表示仅回显路由，missing 表示缺失，conflict 表示同一请求的事件不一致，redacted 表示已隐藏。按请求归并重复流式事件。统计反映该路由在当前时段的表现，不能据此认定网关始终选择同一个后端。新批次需新目录，历史版本可照常读取。
+协议 6 将请求路由和响应中可见的模型名分开记录。每个 `requests[].backend` 为允许的模型标识或固定状态。echo 表示仅回显路由，missing 表示缺失，conflict 表示同一请求的事件不一致，redacted 表示已隐藏。按请求归并重复流式事件。统计反映该路由在当前时段的表现，不能据此认定网关始终选择同一个后端。新实验或构建使用新目录，同一实验的批次复用目录，历史版本可照常读取。
 
 协议 5 新增 `workflow.closeAttempts` 和 `firstCloseSucceeded`。按主会话请求顺序记录阶段、回执结果和原因枚举。结果分为成功、明确拒绝、运行故障和未知。原因只取首个可识别类别，不落盘原文和 ID。Pi 可直接核对工具执行事件，Codex 使用后续模型请求中的配对回执。同批复用 ID、回执缺失或历史重放无法消歧时保留未知。首次成功还要核实对应提交，提前收尾不算通过。没有逐次数据的历史行不补推原因。
 

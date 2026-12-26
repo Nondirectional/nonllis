@@ -1,0 +1,12 @@
+{
+  "name": "12-26-bench-batch-budget",
+  "title": "P0.2 分批执行、用量核对与中断续跑",
+  "status": "in_progress",
+  "created_at": "2026-12-26",
+  "completed_at": null,
+  "branch": "main",
+  "parent": "12-26-evaluation-first-roadmap",
+  "notes": "",
+  "tier": "large",
+  "tier_base": "large"
+}

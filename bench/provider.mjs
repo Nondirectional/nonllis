@@ -6,7 +6,7 @@ import { roleNames } from '../delegate/models.mjs';
 import { recordClose, observePiClose, observeCloseResults } from './close-observer.mjs';
 import { payloadBytes } from './payload.mjs';
 import { liveRoute } from './plan.mjs';
-import { observeBackend } from './meter.mjs';
+import { cumulativeUsage, observeBackend } from './meter.mjs';
 
 const signature = roleNames.map((role) => [
   role,
@@ -222,6 +222,46 @@ export function observeActions(state, calls) {
   }
 }
 
+// The relay hands the host a complete stream. Checkpoint metering earlier so a
+// transport failure after a usage packet does not discard the known portion.
+async function collectStream(source, job, event, state, calls) {
+  let tail = '', completed = false;
+  const parts = [];
+  function consume(line) {
+    if (!line.startsWith('data:')) return;
+    const data = line.slice(5).trim();
+    if (data === '[DONE]') {
+      if (event.api === 'chat') completed = true;
+      return;
+    }
+    const packet = JSON.parse(data);
+    const output = packet.response ?? packet;
+    if (job.kind === 'live') event.backend = observeBackend(event.backend, output.model, job.model);
+    else if (output.model && output.model !== job.model) throw Error('response-model');
+    if (event.api === 'responses' && packet.type === 'response.completed') completed = true;
+    if (output.usage != null) {
+      event.usage = cumulativeUsage(event.usage, output.usage, event.api);
+      if (job.kind === 'live') state.progress?.();
+    }
+    collectCall(calls, packet);
+  }
+  try {
+    for await (const chunk of source) {
+      parts.push(chunk);
+      const lines = (tail + chunk).split('\n');
+      tail = lines.pop();
+      for (const line of lines) consume(line);
+    }
+    if (tail) consume(tail);
+    if (!completed) throw Error('incomplete-stream');
+    event.partial = false;
+    return parts.join('');
+  } catch (error) {
+    if (job.kind === 'offline') throw error;
+    throw Error('incomplete-stream');
+  }
+}
+
 export async function provider(socket, job, signal) {
   if (job.kind !== 'offline' && job.kind !== 'live') throw Error('Invalid provider mode');
   if (job.kind === 'live' && (job.model !== liveRoute.model || job.effort !== liveRoute.effort ||
@@ -280,7 +320,7 @@ export async function provider(socket, job, signal) {
         role: obs.role,
         phase: state.phase,
         usage: null,
-        ...(job.kind === 'live' ? { backend: 'missing' } : {}),
+        ...(job.kind === 'live' ? { backend: 'missing', partial: true } : {}),
         bytes: payloadBytes(body),
       };
       events.push(event);
@@ -296,13 +336,13 @@ export async function provider(socket, job, signal) {
         dispatch.started++;
       }
       state.progress?.();
-      let raw;
+      let source;
       if (job.kind === 'offline') {
         if (!child && events.length > 1 && job.d && !dispatch.started) {
           // Keep the parent alive while the native host starts the child.
           for (let i = 0; i < 100 && !dispatch.started; i++) await new Promise((r) => setTimeout(r, 50));
         }
-        raw = scenario(api, job.d && events.length === 1, state.phase === 'plan' ? 'READY' : 'OK');
+        source = [scenario(api, job.d && events.length === 1, state.phase === 'plan' ? 'READY' : 'OK')];
       } else if (job.kind === 'live') {
         const upstream = await fetch(job.endpoint + path, {
           method: 'POST',
@@ -315,18 +355,10 @@ export async function provider(socket, job, signal) {
           body: json(body),
         });
         if (!upstream.ok) throw Error('upstream-' + upstream.status);
-        raw = await upstream.text();
+        source = upstream.body?.pipeThrough(new TextDecoderStream());
       } else throw Error('Invalid provider mode');
       const calls = new Map();
-      for (const line of raw.split('\n')) {
-        if (!line.startsWith('data:') || line.slice(5).trim() === '[DONE]') continue;
-        const packet = JSON.parse(line.slice(5));
-        const output = packet.response ?? packet;
-        if (job.kind === 'live') event.backend = observeBackend(event.backend, output.model, job.model);
-        else if (output.model && output.model !== job.model) throw Error('response-model');
-        if (output.usage) event.usage = output.usage;
-        collectCall(calls, packet);
-      }
+      const raw = await collectStream(source, job, event, state, calls);
       if (!child) observeActions(state, calls);
       state.progress?.();
       if (job.debug) console.error('tool count', calls.size);
@@ -334,7 +366,7 @@ export async function provider(socket, job, signal) {
       res.end(raw);
     } catch (e) {
       state.fault ??=
-        /^(unsupported-route|wrong-model|child-leak|arm-mismatch|wrong-effort|request-limit|upstream-\d+|response-model)$/.test(
+        /^(unsupported-route|wrong-model|child-leak|arm-mismatch|wrong-effort|request-limit|upstream-\d+|response-model|incomplete-stream)$/.test(
           e.message,
         )
           ? e.message

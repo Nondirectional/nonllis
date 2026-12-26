@@ -1078,3 +1078,24 @@ test('routed evidence is counted once per request, excluding unknown fields and 
   assert.doesNotMatch(md, /PRIVATE_TOKEN/);
   assert.throws(() => report([{ ...row, workflow: { closeCalls: 0, closeSucceeded: true } }]));
 });
+
+test('routed batch totals count interruptions and retries once with missing cost disclosed', () => {
+  const job = { protocol: 6, model: 'group/light-models' };
+  const a = makeRow({ ...job, status: 'interrupted',
+    usage: { requests: 2, complete: false, known: { input: 3, output: 4 } } });
+  const b = makeRow({ ...job, status: 'fail',
+    usage: { requests: 3, complete: true, total: 10, estimatedUsd: 0.015 } });
+  const c = makeRow({ ...job, status: 'pass', runId: 'new-run', attemptId: b.attemptId,
+    usage: { requests: 4, complete: true, total: 8, estimatedUsd: 0.025 } });
+  const text = report([a, a, b, c, makeRow({ ...job, kind: 'offline' })]);
+  assert.match(text, /全部真实尝试 3 次.*请求 9.*Token 25（缺失或不全 1 次）/);
+  assert.match(text, /实付 USD 未知（缺失或不全 3 次）.*估算 USD 0\.04（缺失或不全 1 次）/);
+});
+
+test('an incomplete historical estimate stays visible but is excluded from per-success estimates', () => {
+  const usage = { total: 10, complete: false, requests: 1, estimatedUsd: 0.000032 };
+  const md = report([makeRow({ protocol: 6, model: 'group/light-models', usage })]);
+  assert.match(md, /估算 USD 0\.000032（缺失或不全 1 次）/);
+  const summary = md.split('\n').find(line => line.startsWith('| 00 |'));
+  assert.ok(summary && !summary.includes('0.000032'));
+});

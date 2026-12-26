@@ -4,7 +4,7 @@ import { pathToFileURL } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import { pilot } from './plan.mjs';
 import { withReviewEvidence } from './phases.mjs';
-import { backendLabel } from './meter.mjs';
+import { backendLabel, spending } from './meter.mjs';
 
 const GROUPS = ['00', '01', '10', '11'];
 const VALID_STATUS = new Set(['pass', 'fail', 'timeout']);
@@ -403,7 +403,7 @@ function summarize(rows) {
   const caused = rows.filter((row) => isNum(row.usage?.total) && row.usage.complete !== false);
   const causedTokens = caused.reduce((sum, row) => sum + row.usage.total, 0);
   const actual = rows.filter((row) => isNum(row.usage?.actualUsd));
-  const estimated = rows.filter((row) => isNum(row.usage?.estimatedUsd));
+  const estimated = rows.filter((row) => isNum(row.usage?.estimatedUsd) && row.usage.complete !== false);
   const actualCost = actual.reduce((sum, row) => sum + row.usage.actualUsd, 0);
   const estimatedCost = estimated.reduce((sum, row) => sum + row.usage.estimatedUsd, 0);
   const dispatched = rows.filter((row) => row.dispatch?.started > 0).length;
@@ -897,6 +897,14 @@ export function report(input, baseline = []) {
       `- 测量协议：${protocols.map((protocol) => cell(protocol ?? '未知')).join('、')}；不同协议不计算差值。`,
     );
   if (offlineCount) headlines.push(`- 已排除离线自测 ${offlineCount} 条。`);
+  const charges = rows.filter(row => row.kind === 'live');
+  if (charges.some(row => row.protocol >= 6)) {
+    const { known, missing } = spending(charges);
+    const describe = field => fmt(known[field]) + '（缺失或不全 ' + missing[field] + ' 次）';
+    headlines.push('- 全部真实尝试 ' + charges.length + ' 次，含重试、中断和基础设施错误。已知消耗为请求 ' +
+      describe('requests') + '，Token ' + describe('total') + '，实付 USD ' + describe('actualUsd') +
+      '，估算 USD ' + describe('estimatedUsd') + '。缺项时仅显示已知部分。');
+  }
   const routed = live.filter(r => r.protocol >= 6);
   if (routed.length) {
     const observations = new Map();
@@ -978,7 +986,8 @@ export function report(input, baseline = []) {
           const roles = Object.entries(u.byRole ?? {}).map(([role, usage]) => cell(role) + ' ' + fmt(usage.total));
           const cached = validCache(u) ? u.cached : null;
           const uncached = cached === null ? null : u.input - cached;
-          const totals = [p.wallMs, u.requests, u.input, cached, uncached, u.output, u.total, u.estimatedUsd];
+          const totals = [p.wallMs, u.requests, u.input, cached, uncached, u.output,
+            u.complete === false ? null : u.total, u.complete === false ? null : u.estimatedUsd];
           lines.push(
             `| ${row.group} | ${row.round} | ${cell(p.phase)} | ${totals.map(fmt).join(' | ')} | ${roles.join('，') || '未知'} |`,
           );

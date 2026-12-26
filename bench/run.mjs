@@ -1,15 +1,9 @@
 import { parseArgs } from 'node:util';
 import { randomUUID } from 'node:crypto';
 import { join, resolve } from 'node:path';
-import {
-  appendFileSync,
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  writeFileSync,
-  rmSync,
-  renameSync,
-} from 'node:fs';
+import { readFileSync } from 'node:fs';
+import { runBatch } from './batch.mjs';
+export { resume } from './batch.mjs';
 import { pathToFileURL } from 'node:url';
 import { box, root } from './box.mjs';
 import { getCase } from './cases.mjs';
@@ -115,6 +109,7 @@ async function runAttempt(job, checkpoint) {
   } finally {
     client?.stop();
     if (p) {
+      p.progress = undefined;
       p.close();
       save();
       if (p.fault) {
@@ -138,15 +133,15 @@ async function runAttempt(job, checkpoint) {
   return row;
 }
 
-const key = (r) => [r.configHash, r.round, r.group].join('-');
-export function resume(rows, pending) {
-  if (!pending || rows.some((r) => r.attemptId === pending.attemptId)) return null;
-  return { ...pending, status: 'interrupted', reason: 'unfinished-attempt' };
+function validateBatch(batch, retryErrors) {
+  if (batch !== undefined && (!Number.isSafeInteger(batch) || batch < 1)) throw Error('Invalid batch size');
+  if (retryErrors !== undefined && typeof retryErrors !== 'boolean') throw Error('Invalid retry policy');
 }
+
 export function options(argv) {
   const opts = {};
-  for (const flag of ['live', 'offline', 'pilot', 'matrix', 'debug', 'dry-run']) opts[flag] = { type: 'boolean' };
-  for (const flag of ['out', 'block', 'host', 'mode', 'rounds', 'seed', 'timeout', 'limit', 'prices'])
+  for (const flag of ['live', 'offline', 'pilot', 'matrix', 'debug', 'dry-run', 'retry-errors']) opts[flag] = { type: 'boolean' };
+  for (const flag of ['out', 'block', 'host', 'mode', 'rounds', 'seed', 'timeout', 'limit', 'prices', 'parallel', 'batch'])
     opts[flag] = { type: 'string' };
   const { values: v } = parseArgs({ args: argv, options: opts });
   if (!!v.live === !!v.offline) throw Error('Select --offline or --live');
@@ -172,6 +167,7 @@ export function options(argv) {
     rounds: Number(v.rounds ?? 1),
     timeout: Number(v.timeout ?? (v.live ? 480000 : 45000)),
     limit: Number(v.limit ?? 80),
+    parallel: Number(v.parallel ?? 1),
   };
   let prices;
   if (v.prices) {
@@ -182,7 +178,10 @@ export function options(argv) {
     }
   }
   const config = validateConfig({ kind, ...route, prices, ...numbers, endpointHash: digest(endpoint) });
-  return { blocks, config, endpoint, debug: v.debug, out: v.out, dryRun: !!v['dry-run'] };
+  const batch = v.batch === undefined ? undefined : Number(v.batch);
+  const retryErrors = !!v['retry-errors'];
+  validateBatch(batch, retryErrors);
+  return { blocks, config, endpoint, debug: v.debug, out: v.out, dryRun: !!v['dry-run'], batch, retryErrors };
 }
 
 export async function main(argv) {
@@ -192,9 +191,10 @@ export async function main(argv) {
   return result;
 }
 
-function preview({ revision, buildHash, jobs }, round) {
+function preview({ revision, buildHash, jobs }, round, batch, retryErrors = false) {
   const selected = round === undefined ? jobs : jobs.filter(job => job.round === round);
   const { protocol, kind, model, effort, timeout, seed, rounds, limit, prices } = selected[0];
+  const batchAttempts = Math.min(selected.length, batch ?? selected.length);
   const blocks = new Map();
   for (const { host, task, mode, group, configHash } of selected) {
     if (!blocks.has(configHash))
@@ -207,16 +207,18 @@ function preview({ revision, buildHash, jobs }, round) {
   return {
     revision, buildHash, protocol, kind, model, effort, seed, rounds, round, timeout, limit,
     attempts: selected.length, maxRequests: selected.length * limit,
+    batchAttempts, batchMaxRequests: batchAttempts * limit, parallel: selected[0].parallel, retryErrors,
     actualUsd: null, assumedPrices: prices ?? null, blocks: [...blocks.values()],
   };
 }
 
 // Pin the whole manifest even when alternating individual rounds of two builds.
 export async function runSuite(params, round) {
-  if (Object.keys(params).some((k) => !['blocks', 'config', 'endpoint', 'debug', 'out', 'dryRun'].includes(k)) ||
+  if (Object.keys(params).some((k) => !['blocks', 'config', 'endpoint', 'debug', 'out', 'dryRun', 'batch', 'retryErrors'].includes(k)) ||
       (params.dryRun !== undefined && typeof params.dryRun !== 'boolean'))
     throw Error('Invalid suite option');
-  const { blocks, endpoint, debug, out } = params;
+  const { blocks, endpoint, debug, out, batch, retryErrors } = params;
+  validateBatch(batch, retryErrors);
   if (
     !Array.isArray(blocks) ||
     !blocks.length ||
@@ -231,54 +233,21 @@ export async function runSuite(params, round) {
   const { revision, buildHash, versions: hosts } = versions(blocks.map((b) => b[0]));
   const jobs = plan(blocks, { ...config, hosts });
   const suite = { revision, buildHash, jobs };
-  if (params.dryRun) return preview(suite, round);
+  if (params.dryRun) return preview(suite, round, batch, retryErrors);
   const dir = resolve(out ?? join(root, 'dist', 'bench', config.kind + '-' + Date.now()));
-  mkdirSync(dir, { recursive: true });
-  const file = join(dir, 'results.jsonl'),
-    tmp = join(dir, 'pending.json'),
-    manifest = join(dir, 'manifest.json');
-  const read = (path) => JSON.parse(readFileSync(path, 'utf8'));
-  const log = (row) => appendFileSync(file, JSON.stringify(row) + '\n');
-  const meta = existsSync(manifest) ? read(manifest) : { ...suite, runId: randomUUID() };
-  if (digest(suite) !== digest({ revision: meta.revision, buildHash: meta.buildHash, jobs: meta.jobs }))
-    throw Error('Use a new output directory for changed configuration');
-  if (!existsSync(manifest)) {
-    if (existsSync(file) || existsSync(tmp)) throw Error('Missing manifest in existing output directory');
-    writeFileSync(manifest, JSON.stringify(meta, null, 2), { flag: 'wx' });
-  }
-  const rows = existsSync(file)
-    ? readFileSync(file, 'utf8').trim().split('\n').filter(Boolean).map(JSON.parse)
-    : [];
-  if (rows.some((row) => row.runId !== meta.runId || row.schemaVersion !== 1))
-    throw Error('Incompatible results');
-  const lost = resume(rows, existsSync(tmp) ? read(tmp) : null);
-  if (lost) log(lost);
-  const problem = (row) =>
-    !['pass', 'fail', 'timeout'].includes(row.status) || (config.kind === 'offline' && row.status !== 'pass');
-  if (rows.some((r) => r.status !== 'interrupted' && problem(r))) process.exitCode = 1;
   console.log(dir);
-  for (const job of jobs) {
-    if (round !== undefined && job.round !== round) continue;
-    if (rows.some((r) => key(r) === key(job) && r.status !== 'interrupted')) continue;
-    const row = await attempt({ ...job, endpoint, debug, runId: meta.runId, revision, buildHash }, (r) => {
-      writeFileSync(tmp + '.part', JSON.stringify(r));
-      renameSync(tmp + '.part', tmp);
-    });
-    log(row);
-    rmSync(tmp, { force: true });
-    console.log(
-      row.host,
-      row.mode,
-      row.task,
-      row.group,
-      row.status,
-      row.reason,
-      row.wallMs,
-      row.usage?.total,
-      row.dispatch?.started,
-    );
-    if (problem(row)) process.exitCode = 1;
-  }
+  const summary = await runBatch(dir, suite, {
+    batch, retryErrors, round,
+    execute: (job, checkpoint) => attempt({ ...job, endpoint, debug }, checkpoint),
+    progress: ({ row, ...budget }) => {
+      if (!row) console.log('budget', JSON.stringify(budget));
+      else console.log(row.host, row.mode, row.task, row.group, row.status, row.reason,
+        row.wallMs, row.usage?.total, row.dispatch?.started);
+    },
+  });
+  if (summary.errors) process.exitCode = 1;
+  console.log('summary', JSON.stringify(summary));
+  return summary;
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href)
   await main(process.argv.slice(2));

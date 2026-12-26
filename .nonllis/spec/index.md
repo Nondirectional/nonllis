@@ -16,6 +16,7 @@ max-lines: 80
 | 你要改什么 | 必读 |
 |---|---|
 | `bench/` 基准题、判题、派发计量与跨版本对比 | [`benchmark.md`](./benchmark.md) |
+| 基准运行、路由隔离、断点恢复与费用 | [`benchmark-accounting.md`](./benchmark-accounting.md) |
 | 独立 CLI、共享角色、两端派发、模型设置、安装和打包 | [`delegation.md`](./delegation.md) |
 | `omp/`、`test/omp/`、omp 会话绑定与生命周期入口 | [`omp.md`](./omp.md) |
 | `codex/`、`test/codex/`、共享 `capabilities.ts`、`runtime.ts` 和 `tools.ts` | [`codex-cli.md`](./codex-cli.md)（Core 只读边界、线程身份、Hook 与 MCP 的目录和轮次校验、构建与真实 CLI 回归） |

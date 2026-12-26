@@ -288,3 +288,59 @@ test('Pi simultaneous same-role calls count matched task once even if B returns 
     assert.deepEqual(d, { started: 2, roles: ['researcher', 'researcher'] });
   }
 });
+
+for (const host of ['pi', 'codex']) for (const ending of ['truncated', 'invalid-usage']) {
+  test(host + ' ' + ending + ' leaves a charged partial checkpoint with no raw packet', async () => {
+    const { createServer } = await import('node:http');
+    const { once } = await import('node:events');
+    const { jobUsage, requestSizes } = await import('../meter.mjs');
+    const pi = host === 'pi';
+    const path = pi ? '/v1/chat/completions' : '/v1/responses';
+    const usage = pi ? { prompt_tokens: 8, completion_tokens: 2 } : { input_tokens: 8, output_tokens: 2 };
+    const output = { usage, model: 'qwen4-35b-a3b', text: 'SECRET_PACKET' };
+    const packet = pi ? output : { type: 'response.in_progress', response: output };
+    const server = createServer((req, res) => {
+      req.resume();
+      res.writeHead(200, { 'content-type': 'text/event-stream' });
+      res.write('data: ' + JSON.stringify(packet) + '\r\n\r\n');
+      const update = pi ? { usage: { completion_tokens: 3 } } : { response: { usage: { output_tokens: 3 } } };
+      res.write('data: ' + JSON.stringify(update) + '\r\n\r\n');
+      if (ending === 'truncated') res.end('data: {"broken":');
+      else res.end(pi ? 'data: {"usage":false}\n\ndata: [DONE]\n\n' :
+        'data: {"type":"response.completed","response":{"usage":0}}\n\n');
+    });
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const b = box(), snapshots = [];
+    const job = { host, limit: 1, kind: 'live', w: false, d: false, prices: { version: 'v', input: 2, output: 8 },
+      model: 'group/light-models', effort: 'high', endpoint: 'http://127.0.0.1:' + server.address().port };
+    const p = await provider(b.socket, job, AbortSignal.timeout(5000));
+    p.progress = () => snapshots.push({ usage: jobUsage(job, p.events), requests: requestSizes(p.events) });
+    try {
+      const code = await new Promise((resolve, reject) => {
+        const req = request({ socketPath: b.socket, path, method: 'POST' }, res => {
+          res.resume();
+          resolve(res.statusCode);
+        });
+        req.on('error', reject);
+        req.end(JSON.stringify({ model: job.model, ...(pi ? { messages: [], reasoning_effort: 'high' } :
+          { input: [], reasoning: { effort: 'high' } }) }));
+      });
+      assert.equal(code, ending === 'truncated' ? 400 : 200);
+      assert.equal(p.fault, ending === 'truncated' ? 'incomplete-stream' : null);
+      const last = snapshots.at(-1);
+      assert.equal(last.usage.requests, 1);
+      assert.equal(last.usage.total, null);
+      assert.equal(last.usage.known.total, 11);
+      assert.equal(last.usage.estimatedUsd, null);
+      assert.equal(last.usage.knownEstimatedUsd, 40 / 1e6);
+      assert.equal(last.requests[0].backend, 'qwen4-35b-a3b');
+      assert(!JSON.stringify(snapshots).includes('SECRET_PACKET'));
+    } finally {
+      p.close();
+      b.dispose();
+      server.closeAllConnections();
+      server.close();
+    }
+  });
+}

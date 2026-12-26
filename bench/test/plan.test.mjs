@@ -166,3 +166,22 @@ test('dry run is side-effect free and uses the same validated suite as actual ex
     rmSync(temp, { recursive: true, force: true });
   }
 });
+
+test('batch cap only limits new work, parallelism is pinned and retry is explicit', async () => {
+  const args = ['--live', '--pilot', '--dry-run'];
+  const base = await runSuite(options(args));
+  const view = await runSuite(options([...args, '--batch', '5', '--retry-errors']));
+  assert.deepEqual(view.blocks, base.blocks);
+  assert.equal(view.attempts, 12);
+  assert.equal(view.maxRequests, 960);
+  assert.equal(view.batchAttempts, 5);
+  assert.equal(view.batchMaxRequests, 400);
+  assert.equal(view.retryErrors, true);
+  const parallel = await runSuite(options([...args, '--parallel', '3']));
+  assert.equal(parallel.parallel, 3);
+  assert.notEqual(parallel.blocks[0].configHash, view.blocks[0].configHash);
+  for (const flags of [['--batch','0'], ['--batch','1.5'], ['--parallel','-1'], ['--parallel','17']])
+    assert.throws(() => options([...args, ...flags]));
+  await assert.rejects(runSuite({ ...options(args), batch: -2 }));
+  await assert.rejects(runSuite({ ...options(args), retryErrors: 'true' }));
+});
