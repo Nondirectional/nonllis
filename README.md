@@ -1,20 +1,21 @@
 # nonllis
 
-在 Pi 和 Codex CLI 之间共享任务、工程规范、工作树、日志和五个子代理角色。在没有 `.nonllis/` 的目录也能调研、评审或管理模型。已有项目无需重新初始化，切换窗口时显式选择要接续的任务。
+在 Pi、Codex CLI 和 omp 之间共享任务、工程规范、工作树、日志和五个子代理角色。在没有 `.nonllis/` 的目录也能调研、评审或管理模型。已有项目无需重新初始化，切换窗口时显式选择要接续的任务。
 
 ## 快速上手
 
-需要 Node.js 20+、npm、Git 和所选宿主。只使用 Codex 时无需安装 Pi，反之亦然。运行 `npm install -g nonllis` 安装最新版本。离线安装时将构建好的 npm 包复制到目标设备，下面以 0.3.0 为例。
+需要 Node.js 20+、npm、Git 和所选宿主。只需安装你要使用的宿主。运行 `npm install -g nonllis` 安装最新版 CLI。离线安装时，将构建好的包复制到目标设备，改用 `npm install -g --offline ./nonllis-0.4.0.tgz`。
+
+安装 CLI 后，选择要接入的宿主。以下以 Codex 为例。
 
 ```sh
-npm install -g --offline ./nonllis-0.3.0.tgz
 nonllis --version
 nonllis install codex --dry-run
 nonllis install codex
 nonllis doctor codex
 ```
 
-重启 Codex，在 `/hooks` 中审阅并信任需要的 Hook，再打开新会话。安装器不代为授权。Pi 用户运行 `nonllis install pi` 后重启 Pi。两端同装用 `nonllis install all`。
+重启 Codex，在 `/hooks` 中审阅并信任需要的 Hook，再打开新会话。安装器不代为授权。Pi 用户运行 `nonllis install pi` 后重启 Pi。同时安装 Pi 和 Codex 用 `nonllis install all`。omp 需单独运行 `nonllis install omp`。
 
 在要初始化的项目根目录执行以下命令，无需启动宿主。
 
@@ -26,7 +27,7 @@ nonllis init
 
 ## omp 原生插件
 
-实测 Linux x64、`omp/19.8.14`。使用本次构建的离线 tgz，安装端需要 Node.js 20+、npm、Git 和 PATH 中的 omp，无需源码、Pi 或 Codex。先在构建设备执行 `npm run build`，把 `dist/nonllis-<版本>.tgz` 复制到目标机，按上面的离线命令安装。这里的支持范围限于本地构建产物。
+实测 Linux x64、`omp/19.8.14`。从 0.4.0 起，npm 包内含 omp 插件和五个角色。确保 PATH 中有 `omp`。从 npm 的 0.3.0 升级时，先运行 `npm install -g nonllis@latest`，再按下列步骤首次安装插件。用离线包安装 CLI 后也可执行相同步骤。
 
 ```sh
 nonllis install omp --dry-run
@@ -43,7 +44,7 @@ nonllis delegate status omp
 - `nonllis workflow off omp` 只保留 Core 查询，`nonllis workflow on omp` 恢复。仅用户明确选择 `nonllis delegate off omp` 时改为逐行自检，`nonllis delegate review omp` 恢复。修改后重启。原生 task 及其他角色保留。
 - 显式运行 `nonllis delegate on omp` 并重启后，在活动任务检出根用原生 `task`，一次派发一个角色并等待结果。调研、规划、比选分别使用 `nonllis_researcher`、`nonllis_planner`、`nonllis_oracle`。在 `task` 字段写目标，`solutionSpace` 传 JSON 字符串，例如 `{"read":["/repo/src/a.ts"],"acceptance":"列出调用链"}`。工具只能读取交接清单和任务材料。
 - 实施阶段用 `nonllis_worker` 时，主会话核对用户授权并补上 `approvedTask`（任务目录名）和 `write`（可写文件的绝对路径数组）。只开放 read 和 write，目录须已存在。可写路径须能用于当前检出的选择性提交，不能含空格、被 Git 忽略或属于其他独立仓。独立成员仓可按清单只读调研。受管角色绑定当前检出，不支持另传 `isolated: true` 或自定义工具集，遇到这些请求会拒绝派发。主会话检查实际差异并执行验证，预览提交时用 `grep` 明确选择 worker 的行。独立评审仍由 `/nonllis-finish` 绑定候选补丁。
-- 升级时先安装目标版本的离线 CLI，再执行 `nonllis update omp` 和 `nonllis doctor omp`。回退到仅有 reviewer 的旧版前，先用新版切回 `nonllis delegate review omp`（已选 off 时保留 off），运行 `nonllis uninstall omp`，再安装旧版 CLI 并执行 `nonllis install omp`。遇手改或链接冲突，先备份并检查报告的路径，恢复原受管文件后重试。用 `nonllis uninstall omp` 移除注册和受管文件，保留开关及项目数据。命名 profile 的各条命令均加同一个 `--profile`。
+- 已有本地 omp 集成时，在原 npm 全局前缀下通过 npm 或离线包升级 CLI，再执行 `nonllis update omp` 和 `nonllis doctor omp`。回退到仅有 reviewer 的本地构建版前，先用新版切回 `nonllis delegate review omp`（已选 off 时保留 off），运行 `nonllis uninstall omp`，再安装旧版 CLI 并执行 `nonllis install omp`。遇手改或链接冲突，先备份并检查报告的路径，恢复原受管文件后重试。用 `nonllis uninstall omp` 移除注册和受管文件，保留开关及项目数据。命名 profile 的各条命令均加同一个 `--profile`。
 - 构建后运行 `npm run test:omp` 验证真实宿主。单跑 `npm run test:omp -- handoff` 检查四向接续和收尾，测试机需要三个宿主。
 
 ## 只使用项目上下文
@@ -129,8 +130,8 @@ nonllis submodel pi reset worker
 
 四个命令都需要明确指定 `codex`、`pi`、`omp` 或 `all`，都支持 `--dry-run`。双端操作先预检两端。执行中途失败时，用 `doctor` 分别检查，再重试未完成的部分。
 
-- 升级 CLI 时，先在原 npm 全局前缀下安装新版 tgz，再执行 `nonllis update all` 和 `nonllis doctor all`。单端安装请将 `all` 换成对应宿主。update 只刷新已有集成，不下载新版 CLI。
-- 宿主会引用全局包里的 Pi 扩展和 Codex marketplace。移除 CLI 前，先运行 `nonllis uninstall all` 或卸载使用的单个宿主集成，再执行 `npm uninstall -g nonllis`。
+- 升级 CLI 时，在原 npm 全局前缀下运行 `npm install -g nonllis@latest` 或离线安装新版 tgz。对已安装的宿主分别运行 `nonllis update <宿主>` 和 `nonllis doctor <宿主>`。`all` 只包含 Pi 和 Codex。`update` 只刷新已有集成，不下载新版 CLI。
+- 宿主会引用全局包里的 Pi 扩展和 Codex marketplace。移除 CLI 前，先对已安装的宿主分别运行 `nonllis uninstall <宿主>`。若用 `nonllis uninstall all` 卸载 Pi 和 Codex，已安装的 omp 仍需单独运行 `nonllis uninstall omp`。最后执行 `npm uninstall -g nonllis`。
 - 从旧解压目录切换时，先从原目录运行 `node install.mjs uninstall <宿主>` 解除旧注册，再使用新命令安装。检测到其他来源时不会自动接管。
 
 ## 构建与旧入口
