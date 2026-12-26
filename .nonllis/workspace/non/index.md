@@ -8,8 +8,8 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-1.md`
-- **Total Sessions**: 49
-- **Last Active**: 2026-12-25
+- **Total Sessions**: 50
+- **Last Active**: 2026-12-26
 <!-- @@@/auto:current-status -->
 
 ---
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-1.md` | ~1919 | Active |
+| `journal-1.md` | ~1936 | Active |
 <!-- @@@/auto:active-documents -->
 
 ---
@@ -29,6 +29,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 50 | 2026-12-26 | 交付 omp 插件与三宿主回归 | `ebc85938eed95e25c57537fdf3c5ddf00e64ea41` | `main` |
 | 49 | 2026-12-25 | 接入 omp 独立评审与安全收尾 | `d08f7042109e633b5d6cb16738333c6807dc19a2` | `main` |
 | 48 | 2026-12-25 | 接入 omp Core 与任务工作流 | `b9b1495d108e86b2da0bef6666d45c4cc51f1b08` | `main` |
 | 47 | 2026-12-24 | 发布 nonllis 0.3.0 到 npm | `02a1f4e3a04e3d474b4978610f5ff3674ee5a344` | `main` |

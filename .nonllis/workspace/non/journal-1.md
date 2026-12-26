@@ -1917,3 +1917,20 @@ P0 至 P4 综合验收四项通过，五项子任务共 20 项验收记录齐全
 - 记录　dispatch: worker=0 reviewer=11（含修复及全量复验约 26 分钟）。首轮及多次复审发现多提交、工作树接续、依赖变化、Git 对象、构建兼容性、收尾预检、命令拦截、临时客户线及注册 ID 问题，逐项修复复验，最终独立复审通过。
 - 记录　仅验证回环 Completions，无法核实请求隔离时保持待评审。主会话仍保留原生代码执行能力。
 - 待办　子任务 4 另行审批，验证发行安装。
+
+
+## Session 50: 交付 omp 插件与三宿主回归
+<!-- nonllis:session 50 -->
+
+- **Date**: 2026-12-26 · **Task**: 12-25-omp-release · **Branch**: `main`
+- 摘要　交付 omp 独立插件和显式 CLI 管理，验证 profile 隔离、离线安装、原生评审收尾及三宿主四向接续。
+- 提交　`ebc85938eed95e25c57537fdf3c5ddf00e64ea41` feat(omp): 交付独立插件与三宿主接续回归
+- 验证　npm run build 和 npm run typecheck 通过
+- 验证　npm test 全部 1056 项通过
+- 验证　npm run test:install、npm run test:pi、npm run test:delegate 通过
+- 验证　npm run test:codex -- install 和 npm run test:codex 通过
+- 验证　npm run test:omp 通过，含离线 tgz、四向接续、独立评审和可恢复收尾
+- 复核　independent review (/root/release_spec): 独立只读复审通过，确认插件白名单、宿主目录与开关隔离、原生安装保护和三宿主接续符合验收。
+- 记录　dispatch: worker=0 reviewer=6（含修复与全量复验约 22 分钟）。前四轮发现目录别名、注册表与依赖冲突、备份及预演副作用，修复后分别通过实现与规范独立复审。
+- 记录　Linux x64、omp/19.8.14 回环模型实测。保留原 all 范围，omp 显式启用。干净副本重建 tgz 哈希一致，未发布到注册表。
+- 待办　子任务 5 五角色派发和模型偏好须另行批准。
