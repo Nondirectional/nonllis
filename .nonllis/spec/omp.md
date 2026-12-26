@@ -3,6 +3,9 @@ applies-to:
   - omp
   - test/omp
   - cli/omp.mjs
+  - test/unit/omp-roles.test.mjs
+  - test/unit/omp-delegate.test.mjs
+  - test/unit/omp-models.test.mjs
   - test/unit/omp-install.test.ts
   - test/unit/omp-review.test.mjs
   - test/unit/omp-close.test.mjs
@@ -31,11 +34,19 @@ max-lines: 80
 
 每轮通过 before_agent_start 重新渲染共享状态。init 和其他成功的工具操作在 tool_result 刷新同轮工具及状态。提示渲染不清理指针。生命周期命令从 delegate/skills.mjs 的入口清单生成，只展开被显式调用的包内正文或固定章节，保留参数、引用路径和项目覆盖。
 
+## 五角色和模型偏好
+
+- 构建入口保持 Node 20 可直接执行。从共享守则和五份角色正文生成插件内的 `agents/nonllis_*.md` 和预期定义。原始模板放进发现目录也会注册角色，只发布带前缀的定义。插件和用户角色都可能显示 user，必须用 discoverAgents 核对实际文件路径、普通文件身份和正文。升级只迁移收据、指纹和原包内容都吻合的旧 reviewer，保留用户手改并报冲突。
+- 默认 review 只引导受管评审，显式 on 才附共享分工和四个新增角色，off 仅关闭受管派发。原生 task 的描述也会列出角色，测试必须同时检查主提示、工具说明和实际调用。保留其他原生角色。用单项 task 等待原生结果，拒绝无法兑现的 isolated 和工具覆盖。
+- 从当前会话绑定解析交接，规划期只读。主会话核实用户授权，为 worker 在 solutionSpace 中填写 approvedTask、read、write、acceptance。只开放内建 read 和按清单授权的 write。派发、模型请求、工具调用和交付时复核任务、客户线、检出、模型与模式。
+- 共享成员可以是纪律根，前缀匹配会把其他客户线及自定义任务树误授给 worker。排除其他线、回退仓、未声明的下级 .git 和 .nonllis。宿主会把不换行空格改成普通空格，拒绝会被重新解释的路径。可写路径须通过草稿选择器和 Git 归属、索引、忽略检查。例如独立成员仓可读取，但它的改动不在根仓补丁中，不能交给受管 worker 写入。
+- `.nonllis/agents.json` 逐字段用 omp 覆盖共享值。显式模型只使用原生逐项 model 和 task.perCallModel 授权。仅声明等级时核对原生继承结果。父会话可能把 high 限制为 off，须核验实际 provider、模型 ID 和明确指定的等级与请求字段，不符即拒绝。禁止写用户 modelRoles 或静默回退。
+
 ## 受管评审和选择性提交
 
-- 构建同时生成 dist/nonllis_reviewer.md，内容来自共享守则和 agents/reviewer.md。构建入口保持 Node 20 可直接执行。用户 profile 的 agents 目录须包含相同的普通文件。项目同名角色、来源不明和非内建 read 一律拒绝。
+- worker 的改动由主会话用 grep 显式选行并核对补丁。已删除文件只在补丁中评审，不能给后续同名文件读权限，也不能要求已删除目录仍存在。
 - 原生 task 派发钩子只给角色名。用一次性票据关联父调用、独立子会话、有效角色正文及最终结果中的来源与注册 ID。仅传显式交接，核对模型请求只含 read，执行时只准读取清单中的普通文件。仅缩小活动工具列表仍会暴露 report_issue。未知请求结构、越权调用、取消、截断或失败均保持待评审。
-- 在任务检出根用 /nonllis-finish。eval 的 // nonllis:preview 逐项列出路径、标题和通过的测试。同文件有他人改动时用 grep 选行并检查补丁。review 模式必须单独派发 nonllis_reviewer。仅明确 off 时提供 self 自检结论。用 // nonllis:commit 重建并比较草稿，禁止直接暂存和提交。
+- 在任务检出根用 /nonllis-finish。eval 的 // nonllis:preview 逐项列出路径、标题和通过的测试。同文件有他人改动时用 grep 选行并检查补丁。review 和 on 模式必须单独派发 nonllis_reviewer。仅明确 off 时提供 self 自检结论。用 // nonllis:commit 重建并比较草稿，禁止直接暂存和提交。
 - 提交前后以相同父版本核对依赖和暂存区。只检查路径和工作区会漏掉同路径的错误提交，须用补丁还原预期内容并核对实际 Git blob 和模式。无法展开的整文件预览拒绝提交。每笔工作提交均须独立取得对应证据。
 - 原会话合入主检出后用最终测试记录调用 close。工作树接续须核对项目、客户线、祖先关系、文件树和未提交变化。由宿主合并各笔凭据。待收尾时用 // nonllis:archive 核对归档、日志、索引，再用 // nonllis:seal 独立提交。预检前核对路径和主检出 HEAD，生成收尾草稿前复核依赖。原计划只记录文件内容，恢复时还须从原提交核对可执行位，避免误收权限变化。中断后用原会话和参数恢复，禁止改用普通提交或重写日志。
 
@@ -43,7 +54,7 @@ max-lines: 80
 
 - `npm run build:omp` 生成 dist/omp/nonllis/。按 delegate/release.mjs 的 ompFiles 清单打包插件及包内引用，注册入口为 ./dist/omp.mjs。完整 `npm run build` 将同一份产物放入离线 tgz 和旧压缩包。构建后用 `npm run test:omp`，单测接续用 `npm run test:omp -- handoff`。
 - 只有显式 omp 参数操作该宿主。all 仍为 Pi 和 Codex。CLI 和扩展都用 cli/home.ts 的 ompHome 校验目录。默认代理目录可由 PI_CODING_AGENT_DIR 覆盖，命名 profile 取自己的 agent。插件注册还受 XDG_DATA_HOME 影响。相对 XDG 路径会因进程 cwd 不同指向另一棵目录，必须在探测前拒绝。
-- 在对应 agent 目录单独使用 nonllis-omp-workflow.disabled 和 nonllis-omp-delegate.disabled。默认 on 和 review。异常时保留警告和评审门禁。禁止通过配置别名继承另一 profile 的自检授权。
+- 在对应 agent 目录独立读取 nonllis-omp-workflow.disabled 和 nonllis-omp-delegate.disabled。默认 Workflow on 和派发 review。只有明确创建 nonllis-omp-delegate.enabled 才启用五角色，派发标记并存时拒绝。异常时保留警告和评审门禁。禁止通过配置别名继承另一 profile 的自检授权。
 - 只对已核准名称和路径调用原生 plugin link 和 uninstall，读回实际链接、插件清单和角色。原生操作可能覆盖同名手装插件或丢弃用户锁文件字段，必须预检归属和冲突。再次核对原生调用前后的受管内容，回滚遇到并发手改保留备份并报告路径。
 - 原生 list 可能迁移 XDG 注册表，预演只做本地检查。原生卸载会优先解析同名市场插件，也可能删除同名开发依赖。生成清单与入口、注册范围、目录稳定性、市场 ID 和各类依赖都应在写入前检查。旧文件移入备份后仍可能被编辑器写入，清理前复核指纹。
 
@@ -52,3 +63,5 @@ max-lines: 80
 运行 `npm test -- omp index workspace docs` 和 `npm run typecheck`。用 `node test/omp/workflow.mjs lifecycle` 及 `node test/omp/workflow.mjs entries` 检查真实请求中的工具表、命令正文、状态和写入结果。测试使用隔离 HOME、回环模型和临时 Git 仓。涉及共享边界时补跑 Pi 和 Codex 的真实 CLI 回归。宿主版本变更时用 test/omp/probe.mjs 的 runtime、session、safety 三组探针重新核实契约。
 
 用 `node test/omp/review-close.mjs review` 和 `node test/omp/review-close.mjs close` 验证拒绝路径、独立只读请求、多次工作提交、工作树合入、暂存保护及中断恢复。当前实测为 omp/19.8.14 回环 Completions。主会话的命令拦截只防常见快捷操作，不能隔离任意 shell 或 eval 代码。
+
+构建后用 `npm run test:omp -- roles modes models` 验证五角色和实际模型请求。用 `node test/omp/release.mjs upgrade /绝对路径/旧版.tgz` 验证旧 reviewer 迁移、设置保留和回退。回退前用新版卸载插件，再用旧版安装，旧 CLI 直接 update 会找不到用户目录副本。

@@ -120,7 +120,9 @@ async function install(fx) {
   assert.throws(() => cli('update omp', { ORIGINAL_PATH: fx.env.PATH, PATH: bin + ':' + fx.env.PATH }), /failed at/);
   cli('doctor omp');
   assert.match(cli('delegate status omp'), /omp review/);
-  assert.throws(() => cli('delegate on omp'));
+  cli('delegate on omp');
+  cli('update omp');
+  assert.match(cli('delegate status omp'), /omp on/);
   cli('delegate off omp');
   assert.match(cli('delegate status omp'), /omp off/);
   cli('delegate review omp');
@@ -137,7 +139,8 @@ async function install(fx) {
   cli('uninstall omp --profile probe');
   assert.match(cli('workflow status omp'), /omp off/);
   cli('workflow on omp');
-  for (const target of [role, join(plugin, 'workflow.md')]) {
+  assert(!existsSync(role));
+  for (const target of [join(plugin, 'agents/nonllis_reviewer.md'), join(plugin, 'workflow.md')]) {
     const saved = read(target);
     writeFileSync(target, 'hand edited');
     for (const op of ['doctor', 'install', 'update', 'uninstall']) assert.throws(() => cli(op + ' omp'));
@@ -187,3 +190,36 @@ async function install(fx) {
   console.log('Offline omp lifecycle, profiles, toggles, conflicts and user data passed');
 }
 if (process.argv[2] === 'install') await withFixture(install);
+
+// Pass the previous offline artifact explicitly. Old releases are never fetched.
+if (process.argv[2] === 'upgrade') {
+  const previous = process.argv[3];
+  assert(previous, 'Specify an absolute path to the reviewer-only tgz');
+  for (const mode of ['review', 'off']) await withFixture(async fx => {
+    const old = unpack(fx, previous);
+    old('install omp');
+    if (mode === 'off') old('delegate off omp');
+    const config = join(fx.agent, 'config.yml');
+    const settings = read(config);
+    const role = join(fx.agent, 'agents/nonllis_reviewer.md');
+    const original = read(role);
+    const cli = unpack(fx);
+    writeFileSync(role, original + 'edited');
+    assert.throws(() => cli('update omp'), /Modified/);
+    assert.equal(read(role), original + 'edited');
+    writeFileSync(role, original);
+    cli('update omp');
+    assert(!existsSync(role));
+    cli('doctor omp');
+    assert.match(cli('delegate status omp'), new RegExp('omp ' + mode));
+    assert.equal(read(config), settings);
+    await loaded(fx);
+    cli('uninstall omp');
+    const rollback = unpack(fx, previous);
+    rollback('install omp');
+    rollback('doctor omp');
+    assert.equal(read(role), original);
+    assert.match(rollback('delegate status omp'), new RegExp('omp ' + mode));
+    console.log('Passed reviewer migration and rollback, preserved', mode);
+  });
+}

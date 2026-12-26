@@ -6,6 +6,7 @@ import { sessionView } from '../extensions/nonllis/session-line.ts';
 import { conclusionProblem, validateCloseInput } from '../extensions/nonllis/close-evidence.ts';
 import { digest, inspectFiles, PENDING, readRecord } from '../extensions/nonllis/close-files.ts';
 import { executeTool } from '../extensions/nonllis/tools.ts';
+import { handoff as assignment } from './delegate.mjs';
 import { builtin, installReviewer, role } from './reviewer.mjs';
 import { git, snapshot, checkFiles, checkPatch, draftCode, validatePreview, verifyCommit } from './draft.mjs';
 
@@ -15,10 +16,10 @@ const error = reason => ({ block: true, reason: String(reason) });
 const reply = (text, isError = false) => ({ content: [{ type: 'text', text }], isError });
 const equal = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
-function active(binding) {
+function active(binding, planning = false) {
   const view = sessionView(binding.ws, undefined, true);
   const info = readDelegateContext(view?.ws ?? binding.ws);
-  if (info?.task?.status !== 'in_progress' || info.root !== binding.ws.checkoutRoot) throw Error('Require the approved task in this checkout');
+  if ((info?.task?.status !== 'in_progress' && !(planning && info?.task?.status === 'planning')) || info.root !== binding.ws.checkoutRoot) throw Error('Require the approved task in this checkout');
   return info;
 }
 
@@ -28,7 +29,9 @@ function handoff(info, draft) {
   files.push(join(info.root, '.nonllis/spec/index.md'), ...draft.spec.files.map(file => join(info.root, file.path)));
   const brief = [ticket, renderDelegateContext(info, false), 'Read only the listed files. Verify this exact candidate.',
     JSON.stringify(draft.spec), draft.patch].join('\n');
-  return { ticket, root: info.root, files, brief };
+  // Deleted files are reviewed through the patch. Do not authorize a future
+  // replacement or require a removed parent directory to still exist.
+  return { ticket, root: info.root, files: files.filter(existsSync), brief };
 }
 
 function validateBinding(binding) {
@@ -69,8 +72,8 @@ async function verifyCloseModes(binding, plan, head) {
   if (committed) await git(binding, 'diff', '--quiet', head, '--', ...files.map(pair => pair[1]));
 }
 
-export function installFinish(api, home, packageRoot, resolve, refresh, current) {
-  const reviewer = installReviewer(api, home, packageRoot);
+export function installFinish(api, native, packageRoot, resolve, refresh, current) {
+  const reviewer = installReviewer(api, native, packageRoot, resolve);
   let draft, operation;
   const reset = () => { reviewer.clear(); draft = operation = undefined; };
   for (const event of ['session_switch', 'session_branch', 'session_shutdown']) {
@@ -80,9 +83,9 @@ export function installFinish(api, home, packageRoot, resolve, refresh, current)
   async function check(ctx, item) {
     const binding = await resolve(ctx);
     validateBinding(binding);
-    if (!item || item.stamp !== binding.stamp || !equal(binding.capabilities, item.caps) ||
+    if (!item || (item.models && item.models !== binding.models) || item.stamp !== binding.stamp || !equal(binding.capabilities, item.caps) ||
         (await snapshot(binding)).hash !== item.before.hash) throw Error('Candidate changed or missing. Preview and verify again.');
-    if (item.review?.kind === 'independent') reviewer.verify(ctx, binding.ws.checkoutRoot);
+    if (item.review?.kind === 'independent') await reviewer.verify(ctx);
     if (item.input) {
       const plan = readRecord(join(binding.ws.checkoutRoot, PENDING));
       if (!plan || item.plan !== digest(JSON.stringify(plan))) throw Error('Close record changed');
@@ -110,7 +113,7 @@ export function installFinish(api, home, packageRoot, resolve, refresh, current)
     if (review?.kind === 'independent') review.source = records.map(r => r.review.source).join(', ');
     if (!work || !equal(work.caps, binding.capabilities) || !equal(work.tests, params.tests) ||
         (params.review && !equal(review, params.review))) throw Error('Missing verified work or changed tests/review');
-    if (work.review.kind === 'independent') reviewer.verify(ctx, binding.ws.checkoutRoot);
+    if (work.review.kind === 'independent') await reviewer.verify(ctx);
     const input = { ...params, review };
     validateCloseInput(input);
     const pending = readRecord(join(root, PENDING));
@@ -168,7 +171,8 @@ export function installFinish(api, home, packageRoot, resolve, refresh, current)
 
   api.on('tool_call', async (event, ctx) => {
     if (ctx.agent.kind !== 'main') return;
-    const task = event.toolName === 'task' && event.input.tasks?.some(t => t.agent === role);
+    const items = event.toolName === 'task' ? event.input.tasks ?? [event.input] : [];
+    const task = items.find(t => Object.hasOwn(native?.roles ?? {}, t.agent));
     const command = event.toolName === 'eval' && marker.exec(event.input.code?.trim());
     if (!task && !command) {
       // Keep native tools available outside the managed workflow. Reject direct
@@ -182,10 +186,25 @@ export function installFinish(api, home, packageRoot, resolve, refresh, current)
     try {
       if (!builtin(api, event.toolName)) throw Error('Native omp tool required');
       if (operation) return error('Another nonllis operation is running');
-      const action = task ? 'review' : command[1];
+      const action = task ? (task.agent === role ? 'review' : 'delegate') : command[1];
       const call = event.toolCallId;
       if (action === 'preview') reset();
       operation = { action, call };
+      if (task && (task.isolated || task.tools !== undefined || event.input.isolated || event.input.tools !== undefined)) {
+        throw Error('Managed dispatch cannot honor custom tools or isolated checkout requests');
+      }
+      if (task && (items.length !== 1 || task.model !== undefined || task.effort !== undefined)) {
+        throw Error('Use a single managed task with native or project preferences');
+      }
+      if (action === 'delegate') {
+        const binding = await resolve(ctx);
+        validateBinding(binding);
+        if (binding.capabilities.delegation !== 'on') throw Error('Require explicit nonllis delegate on omp');
+        const info = active(binding, true);
+        if (existsSync(join(info.root, PENDING))) throw Error('Pending close');
+        const input = await reviewer.begin(ctx, call, assignment(info, task), binding, !event.input.tasks);
+        return { input };
+      }
       if (action === 'preview') {
         const binding = await resolve(ctx);
         validateBinding(binding);
@@ -195,13 +214,13 @@ export function installFinish(api, home, packageRoot, resolve, refresh, current)
         validatePreview(spec);
         if (spec.archive || (spec.self && binding.capabilities.delegation !== 'off')) throw Error('Invalid self review');
         checkFiles(binding, spec, relative(info.root, info.dir));
-        draft = { spec, name: info.task.name, stamp: binding.stamp, caps: binding.capabilities, before: await snapshot(binding) };
+        draft = { spec, models: binding.models, name: info.task.name, stamp: binding.stamp, caps: binding.capabilities, before: await snapshot(binding) };
       }
       const binding = await check(ctx, draft);
       if (action === 'review') {
-        if (!draft.patch || draft.input || draft.caps.delegation !== 'review' || event.input.tasks.length !== 1) throw Error('Review requires a fresh preview');
+        if (!draft.patch || draft.input || !['review', 'on'].includes(draft.caps.delegation)) throw Error('Review requires a fresh preview');
         draft.review = undefined;
-        const input = reviewer.begin(ctx, call, handoff(active(binding), draft));
+        const input = await reviewer.begin(ctx, call, handoff(active(binding), draft), binding, !event.input.tasks);
         operation = { action, call, draft };
         return { input };
       }
@@ -219,14 +238,15 @@ export function installFinish(api, home, packageRoot, resolve, refresh, current)
     const { action, draft: item, code } = operation;
     operation = undefined;
     try {
-      if (event.isError || (code && event.input.code !== code)) throw Error('Interrupted nonllis ' + action);
+      if (action === 'delegate') return reply(await reviewer.end(ctx, event));
       if (action === 'review') {
-        const review = reviewer.end(ctx, event);
+        const review = await reviewer.end(ctx, event);
         await check(ctx, item);
         if (conclusionProblem(review.conclusion)) throw Error('Incomplete or negative review');
         item.review = review;
         return reply(JSON.stringify(review) + '\nRun eval // nonllis:commit');
       }
+      if (event.isError || (code && event.input.code !== code)) throw Error('Interrupted nonllis ' + action);
       if (action === 'preview' || action === 'archive') {
         await check(ctx, item);
         const { patch } = JSON.parse(event.content[0].text.replaceAll("\n", ""));
@@ -242,7 +262,7 @@ export function installFinish(api, home, packageRoot, resolve, refresh, current)
       reset();
       const binding = await resolve(ctx);
       validateBinding(binding);
-      if (binding.stamp !== item.stamp || !equal(binding.capabilities, item.caps)) throw Error('Changed binding');
+      if ((item.models && item.models !== binding.models) || binding.stamp !== item.stamp || !equal(binding.capabilities, item.caps)) throw Error('Changed binding');
       const after = await verifyCommit(binding, item.before, item.spec, item.name, item.patch);
       if (item.input) {
         const output = await close(ctx, binding, item.input);

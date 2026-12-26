@@ -14,8 +14,8 @@ export const skillReferences = [
 ];
 
 export const ompFiles = [
-  "package.json", "LICENSE", "dist/omp.mjs", "dist/nonllis_reviewer.md", "workflow.md", "workflow-solo.md",
-  "agents/_shared/subagent-conduct.md", "agents/reviewer.md", "references/interaction.md",
+  "package.json", "LICENSE", "dist/omp.mjs", "workflow.md", "workflow-solo.md",
+  ...roleNames.map(name => "agents/nonllis_" + name + ".md"), "references/interaction.md",
   ...entries.map(piSource).filter(Boolean), ...skillReferences, ...templates,
 ];
 

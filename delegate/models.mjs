@@ -4,7 +4,7 @@ import { join } from "node:path";
 
 export const roleNames = Object.freeze(["oracle", "planner", "researcher", "reviewer", "worker"]);
 const common = ["minimal", "low", "medium", "high", "xhigh", "max"];
-const levels = { pi: [...common, "off"], codex: [...common, "none", "ultra", "persistent"] };
+const levels = { omp: [...common, "off"], pi: [...common, "off"], codex: [...common, "none", "ultra", "persistent"] };
 
 function record(value, path) {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error(path + " 需要 JSON 对象");
@@ -13,7 +13,7 @@ function record(value, path) {
 
 function validate(value, path, host) {
   for (const [key, setting] of record(value, path)) {
-    if (!host && (key === "pi" || key === "codex")) {
+    if (!host && Object.hasOwn(levels, key)) {
       validate(setting, path + "." + key, key);
     } else if (key === "model") {
       if (typeof setting !== "string" || !setting || /[\s\x00-\x1f\x7f]/u.test(setting)) {
@@ -48,7 +48,7 @@ export function readProjectModels(root, host) {
   const result = {};
   for (const [name, config] of record(source, file)) {
     if (!roleNames.includes(name)) throw new Error(file + " 未知角色 " + name);
-    validate(config, name);
+    validate(config, host === "omp" ? file + ":" + name : name);
     const effective = {};
     for (const key of ["model", "thinking"]) {
       const value = config[host]?.[key] ?? config[key];

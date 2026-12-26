@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { reviewer, verdict, role } from '../../omp/reviewer.mjs';
+import { definitions } from '../../omp/roles.mjs';
+import { verdict, role } from '../../omp/reviewer.mjs';
 import { readFileSync } from 'node:fs';
 
 describe('managed omp reviewer', () => {
@@ -8,7 +9,7 @@ describe('managed omp reviewer', () => {
   const child = { agent: role, agentSource: 'user', id: run.agent, exitCode: 0, truncated: false, output: final };
   const event = (overrides = {}) => ({ details: { results: [{ ...child, ...overrides }] } });
   it('derives a read-only definition and the actual source from the observed child', () => {
-    const { file } = reviewer(process.cwd());
+    const { file } = definitions(process.cwd())[role];
     expect(file).toContain(readFileSync('agents/_shared/subagent-conduct.md', 'utf8').trim());
     expect(file).toContain('tools: [read]\nmcp: none');
     expect(file).not.toContain('tools: read, bash');

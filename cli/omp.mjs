@@ -1,11 +1,12 @@
 import { isDeepStrictEqual } from "node:util";
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { copyFileSync, constants, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync,
+import { lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync,
   readlinkSync, renameSync, rmdirSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { homedir } from 'node:os';
 import { copyFiles, ompFiles } from '../delegate/release.mjs';
+import { roleNames } from '../delegate/models.mjs';
 import { ompSetting } from '../delegate/toggle.ts';
 
 const stat = file => lstatSync(file, { throwIfNoEntry: false });
@@ -45,7 +46,7 @@ export function manageOmp(root, { profile, plugins, agent, base }, { command, dr
   const native = (...args) => execFileSync('omp', ['--profile', profile, 'plugin', ...args], {
     cwd: homedir(), encoding: 'utf8', timeout: 30000, stdio: ['ignore', 'pipe', 'pipe'],
   });
-  const describe = 'omp ' + profile + ' ' + dest + ' reviewer ' + role;
+  const describe = 'omp ' + profile + ' ' + dest + ' agents ' + join(dest, 'agents');
   directory(modules);
   directory(agents);
   directory(dest);
@@ -69,8 +70,16 @@ export function manageOmp(root, { profile, plugins, agent, base }, { command, dr
   const linked = () => stat(link)?.isSymbolicLink() && readlinkSync(link) === dest;
   const unchanged = (path, bytes) => bytes ? stat(path) && file(path).equals(bytes) : !stat(path);
   function checkFiles(data) {
+    // Only a matching legacy receipt and the original packaged bytes own a profile file.
+    const legacy = data && Object.hasOwn(data, 'role');
+    if (legacy && (fingerprint(role) !== data.role ||
+        !file(role).equals(file(join(dest, 'dist/nonllis_reviewer.md'))))) throw Error('Modified legacy reviewer ' + role);
+    for (const name of roleNames) {
+      const path = join(agents, 'nonllis_' + name + '.md');
+      if (stat(path) && !(legacy && path === role)) throw Error('Conflicting omp role ' + path);
+    }
     if (data ? (data.profile !== profile || data.agent !== agent || data.dest !== dest ||
-        data.tree !== fingerprint(dest) || data.role !== fingerprint(role) ||
+        data.tree !== fingerprint(dest) ||
         !isDeepStrictEqual(data, JSON.parse(file(receipt)))) : (stat(role) || stat(dest) || stat(receipt))) {
       throw Error('Modified or unmanaged omp installation ' + describe);
     }
@@ -122,7 +131,7 @@ export function manageOmp(root, { profile, plugins, agent, base }, { command, dr
   }
   if (!remove) for (const segment of ['dist', 'dist/omp', 'dist/omp/nonllis']) directory(join(root, segment));
   const version = !remove && validateSource(source);
-  if (command === 'doctor' && version !== record.version) throw Error('Run nonllis update omp: ' + describe);
+  if (command === 'doctor' && (version !== record.version || Object.hasOwn(record, 'role'))) throw Error('Run nonllis update omp: ' + describe);
   if (dryRun || command === 'doctor') return (dryRun ? 'dry-run ' : 'verified ') + describe;
 
   mkdirSync(plugins, { recursive: true });
@@ -151,7 +160,7 @@ export function manageOmp(root, { profile, plugins, agent, base }, { command, dr
     function detach() {
       checkFiles(record);
       move(receipt, join(stage, 'receipt'));
-      move(role, join(backup, 'role'));
+      if (Object.hasOwn(record, 'role')) move(role, join(backup, 'role'));
       move(dest, join(stage, 'old'));
     }
     preflight();
@@ -159,10 +168,7 @@ export function manageOmp(root, { profile, plugins, agent, base }, { command, dr
     if (!remove) {
       if (installed) detach();
       move(next, dest);
-      const stagedRole = join(backup, 'next');
-      copyFileSync(join(dest, 'dist/nonllis_reviewer.md'), stagedRole, constants.COPYFILE_EXCL);
-      move(stagedRole, role);
-      current = { profile, agent, dest, version, tree: fingerprint(dest), role: fingerprint(role) };
+      current = { profile, agent, dest, version, tree: fingerprint(dest) };
       const stagedReceipt = join(stage, 'new-receipt');
       writeFileSync(stagedReceipt, JSON.stringify(current) + '\n', { flag: 'wx', mode: 0o600 });
       move(stagedReceipt, receipt);

@@ -1,5 +1,5 @@
 /** 两端共用分工及交接条件。宿主权限、角色配置和项目的强制评审优先。 */
-export function roleGuidelines(prefix: "" | "acp_"): string[] {
+export function roleGuidelines(prefix: "" | "acp_" | "nonllis_"): string[] {
   return [
     `只读检索、追踪调用链交给 ${prefix}researcher，获批实现与验证交给 ${prefix}worker，限指定文件。沿用角色模型。`,
     `复杂依赖由 ${prefix}planner 拆解，方案取舍咨询 ${prefix}oracle，按项目门禁用独立的 ${prefix}reviewer。`,

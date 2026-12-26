@@ -31,7 +31,7 @@ export function identity(ctx: Context) {
 export function settings(home: string, env = process.env): Capabilities {
   try {
     if (ompHome(undefined, undefined, env).agent !== home || !lstatSync(home).isDirectory()) throw new Error("Invalid omp profile");
-    const delegation = ompSetting(home, "delegate").disabled ? "off" : "review";
+    const delegation = ompSetting(home, "delegate").mode;
     return { host: "omp", delegation, workflow: ompSetting(home, "workflow").disabled ? "off" : "on" };
   } catch (error) {
     const warning = String(error);

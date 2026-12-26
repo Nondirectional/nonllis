@@ -111,6 +111,10 @@ export function effectiveWorkflow(initial: WorkflowMode, current: WorkflowMode):
   return current === initial ? current : { warning: "Workflow 设置已变化，请重新启动宿主并新开会话。" };
 }
 
+export const ompEnabled = (home: string) => ({
+  path: join(home, "nonllis-omp-delegate.enabled"), content: "nonllis delegate on\n",
+});
+
 /** omp 默认只评审。即使宿主共享 agent 目录，也不能读写 Pi 的同名偏好。 */
 export function ompSetting(home: string, kind: "workflow" | "delegate") {
   const file = "nonllis-omp-" + kind + ".disabled";
@@ -118,7 +122,15 @@ export function ompSetting(home: string, kind: "workflow" | "delegate") {
   const content = kind === "workflow" ? workflowMarker : disabledMarker;
   const dir = lstatSync(home, { throwIfNoEntry: false });
   if (dir && !dir.isDirectory()) throw new Error("Invalid omp agent directory " + home);
-  const names = dir ? readdirSync(home).filter(n => n.toLowerCase() === file) : [];
-  if (names.length && (names.length !== 1 || !hasMarker(path, content))) throw new Error("Invalid omp setting " + path);
-  return { path, content, disabled: names.length > 0 };
+  const on = ompEnabled(home);
+  const names = dir ? readdirSync(home).map(n => n.toLowerCase()).filter(n =>
+    n === file || (kind === "delegate" && n === basename(on.path))) : [];
+  const enabled = names[0] === basename(on.path);
+  const marker = enabled ? on : { path, content };
+  if (names.length && (names.length !== 1 || !hasMarker(marker.path, marker.content))) {
+    throw new Error("Invalid omp setting " + marker.path);
+  }
+  const disabled = names.length > 0 && !enabled;
+  const mode: DelegateState = disabled ? "off" : enabled || kind === "workflow" ? "on" : "review";
+  return { path, content, disabled, mode };
 }

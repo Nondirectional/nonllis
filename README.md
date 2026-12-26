@@ -36,12 +36,14 @@ nonllis workflow status omp
 nonllis delegate status omp
 ```
 
-安装器将白名单内的插件复制到所选 profile，通过原生 `omp plugin link` 注册，并安装独立的 `nonllis_reviewer`。用 `--profile work` 指定命名 profile，例如 `nonllis install omp --profile work`，用 `omp --profile work` 启动。省略时依次读取 `OMP_PROFILE`、`PI_PROFILE`，缺省为 default。保持各次命令的环境一致。使用相对 HOME 的 `PI_CONFIG_DIR`（默认 .omp）。默认 profile 可用绝对路径 `PI_CODING_AGENT_DIR` 覆盖代理目录，命名 profile 使用自己的 agent 目录。请为 omp 单独设目录，避免指向项目、链接或其他宿主。旧命令的 `all` 仍只操作 Pi 和 Codex。
+安装器将白名单内的插件复制到所选 profile，通过原生 `omp plugin link` 注册，五个角色随插件提供，不写入用户的 agents 目录。用 `--profile work` 指定命名 profile，例如 `nonllis install omp --profile work`，用 `omp --profile work` 启动。省略时依次读取 `OMP_PROFILE`、`PI_PROFILE`，缺省为 default。保持各次命令的环境一致。使用相对 HOME 的 `PI_CONFIG_DIR`（默认 .omp）。默认 profile 可用绝对路径 `PI_CODING_AGENT_DIR` 覆盖代理目录，命名 profile 使用自己的 agent 目录。请为 omp 单独设目录，避免指向项目、链接或其他宿主。旧命令的 `all` 仍只操作 Pi 和 Codex。
 
 - 重启后，在已有项目中用 `/nonllis-status` 查任务，核对原 PRD 和批准范围，再用 `/nonllis-start <任务目录名>` 接续。返回 Pi 或 Codex 也要按名接续，无需重新 init。新项目用 `/nonllis-init`。
 - 默认 Workflow 开启，派发为 review。用 `/nonllis-finish` 预览、评审和选择性提交。实测使用回环 OpenAI Completions。角色被遮蔽、请求隔离或评审来源无法核实时，停止提交和收尾，运行 `nonllis doctor omp`，检查项目同名角色和宿主设置，修复后重新验证和评审。
-- `nonllis workflow off omp` 只保留 Core 查询，`nonllis workflow on omp` 恢复。仅用户明确选择 `nonllis delegate off omp` 时改为逐行自检，`nonllis delegate review omp` 恢复。修改后重启。omp 尚不支持 delegate on、五角色和 submodel。
-- 升级或回退时先安装目标版本的离线 CLI，再执行 `nonllis update omp` 和 `nonllis doctor omp`。遇手改或链接冲突，先备份并检查报告的路径，恢复原受管文件后重试。用 `nonllis uninstall omp` 移除注册和受管文件，保留开关及项目数据。命名 profile 的各条命令均加同一个 `--profile`。
+- `nonllis workflow off omp` 只保留 Core 查询，`nonllis workflow on omp` 恢复。仅用户明确选择 `nonllis delegate off omp` 时改为逐行自检，`nonllis delegate review omp` 恢复。修改后重启。原生 task 及其他角色保留。
+- 显式运行 `nonllis delegate on omp` 并重启后，在活动任务检出根用原生 `task`，一次派发一个角色并等待结果。调研、规划、比选分别使用 `nonllis_researcher`、`nonllis_planner`、`nonllis_oracle`。在 `task` 字段写目标，`solutionSpace` 传 JSON 字符串，例如 `{"read":["/repo/src/a.ts"],"acceptance":"列出调用链"}`。工具只能读取交接清单和任务材料。
+- 实施阶段用 `nonllis_worker` 时，主会话核对用户授权并补上 `approvedTask`（任务目录名）和 `write`（可写文件的绝对路径数组）。只开放 read 和 write，目录须已存在。可写路径须能用于当前检出的选择性提交，不能含空格、被 Git 忽略或属于其他独立仓。独立成员仓可按清单只读调研。受管角色绑定当前检出，不支持另传 `isolated: true` 或自定义工具集，遇到这些请求会拒绝派发。主会话检查实际差异并执行验证，预览提交时用 `grep` 明确选择 worker 的行。独立评审仍由 `/nonllis-finish` 绑定候选补丁。
+- 升级时先安装目标版本的离线 CLI，再执行 `nonllis update omp` 和 `nonllis doctor omp`。回退到仅有 reviewer 的旧版前，先用新版切回 `nonllis delegate review omp`（已选 off 时保留 off），运行 `nonllis uninstall omp`，再安装旧版 CLI 并执行 `nonllis install omp`。遇手改或链接冲突，先备份并检查报告的路径，恢复原受管文件后重试。用 `nonllis uninstall omp` 移除注册和受管文件，保留开关及项目数据。命名 profile 的各条命令均加同一个 `--profile`。
 - 构建后运行 `npm run test:omp` 验证真实宿主。单跑 `npm run test:omp -- handoff` 检查四向接续和收尾，测试机需要三个宿主。
 
 ## 只使用项目上下文
@@ -186,19 +188,21 @@ Pi 1.9 在等待子代理收尾时没有提供可用的 RPC 中止信号。扩�
 
 ## 模型偏好
 
-可选的 `.nonllis/agents.json` 按字段覆盖角色。示例里的 Pi 模型 ID 是占位值，需替换为本机可用值。配置只存标识和思考等级，不存凭据。
+可选的 `.nonllis/agents.json` 按字段覆盖角色。示例里的 Pi 和 omp 模型 ID 是占位值，需替换为本机可用值。配置只存标识和思考等级，不存凭据。
 
 ```json
 {
   "reviewer": {
     "thinking": "high",
     "pi": { "model": "provider/model-id" },
+    "omp": { "model": "provider/model-id" },
     "codex": { "model": "gpt-6.2-sol" }
   }
 }
 ```
 
-- 项目偏好中宿主专属字段优先，其次共享字段。两端通用等级为 `minimal / low / medium / high / xhigh / max`。专属值应放进 `pi` 或 `codex`，并核实所选模型支持。
+- 项目偏好中宿主专属字段优先，其次共享字段。共享等级为 `minimal / low / medium / high / xhigh / max`。专属值应放进 `pi`、`omp` 或 `codex`，并核实所选模型支持。
+- omp 无项目偏好时沿用宿主路由。显式模型要求精确的 `provider/model-id`，由原生 `task.perCallModel` 和操作者授权控制。思考等级还受 `task.maxEffort`、`task.capEffortAtParent` 和模型能力限制。仅指定等级时核对原生继承结果，无法证明一致便拒绝派发。当前核验范围为 OpenAI Completions 请求，非 off 等级须能核对 `reasoning_effort`。通过 omp 自身调整全局设置，nonllis 不写 `modelRoles`，不提供 `submodel omp`。
 - Pi 在派发时重读配置。沿用 `.pi/agents/`、用户角色目录和内置模板，`/submodel` 显示生效文件。显式派发参数按 Pi 规则优先。内置角色默认思考等级为 max。
 - Pi 首次通过 `/submodel` 或 `nonllis submodel pi` 设置内置角色时，用户文件的正文只保存 `<!-- nonllis:use-builtin -->`。保留这一行即可随包更新角色描述、正文和守则，模型与思考等级仍取自配置。要定制提示词，把标记换成自己的正文。旧文件不会自动改写。要让旧副本跟随更新，先备份并核对定制内容，再仅将头部结束线下方的正文替换为这行标记。
 - Codex 项目级解析在上述项目偏好之后，按字段回退到 `.codex/acp-delegate.json`、本机 `$CODEX_HOME/acp-delegate.json`（默认 `~/.codex/acp-delegate.json`）及宿主默认。用户级只读本机偏好和宿主默认。更改共享设置、本机偏好或用户级 Skill 安装状态后，对已有项目重新运行 `node install.mjs codex --project /path/to/project`，再新开会话。项目生成物可能含本机模型选择，跨设备只同步共享配置即可。

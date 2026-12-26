@@ -1,7 +1,7 @@
 /** 预检所有目标，避免第二个宿主配置异常时只切换一端。 */
 import { closeSync, fstatSync, lstatSync, mkdirSync, openSync, unlinkSync, writeFileSync } from "node:fs";
 import { resolve, sep } from "node:path";
-import { ompSetting, disabledMarker, hasMarker, markerPath, modeFromHome, reviewMarker, reviewMarkerPath,
+import { ompEnabled, ompSetting, disabledMarker, hasMarker, markerPath, modeFromHome, reviewMarker, reviewMarkerPath,
   workflowMarker, workflowMarkerPath, workflowFromHome, type DelegateHost, type DelegateState } from "../delegate/toggle.ts";
 import { modelHome, sameHostDirectory } from "./home.ts";
 
@@ -122,16 +122,18 @@ function configure(setting: typeof delegation, action: DelegateState | "status",
 
 export function setOmpSetting(home: string, kind: "workflow" | "delegate", action: string) {
   const marker = ompSetting(home, kind);
-  const enabled = kind === "workflow" ? "on" : "review";
-  if (!["off", "status", enabled].includes(action)) throw new Error("Invalid omp " + kind + " action");
-  if (action === "off" && !marker.disabled) {
-    mkdirSync(home, { recursive: true });
-    createMarker(marker);
-  } else if (action === enabled && marker.disabled) {
-    if (!matches(marker)) throw new Error("Changed omp setting " + marker.path);
-    unlinkSync(marker.path);
+  const setting = {
+    label: "omp " + kind,
+    read: (dir: string) => ompSetting(dir, kind).mode,
+    marker: (dir: string, mode: DelegateState) => mode === "off" ? marker :
+      kind === "delegate" && mode === "on" ? ompEnabled(dir) : null,
+  };
+  if (action !== "status" && action !== "on" && action !== "off" && !(action === "review" && kind === "delegate")) {
+    throw new Error("Invalid omp " + kind + " action");
   }
-  const current = ompSetting(home, kind).disabled ? "off" : enabled;
+  if (action !== "status" && action !== marker.mode) change(setting, home, marker.mode, action);
+  const current = setting.read(home);
   if (action !== "status" && current !== action) throw new Error("Cannot verify " + marker.path);
-  return "omp " + current + " (" + marker.path + ")" + (action === "status" ? "" : " 请重新启动宿主并新开会话。");
+  return "omp " + current + " (" + (setting.marker(home, current)?.path ?? "default") + ")" +
+    (action === "status" ? "" : " 请重新启动宿主并新开会话。");
 }

@@ -8,7 +8,8 @@ it("only targets omp explicitly and preserves two-host defaults", () => {
   expect(parseCommand(["install", "omp", "--profile", "work"])).toMatchObject({ kind: "omp", profile: "work" });
   expect(parseCommand(["delegate", "review", "omp"])).toMatchObject({ kind: "omp" });
   expect(parseCommand(["workflow", "off"])).toMatchObject({ host: "all" });
-  for (const command of ["delegate on omp", "workflow review omp", "submodel omp", "install all --profile x",
+  expect(parseCommand(["delegate", "on", "omp"])).toMatchObject({ kind: "omp", action: "on" });
+  for (const command of ["workflow review omp", "submodel omp", "install all --profile x",
     "update omp --profile x --profile y"]) expect(() => parseCommand(command.split(" "))).toThrow();
 });
 

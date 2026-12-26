@@ -1,3 +1,5 @@
+import { readProjectModels } from '../delegate/models.mjs';
+import { guidance, visibleRoster } from './delegate.mjs';
 import { installFinish } from './finish.mjs';
 import { entries, expand } from './entries.mjs';
 import { fileURLToPath } from 'node:url';
@@ -45,7 +47,7 @@ function definitions(binding) {
   });
 }
 
-export function install(api, home, env = process.env) {
+export function install(api, home, env = process.env, native) {
   const initial = settings(home, env);
   let turn;
   let blocked = initial.workflow !== 'on';
@@ -59,9 +61,13 @@ export function install(api, home, env = process.env) {
   }
   const resolve = (ctx, signal) => bind(ctx, executor(api, identity(ctx).cwd, signal), capabilities());
 
-  const close = installFinish(api, home, packageRoot, async ctx => {
+  const close = installFinish(api, native, packageRoot, async ctx => {
     const binding = await resolve(ctx);
     if (!turn || binding.stamp !== turn.stamp) throw Error('Stale workflow turn');
+    if (binding.ws) {
+      binding.models = projectModels(binding);
+      if (turn.models !== binding.models) throw Error('Changed .nonllis/agents.json. Refresh the turn.');
+    }
     return binding;
   }, refresh, () => turn);
 
@@ -126,6 +132,11 @@ export function install(api, home, env = process.env) {
     registered = true;
   }
 
+  function projectModels(binding) {
+    try { return JSON.stringify(readProjectModels(binding.ws.checkoutRoot, 'omp')); }
+    catch (error) { return String(error); }
+  }
+
   async function refresh(ctx) {
     turn = undefined;
     try {
@@ -144,8 +155,9 @@ export function install(api, home, env = process.env) {
         const startup = await renderStartup(ws, exec, packageRoot, caps);
         const state = await renderState(ws, exec, packageRoot, { capabilities: caps });
         text = ['Current omp nonllis state. Supersedes prior snapshots.', startup, state,
-          text || modeNotice(caps.delegation), caps.workflow === 'on' ? pending : ''].filter(Boolean).join('\n');
+          text || (caps.delegation === 'on' ? guidance : modeNotice(caps.delegation)), caps.workflow === 'on' ? pending : ''].filter(Boolean).join('\n');
       }
+      if (ws) binding.models = projectModels(binding);
       turn = binding;
       return text;
     } catch (error) {
@@ -163,6 +175,11 @@ export function install(api, home, env = process.env) {
     if (!text) return;
     const prompt = event.systemPrompt;
     return { systemPrompt: Array.isArray(prompt) ? [...prompt, text] : prompt + '\n' + text };
+  });
+  api.on('before_provider_request', ({ payload }, ctx) => {
+    if (ctx.agent?.kind !== 'main') return;
+    const caps = capabilities();
+    return visibleRoster(payload, caps.workflow === 'on' && turn?.ws && !turn.repair ? caps.delegation : 'off');
   });
   api.on('tool_result', async (event, ctx) => {
     if (!toolDefinitions.some(t => t.name === event.toolName) || event.isError) return;

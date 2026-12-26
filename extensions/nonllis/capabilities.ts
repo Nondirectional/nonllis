@@ -21,7 +21,8 @@ export function memberPaths(ws: Workspace): string {
 /** 仅在启动和显式查询展示设置来源，项目规则按当次检出解析。 */
 export function capabilitySummary(ws: Workspace, caps: Capabilities): string {
   const rules = ["workflow.md", "workflow.local.md"].filter(file => existsSync(join(ws.checkoutRoot, ".nonllis", file)));
-  const delegation = caps.host === "omp" && caps.delegation === "review" ? "review" : source(caps.delegation);
+  const delegation = caps.host === "omp" && caps.delegation === "on" ? "on (user)" :
+    caps.host === "omp" && caps.delegation === "review" ? "review" : source(caps.delegation);
   return `Core: ${ws.checkoutRoot.replace(/[\x00-\x1f\u2028\u2029]/g, "?")} | ${caps.host} Workflow ${source(caps.workflow)} | Delegate ${delegation}` +
     (rules.length ? " | Project: " + rules.join(", ") : "");
 }

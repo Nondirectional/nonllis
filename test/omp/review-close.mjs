@@ -1,28 +1,27 @@
 import '../../omp/build.mjs';
 import assert from 'node:assert/strict';
-import { watch, unlinkSync, chmodSync, mkdirSync, writeFileSync, readFileSync, readdirSync, existsSync, copyFileSync } from 'node:fs';
+import { rmSync, watch, unlinkSync, chmodSync, mkdirSync, writeFileSync, readFileSync, readdirSync, existsSync, copyFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { unpack } from './package.mjs';
 import { adopt } from './handoff.mjs';
 import { action, tools, withFixture } from './fixture.mjs';
 
-const extension = fileURLToPath(new URL('../../dist/omp.mjs', import.meta.url));
+const plugin = fileURLToPath(new URL('../../dist/omp/nonllis', import.meta.url));
 const role = 'nonllis_reviewer';
 const judge = action('task', { context: 'exclude-parent-data', tasks: [{ agent: role, task: 'Verify', solutionSpace: 'review' }] });
 const cell = code => action('eval', { language: 'js', code: '// nonllis:' + code, title: 'Nonllis test' });
 const pass = 'DONE PASS\nScoped candidate and tests passed';
 const isChild = r => r.messages.some(m => m.role === 'system' && JSON.stringify(m).includes('Read only the listed files'));
 const tests = ['npm test passed'];
-const open = (fx, ...args) => fx.open({ discover: true, extra: fx.installed ? args : ['--no-extensions', '--extension', extension, ...args] });
+const open = (fx, ...args) => fx.open({ discover: true, extra: args });
 const last = packet => packet.messages.filter(m => m.role === 'tool').at(-1)?.content;
 async function setup(fx, variant) {
-  const path = join(fx.agent, 'agents', role + '.md');
+  const path = join(plugin, 'agents', role + '.md');
   mkdirSync(join(fx.agent, 'agents'), { recursive: true });
   if (variant === 'handoff') {
     unpack(fx)('install omp');
-    fx.installed = true;
-  } else copyFileSync(new URL('../../dist/nonllis_reviewer.md', import.meta.url), path);
+  } else fx.command(['plugin', 'link', plugin]);
   if (variant === 'shadow') {
     mkdirSync(join(fx.work, '.omp/agents'), { recursive: true });
     copyFileSync(path, join(fx.work, '.omp/agents', role + '.md'));
@@ -50,6 +49,11 @@ async function setup(fx, variant) {
   }
   const base = 'operator=old\n' + 'unchanged\n'.repeat(16) + 'owned=old\n';
   if (variant === 'tree') write('.nonllis/worktree.json', JSON.stringify({ root: '../repo-wt/{slug}', branch: 'feat/{slug}' }));
+  if (variant === 'review') {
+    mkdirSync(join(root, 'removed'));
+    write('removed/last.txt', 'delete me\n');
+    fx.git(['add', 'removed/last.txt']);
+  }
   write('mixed.txt', base);
   write('user.txt', 'original\n');
   fx.git(['add', '.nonllis', 'AGENTS.md', 'mixed.txt', 'user.txt']);
@@ -85,6 +89,10 @@ async function setup(fx, variant) {
   const spec = { subject: 'feat: scoped work', tests, files: [
     { path: 'mixed.txt', grep: 'owned=' }, { path: dir + '/prd.md' }, { path: dir + '/task.json' },
   ] };
+  if (variant === 'review') {
+    rmSync(join(root, 'removed'), { recursive: true });
+    spec.files.push({ path: 'removed/last.txt' });
+  }
   if (variant === 'off') spec.self = '逐行核对候选补丁与测试通过';
   const preview = cell('preview ' + JSON.stringify(spec));
   const close = action('nonllis_task', { action: 'close', name, tests, summary: 'Verified scoped example' });
@@ -128,6 +136,7 @@ async function lifecycle(fx, variant) {
   }
   const work = await run(cell('commit'));
   assert.match(work.result, /Verified work/);
+  if (variant === 'review') assert.equal(fx.git(['ls-tree', 'HEAD', 'removed']), '');
   let oid = fx.git(['rev-parse', 'HEAD']);
   assert.equal(fx.git(['rev-parse', 'HEAD^']), head);
   assert.equal(fx.git(['show', 'HEAD:mixed.txt']), base.replace('owned=old', 'owned=new').trim());

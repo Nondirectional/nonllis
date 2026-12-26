@@ -1,25 +1,18 @@
 import { readFileSync, lstatSync, realpathSync } from 'node:fs';
-import { join, resolve } from 'node:path';
-
+import { dirname, join } from 'node:path';
+import { allowedFile, verifyTargets } from './delegate.mjs';
+import { preference, verifyModel } from './models.mjs';
 
 export const role = 'nonllis_reviewer';
 const prefix = 'DONE PASS\n';
-const protocol = '仅在验收通过时输出 DONE PASS，换行后写明确通过的结论与核验依据。否则输出 BLOCKED 和原因。';
-
-export function reviewer(root) {
-  const read = file => readFileSync(join(root, 'agents', file), 'utf8').trim();
-  const body = [read('_shared/subagent-conduct.md'), read('reviewer.md').replace(/^---\n[\s\S]*?\n---\n/, '').trim(), protocol].join('\n\n');
-  const file = ['---', 'name: ' + role, 'description: 独立核对 nonllis 候选补丁和验证证据。',
-    'tools: [read]', 'mcp: none', 'blocking: true', 'memory: false', '---', body, ''].join('\n');
-  return { body, file };
-}
-
-function managed(home, root, cwd, definition) {
-  const path = join(home, 'agents', role + '.md');
-  if (!lstatSync(join(home, 'agents')).isDirectory() || !lstatSync(path).isFile()) throw Error('Unsafe role path');
-  if (lstatSync(path).nlink !== 1 || readFileSync(path, 'utf8') !== definition.file) throw Error('Unverified reviewer definition');
-  for (const base of new Set([root, cwd])) {
-    if (lstatSync(join(base, '.omp/agents', role + '.md'), { throwIfNoEntry: false })) throw Error('Project shadows reviewer');
+async function managed(native, root, cwd, name) {
+  const definition = native.roles[name];
+  const path = join(root, 'agents', name + '.md');
+  const actual = (await native.discoverAgents(cwd)).agents.find(agent => agent.name === name);
+  if (actual?.source !== 'user' || !actual.filePath || !lstatSync(actual.filePath).isFile() || realpathSync(actual.filePath) !== realpathSync(path) ||
+      !lstatSync(join(root, 'agents')).isDirectory() || !lstatSync(path).isFile() || lstatSync(path).nlink !== 1 ||
+      readFileSync(path, 'utf8') !== definition.file || actual.systemPrompt !== definition.body) {
+    throw Error('Shadowed or unverified packaged role ' + name);
   }
 }
 
@@ -30,11 +23,13 @@ export function verdict(run, event) {
   const result = results?.[0];
   if (event.isError || results?.length !== 1 || !run?.ended || run.invalid || !run.requests ||
       !validId(run.session) || !validId(run.agent) || !validId(result?.id) ||
-      result.agent !== role || result.agentSource !== 'user' || result.id !== run.agent ||
+      result.agent !== (run.name ?? role) || result.agentSource !== 'user' || result.id !== run.agent ||
       result.exitCode !== 0 || result.aborted || result.error || result.truncated !== false ||
-      result.output !== run.final || !run.final?.startsWith(prefix) || !run.final.slice(prefix.length).trim()) {
-    throw Error('Independent review pending. Verify source, isolation and complete final result.');
+      result.output !== run.final || !run.final ||
+      ((!run.name || run.name === role) && (!run.final.startsWith(prefix) || !run.final.slice(prefix.length).trim()))) {
+    throw Error('Unverified nonllis result. Verify source, isolation and complete final result.');
   }
+  if (run.name && run.name !== role) return run.final;
   return { kind: 'independent', source: 'omp/' + run.session, outcome: 'passed', conclusion: run.final.slice(prefix.length).trim() };
 }
 
@@ -48,33 +43,40 @@ export function builtin(api, name) {
   return tools.length === 1 && source?.source === 'builtin' && source.path === '<builtin:' + name + '>' && !tools[0].mcpServerName;
 }
 
-export function installReviewer(api, home, packageRoot) {
-  const definition = reviewer(packageRoot);
+export function installReviewer(api, native, packageRoot, resolve) {
+  const known = name => Object.hasOwn(native?.roles ?? {}, name);
+  const verify = (ctx, name = role) => managed(native, packageRoot, ctx.cwd, name);
   const children = new Map();
-  const isChild = ctx => ctx.agent?.kind === 'sub' && ctx.agent.name === role;
+  const isChild = ctx => ctx.agent?.kind === 'sub' && known(ctx.agent.name);
   const child = ctx => children.get(ctx.sessionManager.getSessionId());
   let pending;
-  const deny = { block: true, reason: 'Unverified nonllis reviewer' };
+  const deny = { block: true, reason: 'Unverified nonllis role' };
   api.on('before_subagent_spawn', (event, ctx) => {
     if (isChild(ctx)) return deny;
-    if (event.agent !== role) return;
-    if (!pending || pending.call !== event.parentToolCallId || pending.spawned ||
+    if (!known(event.agent)) return;
+    if (!pending || pending.name !== event.agent || pending.call !== event.parentToolCallId || pending.spawned ||
         event.invocationKind !== 'task' || event.itemIndex !== 0 || ctx.agent.kind !== 'main' ||
         ctx.sessionManager.getSessionId() !== pending.main) return deny;
     pending.spawned = true;
+    if (pending.pref.selector && (event.patterns.length !== 1 || event.patterns[0] !== pending.pref.selector)) {
+      pending.invalid = true;
+      return { block: true, reason: pending.pref.source + ' conflicts with omp routing' };
+    }
   });
   api.on('session_start', async (_, ctx) => {
     if (!isChild(ctx)) return;
-    await api.setActiveTools(api.getActiveTools().filter(name => name === 'read'));
+    await api.setActiveTools(api.getActiveTools().filter(name => native.roles[ctx.agent.name].tools.includes(name)));
   });
   api.on('before_agent_start', (event, ctx) => {
     if (!isChild(ctx)) return;
+    const definition = native.roles[ctx.agent.name];
     const prompt = [event.systemPrompt].flat().join('\n');
-    const matches = [...runs.values()].filter(r => r.spawned && prompt.includes(r.ticket));
+    const matches = [...runs.values()].filter(r => r.spawned && (r.flat ? event.prompt : prompt)?.includes(r.ticket));
     const run = matches[0];
     const session = ctx.sessionManager.getSessionId();
-    if (matches.length !== 1 || run.session || !validId(session) || !validId(ctx.agent.id) || session === run.main || ctx.agent.depth !== 1 ||
-        ctx.agent.parentId !== run.parent || !prompt.includes('⁂ Role\n' + definition.body + '\n\n⁂ Context\n' + run.ticket)) {
+    if (matches.length !== 1 || run.name !== ctx.agent.name || run.session || !validId(session) || !validId(ctx.agent.id) || session === run.main || ctx.agent.depth !== 1 ||
+        ctx.agent.parentId !== run.parent || !prompt.includes('⁂ Role\n' + definition.body +
+          (run.flat ? '' : '\n\n⁂ Context\n' + run.ticket))) {
       if (run) run.invalid = true;
       return { systemPrompt: ['Unverified role. Stop.'] };
     }
@@ -83,28 +85,37 @@ export function installReviewer(api, home, packageRoot) {
     children.set(session, run);
     return { systemPrompt: [definition.body, run.brief] };
   });
-  api.on('before_provider_request', ({ payload }, ctx) => {
+  api.on('before_provider_request', async ({ payload }, ctx) => {
     if (!isChild(ctx)) return;
     const run = child(ctx);
-    const allowed = payload.tools?.filter?.(t => t.type === 'function' && t.function?.name === 'read');
-    if (!run || run.invalid || !builtin(api, 'read') || !Array.isArray(payload.messages) || allowed?.length !== 1 ||
-        !payload.messages.some(m => m.role === 'system' && JSON.stringify(m).includes(run.ticket))) {
-      if (run) run.invalid = true;
+    try {
+      if (!run || run.invalid) throw Error('Unverified nonllis child');
+      await run.check();
+      verifyModel(run.pref, ctx.model, api.getThinkingLevel(), payload);
+      const allowed = payload.tools.filter(t => t.type === 'function' && run.tools.includes(t.function?.name));
+      if (run.invalid || run.tools.some(name => !builtin(api, name) ||
+          allowed.filter(t => t.function.name === name).length !== 1) ||
+          !payload.messages.some(m => m.role === 'system' && JSON.stringify(m).includes(run.ticket))) {
+        throw Error('Unverified child tools or context');
+      }
+      run.requests++;
+      return { ...payload, tools: allowed };
+    } catch (error) {
+      if (run) { run.invalid = true; run.problem = String(error); }
       ctx.abort();
       return { ...payload, messages: [], tools: [] };
     }
-    run.requests++;
-    return { ...payload, tools: allowed };
   });
-  api.on('tool_call', (event, ctx) => {
+  api.on('tool_call', async (event, ctx) => {
     if (!isChild(ctx)) return;
     const run = child(ctx);
-    if (run && !run.invalid && event.toolName === 'read' && builtin(api, 'read') && typeof event.input.path === 'string') {
-      const path = resolve(ctx.cwd, event.input.path);
-      try {
-        if (event.input.path === path && run.files.includes(path) && realpathSync(path) === path && lstatSync(path).isFile()) return;
-      } catch { /* not an approved regular file */ }
-    }
+    try {
+      await run.check();
+      const path = event.input.path;
+      const write = event.toolName === 'write';
+      if (!run.invalid && run.requests && run.tools.includes(event.toolName) && builtin(api, event.toolName) &&
+          (write ? run.write : run.files).includes(path) && allowedFile(path, write)) return;
+    } catch { /* Unverified session or file. */ }
     if (run) run.invalid = true;
     return deny;
   });
@@ -114,7 +125,7 @@ export function installReviewer(api, home, packageRoot) {
     if (!isChild(ctx)) return;
     const run = child(ctx);
     if (run && ((message.role === 'toolResult' && message.isError) ||
-        (message.role === 'assistant' && message.content.some(c => c.type === 'toolCall' && c.name !== 'read')))) {
+        (message.role === 'assistant' && message.content.some(c => c.type === 'toolCall' && !run.tools.includes(c.name))))) {
       run.invalid = true;
     }
   });
@@ -138,20 +149,47 @@ export function installReviewer(api, home, packageRoot) {
   }
   return {
     clear,
-    verify(ctx, root) { managed(home, root, ctx.cwd, definition); },
-    begin(ctx, call, info) {
+    verify,
+    async begin(ctx, call, info, binding, flat) {
       clear();
-      managed(home, info.root, ctx.cwd, definition);
-      if (![call, ctx.agent.id, ctx.sessionManager.getSessionId()].every(validId)) throw Error('Missing reviewer parent identity');
-      pending = { ...info, call, parent: ctx.agent.id, main: ctx.sessionManager.getSessionId(), requests: 0 };
-      runs.set(info.ticket, pending);
-      return { context: info.ticket, tasks: [{ agent: role, task: 'Review the supplied nonllis candidate.', solutionSpace: 'Read only.' }] };
+      const name = info.name ?? role;
+      const { key, tools } = native.roles[name];
+      const pref = preference(info.root, key);
+      if (![call, ctx.agent.id, ctx.sessionManager.getSessionId()].every(validId)) throw Error('Missing parent identity');
+      const locations = [...new Set(info.files.map(dirname))].map(path => {
+        const { dev, ino } = lstatSync(path);
+        return { path, dev, ino };
+      });
+      const run = { ...info, name, flat, tools, pref, call, parent: ctx.agent.id, main: ctx.sessionManager.getSessionId(), requests: 0 };
+      run.check = async () => {
+        await verify(ctx, name);
+        const live = await resolve(ctx);
+        await verifyTargets(live, info.write);
+        info.checkScope?.();
+        for (const { path, dev, ino } of locations) {
+          const now = lstatSync(path);
+          if (dev !== now.dev || ino !== now.ino) throw Error('Dispatch directory changed');
+        }
+        if (run.invalid || binding.stamp !== live.stamp || live.capabilities.workflow !== 'on' ||
+            live.capabilities.delegation !== binding.capabilities.delegation ||
+            JSON.stringify(preference(info.root, key)) !== JSON.stringify(pref)) throw Error('Changed dispatch binding or model preference');
+      };
+      await run.check();
+      pending = run;
+      runs.set(info.ticket, run);
+      const item = { agent: name, task: 'Complete the supplied nonllis assignment.', solutionSpace: 'Follow the explicit file limits.',
+        ...(pref.selector ? { model: pref.selector } : {}) };
+      return flat ? { ...item, task: info.ticket } : { context: info.ticket, tasks: [item] };
     },
-    end(ctx, event) {
+    async end(ctx, event) {
       try {
-        if (!pending || event.toolCallId !== pending.call || ctx.sessionManager.getSessionId() !== pending.main) throw Error('Wrong review session');
-        managed(home, pending.root, ctx.cwd, definition);
-        return verdict(pending, event);
+        const run = pending;
+        if (!run || event.toolCallId !== run.call || ctx.sessionManager.getSessionId() !== run.main) throw Error('Wrong dispatch session');
+        if (run.problem) throw Error(run.problem);
+        if (!run.requests && run.pref.selector) throw Error(run.pref.source + ' rejected by omp. Check task.perCallModel and grants. ' +
+          (event.content?.[0]?.text ?? ''));
+        await run.check();
+        return verdict(run, event);
       } finally { clear(); }
     },
   };

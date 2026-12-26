@@ -100,7 +100,7 @@ export function ompHome(root?: string, requested?: string, env = process.env) {
   }
   const overlap = (a: string, b: string) => a === b || a.startsWith(b + sep) || b.startsWith(a + sep);
   for (const dir of [agent, plugins]) {
-    if (dir.split(sep).some(p => /^nonllis-(?:omp-)?(?:workflow|delegate)\.(disabled|review)$/i.test(p)) ||
+    if (dir.split(sep).some(p => /^nonllis-(?:omp-)?(?:workflow|delegate)\.(disabled|review|enabled)$/i.test(p)) ||
         !isAbsolute(dir) || resolve(dir) !== dir || (root && overlap(dir, resolve(root))) ||
         protectedDirs.some(p => overlap(dir.toLowerCase(), resolve(p).toLowerCase())) ||
         modelHome("pi", process.cwd(), { PI_CODING_AGENT_DIR: dir }) !== dir) throw new Error("Unsafe omp directory " + dir);
