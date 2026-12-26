@@ -1,0 +1,12 @@
+{
+  "name": "12-26-bench-paired-report",
+  "title": "P0.7 提供分层统计、交付质量与配对差异报告",
+  "status": "in_progress",
+  "created_at": "2026-12-26",
+  "completed_at": null,
+  "branch": "main",
+  "parent": "12-26-evaluation-first-roadmap",
+  "notes": "",
+  "tier": "large",
+  "tier_base": "large"
+}

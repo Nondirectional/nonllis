@@ -8,6 +8,9 @@ applies-to:
   - bench/run.mjs
   - bench/review-modes.mjs
   - bench/report.mjs
+  - bench/report-seven.mjs
+  - bench/report-metrics.mjs
+  - bench/report-render.mjs
   - bench/test
 read-when: 修改基准的行为证据、阶段、回执、评审资格、评分规则或统计分母
 max-lines: 60
@@ -42,3 +45,10 @@ const eligible = confirmed && verdict === true && stable === true
 ```
 
 运行 `node --test bench/test/{behavior,phases,close,provider}.test.mjs` 验证乱序、复用、取消、冲突和中断。运行 `node bench/behavior-probe.mjs` 与 `node bench/review-modes.mjs` 核对两端真实宿主回执。
+
+## 报告复核
+
+- 业务交付率用全部真实有效终态，超时计未交付。业务字段、格式和流程的已知比例分别算。配对的格式和流程差只用两侧适用且明确的交集。无格式要求的题目不能在总表记不适用却在配对表计差。
+- 主答检测与独立评审分开取证。保留 audit 小结但丢失评审历史时，曾把缓存的子结论计入一致率。根因是分别信任多个摘要。缺失独立回执时保留有证据的主答，子评审和一致性未知。已有取消、错误或未完成回执却附带已核实结论时拒绝。
+- 必审资格、首末标签、核实布尔值和已有逐次证据须一致。首次失败后原样再审即使口头通过也不计已修复。复审计数要有此前的明确失败、后续变化和明确结论。评审题正确否决不进入实施首审通过率。
+- 用 `node --test bench/test/report-seven.test.mjs` 验证保留主答但移除行为、回执或诊断的反例，及真实修复后复审的正例。

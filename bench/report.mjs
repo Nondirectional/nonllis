@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
@@ -6,7 +6,7 @@ import { pilot } from './plan.mjs';
 import { withReviewEvidence } from './phases.mjs';
 import { backendLabel, spending } from './meter.mjs';
 import { groups as modernGroups } from './groups.mjs';
-import { reportSeven } from './report-seven.mjs';
+import { analyzeSeven, reportSeven } from './report-seven.mjs';
 
 const GROUPS = ['00', '01', '10', '11'];
 const VALID_STATUS = new Set(['pass', 'fail', 'timeout']);
@@ -867,18 +867,41 @@ function pilotBudget(current, base) {
   return lines;
 }
 
-export function report(input, baseline = []) {
+function validateManifests({current,baseline}) {
+  for (const m of [current,baseline]) {
+    if (m!=null && (!Array.isArray(m.jobs) || !m.jobs.length || m.jobs.some(j=>!j || typeof j!=='object')))
+      throw Error('Invalid benchmark manifest');
+  }
+}
+
+export function statistics(input, baseline = [], manifests = {}) {
+  validateManifests(manifests);
+  const seen = new Map();
+  const current = attempts(input, seen), previous = attempts(baseline, seen);
+  if ([...current, ...previous].some(r=>r.protocol !== 7))
+    throw Error('Structured reports require protocol 7');
+  return analyzeSeven(current, previous, manifests);
+}
+
+export function report(input, baseline = [], manifests = {}) {
+  validateManifests(manifests);
   // A copied attempt cannot also provide an independent baseline.
   const seen = new Map();
   const rows = attempts(input, seen);
   const comparisons = attempts(baseline, seen);
   const modern = r => r.protocol === 7;
-  if (rows.some(modern) || comparisons.some(modern)) {
+  const manifestFor = (items, manifest) => items.some(modern) ||
+    (Array.isArray(manifest?.jobs) && manifest.jobs.some(j => j?.protocol === 7)) ? manifest : null;
+  const currentManifest = manifestFor(input, manifests.current);
+  const baseManifest = manifestFor(baseline, manifests.baseline);
+  if (rows.some(modern) || comparisons.some(modern) || currentManifest || baseManifest) {
     const current = rows.filter(modern), previous = comparisons.filter(modern);
-    const output = reportSeven(current, previous);
+    const output = reportSeven(current, previous, {current:currentManifest,baseline:baseManifest});
     if (current.length === rows.length && previous.length === comparisons.length) return output;
+    const old = rows.filter(r => !modern(r)), prior = comparisons.filter(r => !modern(r));
     return output + '\n不同协议不计算差值。旧协议明细单列。\n\n' +
-      report(rows.filter(r => !modern(r)), comparisons.filter(r => !modern(r)));
+      (old.length ? '## 当前旧协议\n\n' + report(old, prior) : '') +
+      (prior.length ? '\n## 基线旧协议\n\n' + report(prior) : '');
   }
   const live = usableRows(rows);
   const baseLive = usableRows(comparisons);
@@ -1046,11 +1069,14 @@ export function report(input, baseline = []) {
 }
 
 function parseArgs(args) {
+  let json = false;
   let runDir = null;
   let baseline = null;
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index];
-    if (arg === '--baseline') {
+    if (arg === '--json') {
+      json = true;
+    } else if (arg === '--baseline') {
       baseline = args[++index];
       if (!baseline) throw new Error('--baseline 需要目录参数');
     } else if (arg.startsWith('--')) {
@@ -1061,8 +1087,8 @@ function parseArgs(args) {
       throw new Error(`多余参数：${arg}`);
     }
   }
-  if (!runDir) throw new Error('用法：node bench/report.mjs <run-dir> [--baseline <run-dir>]');
-  return { runDir, baseline };
+  if (!runDir) throw new Error('用法：node bench/report.mjs <run-dir> [--baseline <run-dir>] [--json]');
+  return { runDir, baseline, json };
 }
 
 function readJsonl(dir) {
@@ -1073,16 +1099,29 @@ function readJsonl(dir) {
     .map((line, index) => {
       try {
         return JSON.parse(line);
-      } catch (error) {
-        throw new Error(`${join(dir, 'results.jsonl')}:${index + 1} JSON 解析失败：${error.message}`);
+      } catch {
+        throw new Error(`results.jsonl:${index + 1} JSON 解析失败`);
       }
     });
 }
 
+function readManifest(dir) {
+  const file = join(dir, 'manifest.json');
+  if (!existsSync(file)) return null;
+  try {
+    const value=JSON.parse(readFileSync(file, 'utf8'));
+    if (!value || typeof value !== 'object' || Array.isArray(value)) throw Error();
+    return value;
+  }
+  catch { throw Error('Invalid benchmark manifest'); }
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
-    const { runDir, baseline } = parseArgs(process.argv.slice(2));
-    process.stdout.write(report(readJsonl(runDir), baseline ? readJsonl(baseline) : []));
+    const { runDir, baseline, json } = parseArgs(process.argv.slice(2));
+    const manifests = { current:readManifest(runDir), baseline:baseline ? readManifest(baseline) : null };
+    const rows=readJsonl(runDir), prior=baseline ? readJsonl(baseline) : [];
+    process.stdout.write(json ? JSON.stringify(statistics(rows,prior,manifests))+'\n' : report(rows, prior, manifests));
   } catch (error) {
     process.stderr.write(`${error.message}\n`);
     process.exitCode = 1;
