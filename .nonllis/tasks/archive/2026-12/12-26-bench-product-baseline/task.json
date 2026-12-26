@@ -1,9 +1,9 @@
 {
   "name": "12-26-bench-product-baseline",
   "title": "P0.8 建立 0.4.0 全题库真实评测基线",
-  "status": "in_progress",
+  "status": "completed",
   "created_at": "2026-12-26",
-  "completed_at": null,
+  "completed_at": "2026-12-26",
   "branch": "main",
   "parent": "12-26-evaluation-first-roadmap",
   "notes": "",
