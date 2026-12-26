@@ -105,3 +105,20 @@
 - 记录　dispatch: worker=0 reviewer=6，实施、修复及复验约 29 分钟。
 - 记录　修复旧快照、通知边界、混合请求、扁平工具名和子会话隔离。Pi 会拦截普通派发，Codex 原生可启动，两端均记违规。
 - 待办　P0.6 按三批验证 43 题。P0.7 补跨协议基线单列与重复终态的逐条显示。
+
+
+## Session 60: P0.6 完成八类 43 道评测题及外部判题
+<!-- nonllis:session 60 -->
+
+- **Date**: 2026-12-26 · **Task**: 12-26-bench-scenario-library · **Branch**: `main`
+- 摘要　P0.6 实现八类 43 道题、适用组与抽样预设，外部核实业务判据、工具回执、交付、只读和恢复边界。
+- 提交　`250b69134d18b39139c448af5a89f67aae209a80` feat(bench): 覆盖八类 43 题并独立核对交付和过程证据
+- 验证　npm run typecheck、隔离 HOME npm test 1180 项、git diff --check 通过
+- 验证　node --test bench/test/*.test.mjs 269 项、node bench/scenario-probe.mjs 36 项通过
+- 验证　三批离线 233 项和原三题两端两模式 72 项、review-modes 30 项、behavior-probe 17 项、各类探针 48 项、历史报告 47 份通过
+- 验证　research/audit.mjs 核对 28 次真实开发题试跑及六份预览通过，正式 43 题 1165 次评测仅预览通过
+- 复核　independent review (acp_reviewer /root/review_p06_final): 独立复审确认三批验收、保留题隔离、时序与只读边界、复验和规范通过，历史格式表在 P0.7 修订。
+- 记录　dispatch: worker=0 reviewer=10，三批题库、复验与多轮修复合计约 63 分钟。
+- 记录　保持严格、业务和流程事实独立，先接续后实施按快照取证，恢复仅准指定分支变化。修复程序化入口、引用、权限、提交和并发边界。
+- 记录　试跑由 group/light-models 完成，阶段指纹不同，费用未知。冻结基线前不做收益判断。
+- 待办　P0.7 按分层和完整区组生成报告，修订原三题与新增结构题格式表、跨协议旧值和重复终态的显示。

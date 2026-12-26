@@ -1,9 +1,9 @@
 {
   "name": "12-26-bench-scenario-library",
   "title": "P0.6 完成八类 43 道评测题及外部判题",
-  "status": "in_progress",
+  "status": "completed",
   "created_at": "2026-12-26",
-  "completed_at": null,
+  "completed_at": "2026-12-26",
   "branch": "main",
   "parent": "12-26-evaluation-first-roadmap",
   "notes": "",

@@ -8,7 +8,7 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-2.md`
-- **Total Sessions**: 59
+- **Total Sessions**: 60
 - **Last Active**: 2026-12-26
 <!-- @@@/auto:current-status -->
 
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-2.md` | ~107 | Active |
+| `journal-2.md` | ~124 | Active |
 | `journal-1.md` | ~1989 | Archived |
 <!-- @@@/auto:active-documents -->
 
@@ -30,6 +30,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 60 | 2026-12-26 | P0.6 完成八类 43 道评测题及外部判题 | `250b69134d18b39139c448af5a89f67aae209a80` | `main` |
 | 59 | 2026-12-26 | P0.5 增加 Core 和 review 并支持六种对照 | `1d9ade22954f47aa1831e41781ada26e4483f10e` | `main` |
 | 58 | 2026-12-26 | P0.4 验证行为事件、首次交付与评审结论 | `438001c5877c248f4abd5e368ac1721d6581a545` | `main` |
 | 57 | 2026-12-26 | P0.3 验证 Magpie 路由和三题试跑 | `b568b373cb6d52f23ac7d22e7634414905def83a` | `main` |
