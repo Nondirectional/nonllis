@@ -13,9 +13,9 @@ Tier: large
 - 探测 `ctx.agent.kind`、受限工具集、`before_subagent_spawn` 对可用派发入口及定义来源的可见信息、工作树命令落盘/归档移动能否由选择性提交机制准确纳管。区分文档保证、实测版本与未证实项。
 
 ## Acceptance Criteria
-- [ ] 探针可由后来者针对指定 omp 重跑，报告命令、精确版本、观测值与明确的 pass / fail / unsupported；不修改现有 omp 配置。
-- [ ] 输出会话事件/ID/cwd 矩阵，及 init、压缩、角色隔离和提交归属的实际模型请求或隔离仓证据。
-- [ ] 给后续任务明确交付：工具绑定/注入接口、profile 用户目录来源、独立 reviewer 判定途径、工作和收尾提交边界。关键路径未通过则阻断相关任务的发布验收，不称为支持。
+- [x] 探针可由后来者针对指定 omp 重跑，报告命令、精确版本、观测值与明确的 pass / fail / unsupported；不修改现有 omp 配置。
+- [x] 输出会话事件/ID/cwd 矩阵，及 init、压缩、角色隔离和提交归属的实际模型请求或隔离仓证据。
+- [x] 给后续任务明确交付：工具绑定/注入接口、profile 用户目录来源、独立 reviewer 判定途径、工作和收尾提交边界。关键路径未通过则阻断相关任务的发布验收，不称为支持。
 
 ## Plan
 1. **≤45 分钟**：探测扩展注册、工具 schema、子进程契约和 profile。验收：`node test/omp/probe.mjs runtime`。

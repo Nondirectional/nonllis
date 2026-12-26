@@ -182,9 +182,15 @@ async function session(fx) {
   await check('new process restores original session', async () => {
     const rpc = await fx.open({ extra: ['--resume', oldSession.sessionFile] });
     try {
+      const from = events(fx, 'before_agent_start').length;
       const [packet] = await fx.turn(rpc, 'probe resumed process');
+      const resumed = events(fx, 'before_agent_start').slice(from);
+      assert.equal(resumed.length, 1);
+      assert.equal(resumed[0].kind, 'main');
+      assert.equal(resumed[0].session, original);
+      assert.equal(resumed[0].cwd, fx.work, 'Unexpected resumed working directory');
       assert.equal((await rpc.command('get_state')).sessionId, original);
-      assert(contains(packet, stateTag(`empty:${original}`)));
+      assert.deepEqual(summary(packet).markers, [stateTag(`empty:${original}`)]);
       return { id: 'original', cwd: 'repo' };
     } finally { await rpc.close(); }
   });

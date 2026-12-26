@@ -48,3 +48,9 @@ node test/omp/probe.mjs safety
 - **工作流子任务**可使用已验证的会话、状态、技能和 `ExecFn` 契约；仍需接共享业务验证真实 Core/Workflow、工作树和客户线。
 - **评审/收尾子任务**可基于已验证的原生派发生命周期和选择性提交；必须解决两个 `unsupported`，或把该版本的必需独立评审保持待评审。夹具的归档写盘和 `commit.draft()` 不等于验证了真实 `nonllis_task close`：`extensions/nonllis/close.ts` 的 `finishCommit` 已对真实索引运行 `git add -A -- <paths>`、再用 `git commit --only` 完成收尾。不能在它成功后再做一次 omp 草稿提交。实现需提供兼容原恢复记录、路径清单和回执核验的宿主提交路径，否则真实 close 仍未接通。该结果不构成发布通过。
 - **发行子任务**可基于隔离 profile 的原生 link 路径设计安装，发布物清单、回滚、跨宿主四向接续均不在本次实测范围。
+
+## 2026-12-26 归档复验
+
+原工作提交 `9ae6a2a` 与当前探针在同一版本上分别复跑，均为 runtime 5 项、session 6 项、safety 5 项通过，2 项原生能力仍为 unsupported。复核发现跨进程恢复的工作目录标签原先固定为 repo，缺少对该次真实目录的独立检查。现在只取恢复后本轮新增的 before_agent_start，核对主会话身份、原 ID、工作目录与模型请求中的唯一状态标记。临时副本在恢复后插入 `/move` 切到另一个没有状态文件的目录，目录断言按预期失败。
+
+这两项原生缺口仍须由适配器处理。后续[评审与收尾](../../12-25-omp-review-close/prd.md)和[五角色派发](../../12-25-omp-delegation/research/omp-delegation.md)分别验证角色来源、实际子请求和工具执行权限。完整回归由父任务汇总，探针本身不作发布声明。
