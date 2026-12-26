@@ -173,3 +173,20 @@
 - 记录　补充试验 54/54 对交付一致，必审派发齐全但只有 3 个明确判决，增加 213887 Token 及 13 个请求。价格与后端未知。
 - 记录　omp 使用回环 CLI，隔离插件回执并错开监听器并发。
 - 待办　P1.2 集中共享规则、来源预览与兼容验证。P3.2 继续验证评审结论和证据时效。
+
+
+## Session 64: P1.2 统一共享提示规则并预览最终指引
+<!-- nonllis:session 64 -->
+
+- **Date**: 2026-12-27 · **Task**: 12-26-prompt-sources-preview · **Branch**: `main`
+- 摘要　P1.2 统一三宿主内置工作流、档位与兼容章节解析。新增 nonllis context 只读指引预览，核验会话、任务和检出，明确来源及字节数。
+- 提交　`11e5aa9269ece5c2ad231d633199037c7798881e` feat(context): 共享三宿主指引并提供只读来源和内容预览
+- 验证　npm run build、typecheck、npm test 1305、git diff --check 和新增空白复核通过
+- 验证　node --test bench/test/*.test.mjs 295，离线题库 233、矩阵 72、模式 30、场景 36、行为 17、探针 48、旧协议 47 通过
+- 验证　隔离 npm ci、build、test:pi、test:codex、test:omp、test:delegate、test:install 及 Node 22 补验 117 项通过
+- 验证　60 组状态、36 组启动回执、36 组 omp 入口与基点逐字对照、定制客户线与真实 Hook 对照通过，规范后 126 项安装资源摘要未变
+- 复核　independent review (acp_reviewer /root/review_p12_10): 独立复审通过，涵盖实际改动、三端输出、旧镜像、异常设置、链接、管道、分离索引、Git 查询边界与新增规范。
+- 记录　dispatch: worker=0 reviewer=10。八轮发现反例后逐轮复现修复。第九轮通过，新增 inspection.md 和索引后重新验证并独立通过。
+- 记录　CLI 拒绝不明归属，不借用共享镜像。真实 Pi 和 Codex 兼容有效无主镜像。特殊仓库脏文件统计可能不同，未覆盖真实大小写不敏感卷、Windows 管道、并发改换路径。
+- 记录　未做模型效果推断，参考构建 ae90eea4c7bc14c2。
+- 待办　P1.3 按七类任务进行单变量指引对照和三宿主验证。
