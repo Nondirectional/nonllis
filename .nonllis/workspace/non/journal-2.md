@@ -57,3 +57,19 @@
 - 记录　重现重复抢写及串入外来断点，加入目录锁和待写终态。多轮复验补齐分包、总量、畸形事件和旧记录反例。
 - 记录　没有可靠序号时依照达顺序取最终有效累计值，不能区分迟到的旧包与合法更正。
 - 待办　P0.3 按计划跑三题真实网关试验。
+
+
+## Session 57: P0.3 验证 Magpie 路由和三题试跑
+<!-- nonllis:session 57 -->
+
+- **Date**: 2026-12-26 · **Task**: 12-26-bench-routed-pilot · **Branch**: `main`
+- 摘要　P0.3 完成隔离的真实三题试跑，12 次完成，严格通过 10 项，定位调用链错误 2 项。
+- 提交　`b568b373cb6d52f23ac7d22e7634414905def83a` docs(bench): 保存 light-models 三题实测结论与离线复算方法
+- 验证　node bench/run.mjs --offline --matrix 16/16 通过
+- 验证　node bench/run.mjs --live --pilot --parallel 2 分三批完成 12 项，预览与清单、171 次请求和 1903048 Token 对账通过
+- 验证　node bench/report.mjs 和 research/audit.mjs 复算、13 个负例检查通过
+- 验证　npm run typecheck、隔离 HOME 的 npm test 1098/1098、node --test bench/test/*.test.mjs 162/162 与 git diff --check 通过
+- 复核　independent review (acp_reviewer /root/review_p03_2): 独立复审核对报告、预览和脱敏明细一致，结论与复算验收通过。
+- 记录　dispatch: worker=0 reviewer=2，实施及验收约 9 分钟。
+- 记录　全部响应回显组名，后端和实付未知。本轮不推断优化收益。
+- 待办　P0.4 验证行为事件与评审回执。
