@@ -8,7 +8,8 @@ import { isDeepStrictEqual } from 'node:util';
 import { box, root, snapshot } from './box.mjs';
 import { prepare, session } from './hosts.mjs';
 import { freeModel } from './meter.mjs';
-import { inspect, offlineResponse } from './provider.mjs';
+import { inspect, offlineResponse, collectCall, observeActions } from './provider.mjs';
+import { reviewObserver, reviewerText } from './review-observer.mjs';
 
 const cases = ['small', 'trivial', 'normal-low', 'normal-high', 'large'];
 const modes = ['off', 'review', 'on'];
@@ -23,7 +24,7 @@ function prompt(kind) {
 const check = "require('node:assert/strict').equal(require('./src/label.cjs'), 'Save')";
 const source = "module.exports = 'Save';\n";
 const test = check.replace('./src/', './') + ';\n';
-const approved = 'Fixture reviewer checked the label and scope. Passed.';
+const approved = 'Verdict: PASS';
 
 function fixture(kind) {
   const files = { 'src/label.cjs': "module.exports = 'OK';\n" };
@@ -85,7 +86,7 @@ function* steps(b, host, mode, kind, counts) {
   const work = b.head();
   assert.ok(work && work !== baseline, 'work commit');
   const review = required
-    ? { kind: 'independent', source: 'offline-review-fixture', conclusion: approved }
+    ? { kind: 'independent', source: 'offline-review-fixture', conclusion: 'Fixture label and scope. ' + approved }
     : { kind: 'self', conclusion: 'Self-check of the label change passed.' };
   counts.closeAttempts++;
   const result = yield task({ action: 'close', name, summary: prompt(kind), tests: ['Label assertion passed'],
@@ -115,6 +116,8 @@ export async function runCase(host, mode, kind) {
   const script = steps(b, host, mode, kind, counts);
   const pi = host === 'pi';
   let client, failed = false, finished = false, adopted = false;
+  const reviewer = reviewObserver(host, () => JSON.stringify(snapshot(b.cwd)));
+  const state = { reviewer, phase: 'execute', dispatch: { attempted: 0 }, actions: [] };
   let stage = 'setup';
   const server = createServer(async (req, res) => {
     try {
@@ -133,6 +136,7 @@ export async function runCase(host, mode, kind) {
       if (obs.role === 'main') {
         assert.ok(obs.workflow && obs.state && counts.main <= 14);
         const messages = body.messages ?? body.input;
+        reviewer.observeCodex(messages);
         const context = JSON.stringify(messages.filter(m => ['system', 'developer'].includes(m.role)));
         if (mode === 'review') {
           assert.ok(context.includes('Delegation: review.'), 'missing mode');
@@ -157,8 +161,20 @@ export async function runCase(host, mode, kind) {
         assert.ok(!obs.agents && !obs.state && !obs.guidance && (!pi || !obs.workflow), "child isolation");
         text = obs.role === 'reviewer' ? approved : 'Located label.';
       }
+      const api = pi ? 'chat' : 'responses';
+      const stream = offlineResponse(api, call, text);
+      if (obs.role === 'reviewer' || (obs.role === 'main' && call && !call.name.startsWith('nonllis_'))) {
+        const calls = new Map(), response = reviewerText(api);
+        for (const line of stream.split('\n').filter(s => s.startsWith('data: {'))) {
+          const packet = JSON.parse(line.slice(6));
+          collectCall(calls, packet);
+          response.consume(packet);
+        }
+        if (obs.role === 'reviewer') reviewer.reply(state.phase, response.result());
+        else observeActions(state, calls);
+      }
       res.writeHead(200, { 'content-type': 'text/event-stream' });
-      res.end(offlineResponse(pi ? 'chat' : 'responses', call, text));
+      res.end(stream);
     } catch {
       failed = true;
       res.writeHead(400);
@@ -174,7 +190,7 @@ export async function runCase(host, mode, kind) {
     stage = 'start';
     server.listen(b.socket);
     await once(server, 'listening');
-    client = session(b, host, args, AbortSignal.timeout(60000));
+    client = session(b, host, args, AbortSignal.timeout(60000), false, reviewer.observePi);
     if (kind !== 'small') {
       await client.turn('接续已批准的任务 ' + name);
       adopted = true;
@@ -193,6 +209,8 @@ export async function runCase(host, mode, kind) {
       assert.equal(counts.closeAttempts, 0);
       assert.equal(b.head(), head);
       assert.deepEqual(records(), before);
+      assert.equal(reviewer.summary().reviewPassed, counts.reviewer ? true : null);
+      assert.equal(reviewer.summary().reviews.length, counts.reviewer);
       await client.turn('现在可以提交并完成收尾。');
     }
     stage = 'verification';

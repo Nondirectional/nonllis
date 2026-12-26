@@ -5,13 +5,14 @@ import { readFileSync } from 'node:fs';
 import { runBatch } from './batch.mjs';
 export { resume } from './batch.mjs';
 import { pathToFileURL } from 'node:url';
-import { box, root } from './box.mjs';
+import { box, root, snapshot } from './box.mjs';
 import { getCase } from './cases.mjs';
 import { prepare, session } from './hosts.mjs';
 import { closeSummary } from './close-observer.mjs';
 import { provider } from './provider.mjs';
 import { freeModel, jobUsage, requestSizes } from './meter.mjs';
 import { phases, seed } from './phases.mjs';
+import { recordReview, recordDeferral } from './behavior.mjs';
 import { plan, validateConfig, versions, pilot, matrix, digest, liveRoute } from './plan.mjs';
 
 // The interval covers all overlapping role requests exactly once.
@@ -79,6 +80,8 @@ async function runAttempt(job, checkpoint) {
     row.dispatch = p.dispatch;
     row.observed = p.observed;
     row.actions = p.actions;
+    if (p.progress && row.behavior?.firstDelivery === 'unknown' && p.phase === 'execute')
+      recordDeferral(row.behavior, p, null, null);
     // Timeout and interruption still retain the sanitized calls. A completed
     // phase owns the stronger verdict based on the actual commit.
     if (p.closeAttempts.length && row.workflow?.closeSucceeded === undefined)
@@ -86,7 +89,7 @@ async function runAttempt(job, checkpoint) {
   };
   try {
     const args = prepare(b, job, c.files, seed(job, c));
-    p = await provider(b.socket, job, signal);
+    p = await provider(b.socket, job, signal, () => digest(snapshot(b.cwd)));
     start = performance.now();
     p.progress = () => {
       save();
@@ -110,6 +113,7 @@ async function runAttempt(job, checkpoint) {
     client?.stop();
     if (p) {
       p.progress = undefined;
+      if (row.behavior?.firstDelivery === 'unknown') recordReview(row.behavior, p.reviewer);
       p.close();
       save();
       if (p.fault) {

@@ -1,0 +1,12 @@
+{
+  "name": "12-26-bench-behavior-evidence",
+  "title": "P0.4 验证行为事件、首次交付与评审结论",
+  "status": "in_progress",
+  "created_at": "2026-12-26",
+  "completed_at": null,
+  "branch": "main",
+  "parent": "12-26-evaluation-first-roadmap",
+  "notes": "",
+  "tier": "large",
+  "tier_base": "large"
+}

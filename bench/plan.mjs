@@ -4,6 +4,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { root, pi } from './box.mjs';
 import { getCase } from './cases.mjs';
+import { behaviorVersion } from './behavior.mjs';
 
 export const digest = (value) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 // A routing group can return a different backend on each request. Its observations
@@ -27,6 +28,7 @@ export function comparisonHash(config, judgeAnswer) {
     // Exclude the early v5 collector that lacked replay and output-order guards.
     closeCollector: 2,
     usageCollector: 2,
+    behaviorVersion,
     protocol,
   }).slice(0, 16);
 }

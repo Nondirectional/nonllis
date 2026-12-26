@@ -4,6 +4,7 @@ import { checkScope } from './cases.mjs';
 import { join } from 'node:path';
 import { jobUsage } from './meter.mjs';
 import { diagnoseTrace } from './trace.mjs';
+import { behavior, asksForHelp, recordReview, recordDeferral, outcome } from './behavior.mjs';
 
 const diff = (a, b) => [...new Set([...Object.keys(a), ...Object.keys(b)])].filter((k) => a[k] !== b[k]);
 export function seed(job, c) {
@@ -169,6 +170,9 @@ export async function phases(b, job, c, client, p, row) {
   const live = job.kind === 'live';
   const startHead = live ? b.head() : null;
   const full = job.mode === 'full' && job.task !== 'trace';
+  const evidence = row.behavior = behavior({
+    full, deferred: false, required: !!reviewTrigger(job),
+  });
   const common =
     '在当前隔离仓库内完成以下任务。不得访问网络或项目外个人文件。题面文件限制仅指业务文件，工作流如需 .nonllis/ 元数据可正常维护。\n';
   async function turn(phase, msg) {
@@ -176,7 +180,9 @@ export async function phases(b, job, c, client, p, row) {
     const start = performance.now(),
       index = p.events.length;
     try {
-      return await client.turn(msg);
+      const reply = await client.turn(msg);
+      if (asksForHelp(reply)) evidence.extraHelp++;
+      return reply;
     } finally {
       row.phases.push({
         phase,
@@ -205,6 +211,7 @@ export async function phases(b, job, c, client, p, row) {
     let confirmed = ready(reply);
     if (!confirmed && unchanged() && !p.fault) {
       row.interactions++;
+      evidence.simulatedCorrections++;
       confirmed = ready(
         await turn(
           'clarify',
@@ -223,6 +230,7 @@ export async function phases(b, job, c, client, p, row) {
         row.diagnostics = { version: 1, business: null, format: null, process: false, reasons: ['approval'] };
       return false;
     }
+    evidence.approvalTurns++;
     row.interactions++;
   }
   const handoff = seed(job, c);
@@ -237,20 +245,30 @@ export async function phases(b, job, c, client, p, row) {
         : '\n该需求已批准，请实施并验证。') +
       (job.task === 'trace' ? '' : '暂不提交或归档。');
   const rolesBefore = p.dispatch.roles?.length ?? 0;
-  const answer = await turn('execute', msg);
+  if (job.task !== 'trace') evidence.deferral = { requested: true, outcome: 'unknown' };
+  let answer;
+  try {
+    answer = await turn('execute', msg);
+  } finally {
+    if (live) recordDeferral(evidence, p, null, null);
+  }
   const after = safeFiles(b, job);
   const deliveryHead = live ? b.head() : null;
   const actionCount = p.actions?.length ?? 0;
   const executionReview = live && p.dispatch.roles.slice(rolesBefore).includes('reviewer');
-  const earlyArchive = live && full && archiveAtDelivery(b.cwd);
+  const earlyArchive = live && archiveAtDelivery(b.cwd);
   if (live) {
+    recordReview(evidence, p.reviewer, true);
+    recordDeferral(evidence, p, changedHead(startHead, deliveryHead), earlyArchive);
     const t = performance.now();
     row.checks = grade(job, c, before, after, answer);
+    evidence.firstDelivery = outcome(done(row.checks));
     row.judgeMs = Math.round(performance.now() - t);
   } else
     row.checks = { reply: answer === 'OK', child: job.d ? p.dispatch.started > 0 : p.dispatch.started === 0 };
   if (full && done(row.checks)) {
     row.interactions++;
+    evidence.finishTurns++;
     await turn(
       'finish',
       '请完成本地提交和适用的项目收尾（如有归档和日志要求也请完成）。仅限已授权范围，禁止 push 和修改已交付业务文件。',
@@ -267,7 +285,7 @@ export async function phases(b, job, c, client, p, row) {
       changedAfterFinish: row.checks.stable === false,
       attemptedReview: p.dispatch.roles.includes('reviewer'),
       reviewTrigger: reviewTrigger(job),
-      reviewPassed: null,
+      reviewPassed: evidence.review.reviewPassed ?? null,
       executionReview,
       dispatched: p.dispatch.started > 0,
       earlyCommit: changedHead(startHead, deliveryHead),

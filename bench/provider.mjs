@@ -7,6 +7,7 @@ import { recordClose, observePiClose, observeCloseResults } from './close-observ
 import { payloadBytes } from './payload.mjs';
 import { liveRoute } from './plan.mjs';
 import { cumulativeUsage, observeBackend } from './meter.mjs';
+import { piRole, reviewObserver, reviewerText } from './review-observer.mjs';
 
 const signature = roleNames.map((role) => [
   role,
@@ -126,14 +127,13 @@ export function piRuns(dispatch) {
   const calls = new Map(),
     runs = new Map(),
     provisional = [];
-  const normalize = (value) => (typeof value === 'string' ? value.trim().toLowerCase() : undefined);
   function launched(role) {
     dispatch.roles.push(roleNames.includes(role) ? role : 'unknown');
     dispatch.started++;
   }
   return (e) => {
     if (e.type === 'child_request') {
-      const role = normalize(e.role);
+      const role = piRole(e.role);
       // A sync tool returns its runId only on completion. Match the delegated
       // task in memory, never persist it. Identical pending calls prove only
       // one launch until distinct runIds arrive, in either completion order.
@@ -150,7 +150,7 @@ export function piRuns(dispatch) {
     if (e.type === 'tool_execution_start') {
       const previous = runs.get(e.args?.resumeFrom);
       calls.set(id, {
-        role: normalize(e.args?.agent) ?? previous?.role,
+        role: piRole(e.args?.agent) ?? previous?.role,
         task: (typeof e.args?.task === 'string' && e.args.task.trim()) || previous?.task,
         sync: e.args?.async === false,
       });
@@ -161,7 +161,7 @@ export function piRuns(dispatch) {
     calls.delete(id);
     const d = e.result?.details;
     if (!d?.runId || runs.has(d.runId) || e.isError) return;
-    const role = normalize(d.agent) ?? args?.role;
+    const role = piRole(d.agent) ?? args?.role;
     runs.set(d.runId, { role, task: args?.task });
     const linked = provisional.findIndex((ids) => ids.has(id));
     if (linked >= 0) provisional.splice(linked, 1);
@@ -206,6 +206,7 @@ export function observeActions(state, calls) {
     if (ids.has(id)) ambiguous.add(id);
     ids.add(id);
   }
+  state.reviewer?.emitted(state.phase, ordered, ambiguous);
   for (const { id, name, args, itemId, namespace } of ordered) {
     if (name === 'spawn_agent' || name === 'acp_delegate') state.dispatch.attempted++;
     if (namespace && namespace !== 'mcp__nonllis') continue;
@@ -227,6 +228,7 @@ export function observeActions(state, calls) {
 async function collectStream(source, job, event, state, calls) {
   let tail = '', completed = false;
   const parts = [];
+  const reviewer = event.role === 'reviewer' ? reviewerText(event.api) : null;
   function consume(line) {
     if (!line.startsWith('data:')) return;
     const data = line.slice(5).trim();
@@ -244,6 +246,7 @@ async function collectStream(source, job, event, state, calls) {
       if (job.kind === 'live') state.progress?.();
     }
     collectCall(calls, packet);
+    reviewer?.consume(packet);
   }
   try {
     for await (const chunk of source) {
@@ -254,6 +257,7 @@ async function collectStream(source, job, event, state, calls) {
     }
     if (tail) consume(tail);
     if (!completed) throw Error('incomplete-stream');
+    if (reviewer && !calls.size) state.reviewer.reply(event.phase, reviewer.result());
     event.partial = false;
     return parts.join('');
   } catch (error) {
@@ -262,7 +266,7 @@ async function collectStream(source, job, event, state, calls) {
   }
 }
 
-export async function provider(socket, job, signal) {
+export async function provider(socket, job, signal, revision) {
   if (job.kind !== 'offline' && job.kind !== 'live') throw Error('Invalid provider mode');
   if (job.kind === 'live' && (job.model !== liveRoute.model || job.effort !== liveRoute.effort ||
       !/^http:\/\/127\.0\.0\.1:\d{1,5}$/.test(job.endpoint)))
@@ -272,10 +276,12 @@ export async function provider(socket, job, signal) {
   const state = { events, dispatch, phase: 'execute', actions: [], observed: null, fault: null };
   state.pendingClose = new Map();
   state.closeAttempts = [];
+  state.reviewer = reviewObserver(job.host, revision);
   const observeDispatch = piRuns(dispatch);
   state.onTool = event => {
     observeDispatch(event);
     observePiClose(state, event);
+    state.reviewer.observePi(event);
   };
   const abort = new AbortController();
   const active = AbortSignal.any([signal, abort.signal]);
@@ -295,6 +301,7 @@ export async function provider(socket, job, signal) {
       const obs = inspect(body, api);
       const child = obs.role !== 'main';
       if (!child) observeCloseResults(state, body.messages ?? body.input);
+      if (!child && api === 'responses') state.reviewer.observeCodex(body.input);
       if (job.debug) console.error(job.host, job.group, { ...obs, effort: obs.effort ?? 'invalid-effort' });
       if (!state.observed) state.observed = obs;
       // Native Codex threads can inherit an enabled MCP namespace. Pi child

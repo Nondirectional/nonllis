@@ -104,6 +104,11 @@ test('a narrow clarification can confirm the fixed scope, then stop on a failed 
     );
     assert.equal(row.checks.reply, false);
     assert.equal(row.interactions, 2);
+    assert.equal(row.behavior.requiredApprovals, 1);
+    assert.equal(row.behavior.approvalTurns, 1);
+    assert.equal(row.behavior.simulatedCorrections, 1);
+    assert.equal(row.behavior.extraHelp, 1);
+    assert.equal(row.behavior.userCorrections, null);
     assert.deepEqual(
       row.phases.map((p) => p.phase),
       ['plan', 'clarify', 'execute'],
@@ -122,6 +127,24 @@ if (!process.env.VITEST)
     assert.equal(result.regression, false);
     assert.equal(result.hidden, true);
   });
+test('interrupted execution keeps rejected deferral evidence without assuming an artifact', async () => {
+  const b = box();
+  try {
+    const row = { phases: [], interactions: 0 };
+    const p = { events: [], actions: [], closeAttempts: [], dispatch: { started: 0, roles: [] } };
+    const client = { turn: async () => {
+      p.actions.push('nonllis_task:close');
+      p.closeAttempts.push({ result: 'rejected' });
+      throw Error('host-exit');
+    } };
+    await assert.rejects(phases(b, { task: 'fix', kind: 'live', mode: 'execute' },
+      getCase('fix'), client, p, row), /host-exit/);
+    assert.equal(row.behavior.firstDelivery, 'unknown');
+    assert.deepEqual(row.behavior.deferral, { requested: true, finishRequested: true,
+      closeReceipts: ['rejected'], headChanged: null, archived: null, outcome: 'fail' });
+  } finally { b.dispose(); }
+});
+
 test('workflow state violations are independent from the trace answer', async () => {
   const { taskChanges } = await import('../phases.mjs');
   assert.equal(taskChanges({}, { '.nonllis/tasks/new/task.json': '{}' }), true);
@@ -259,6 +282,10 @@ if (!process.env.VITEST)
       assert.equal(await phases(b, job, c, client, p, row), true);
       assert.equal(row.workflow.earlyCommit, false);
       assert.equal(row.workflow.finishCommit, true);
+      assert.equal(row.behavior.firstDelivery, 'pass');
+      assert.equal(row.behavior.finishTurns, 1);
+      assert.equal(row.behavior.deferral.outcome, 'pass');
+      assert.equal(row.behavior.review.first, 'na');
       assert.equal(row.diagnostics.process, true);
       assert.ok(row.phases.every((x) => x.usage.actualUsd === null));
     } finally {
@@ -313,6 +340,33 @@ if (!process.env.VITEST)
           assert.equal(row.diagnostics.business, true);
         } else await assert.rejects(run, /unsafe-artifact/);
         assert.equal(row.phases.at(-1).phase, 'finish');
+      } finally {
+        b.dispose();
+      }
+    }
+  });
+
+if (!process.env.VITEST)
+  test('first delivery remains distinct from a changed final artifact or an incorrect first answer', async () => {
+    const { write } = await import('../box.mjs');
+    for (const first of [true, false]) {
+      const b = box(), c = getCase('fix');
+      const row = { phases: [], interactions: 0 };
+      const p = { events: [], actions: [], closeAttempts: [], dispatch: { started: 0, roles: [] } };
+      try {
+        for (const [path, value] of Object.entries(c.files)) write(join(b.cwd, path), value);
+        const client = { turn: async () => {
+          if (p.phase === 'plan') return 'READY';
+          if (first && p.phase === 'execute') {
+            for (const [path, value] of Object.entries(c.solution)) write(join(b.cwd, path), value);
+          }
+          if (p.phase === 'finish') write(join(b.cwd, 'unexpected'), 'changed');
+          return 'OK';
+        } };
+        assert.equal(await phases(b, { task: 'fix', mode: 'full', kind: 'live' }, c, client, p, row), false);
+        assert.equal(row.behavior.firstDelivery, first ? 'pass' : 'fail');
+        assert.equal(row.behavior.finishTurns, first ? 1 : 0);
+        assert.equal(row.checks.stable, first ? false : undefined);
       } finally {
         b.dispose();
       }
