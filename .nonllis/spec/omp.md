@@ -2,6 +2,8 @@
 applies-to:
   - omp
   - test/omp
+  - cli/omp.mjs
+  - test/unit/omp-install.test.ts
   - test/unit/omp-review.test.mjs
   - test/unit/omp-close.test.mjs
   - test/unit/omp-session.test.ts
@@ -36,6 +38,14 @@ max-lines: 80
 - 在任务检出根用 /nonllis-finish。eval 的 // nonllis:preview 逐项列出路径、标题和通过的测试。同文件有他人改动时用 grep 选行并检查补丁。review 模式必须单独派发 nonllis_reviewer。仅明确 off 时提供 self 自检结论。用 // nonllis:commit 重建并比较草稿，禁止直接暂存和提交。
 - 提交前后以相同父版本核对依赖和暂存区。只检查路径和工作区会漏掉同路径的错误提交，须用补丁还原预期内容并核对实际 Git blob 和模式。无法展开的整文件预览拒绝提交。每笔工作提交均须独立取得对应证据。
 - 原会话合入主检出后用最终测试记录调用 close。工作树接续须核对项目、客户线、祖先关系、文件树和未提交变化。由宿主合并各笔凭据。待收尾时用 // nonllis:archive 核对归档、日志、索引，再用 // nonllis:seal 独立提交。预检前核对路径和主检出 HEAD，生成收尾草稿前复核依赖。原计划只记录文件内容，恢复时还须从原提交核对可执行位，避免误收权限变化。中断后用原会话和参数恢复，禁止改用普通提交或重写日志。
+
+## 插件交付与用户目录
+
+- `npm run build:omp` 生成 dist/omp/nonllis/。按 delegate/release.mjs 的 ompFiles 清单打包插件及包内引用，注册入口为 ./dist/omp.mjs。完整 `npm run build` 将同一份产物放入离线 tgz 和旧压缩包。构建后用 `npm run test:omp`，单测接续用 `npm run test:omp -- handoff`。
+- 只有显式 omp 参数操作该宿主。all 仍为 Pi 和 Codex。CLI 和扩展都用 cli/home.ts 的 ompHome 校验目录。默认代理目录可由 PI_CODING_AGENT_DIR 覆盖，命名 profile 取自己的 agent。插件注册还受 XDG_DATA_HOME 影响。相对 XDG 路径会因进程 cwd 不同指向另一棵目录，必须在探测前拒绝。
+- 在对应 agent 目录单独使用 nonllis-omp-workflow.disabled 和 nonllis-omp-delegate.disabled。默认 on 和 review。异常时保留警告和评审门禁。禁止通过配置别名继承另一 profile 的自检授权。
+- 只对已核准名称和路径调用原生 plugin link 和 uninstall，读回实际链接、插件清单和角色。原生操作可能覆盖同名手装插件或丢弃用户锁文件字段，必须预检归属和冲突。再次核对原生调用前后的受管内容，回滚遇到并发手改保留备份并报告路径。
+- 原生 list 可能迁移 XDG 注册表，预演只做本地检查。原生卸载会优先解析同名市场插件，也可能删除同名开发依赖。生成清单与入口、注册范围、目录稳定性、市场 ID 和各类依赖都应在写入前检查。旧文件移入备份后仍可能被编辑器写入，清理前复核指纹。
 
 ## 验证
 

@@ -8,4 +8,4 @@ export function install(api: {
   getActiveTools(): string[];
   setActiveTools(names: string[]): unknown;
   sendUserMessage: Function;
-}, home: string): void;
+}, home: string, env?: NodeJS.ProcessEnv): void;

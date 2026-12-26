@@ -1,7 +1,7 @@
 /** 预检所有目标，避免第二个宿主配置异常时只切换一端。 */
 import { closeSync, fstatSync, lstatSync, mkdirSync, openSync, unlinkSync, writeFileSync } from "node:fs";
 import { resolve, sep } from "node:path";
-import { disabledMarker, hasMarker, markerPath, modeFromHome, reviewMarker, reviewMarkerPath,
+import { ompSetting, disabledMarker, hasMarker, markerPath, modeFromHome, reviewMarker, reviewMarkerPath,
   workflowMarker, workflowMarkerPath, workflowFromHome, type DelegateHost, type DelegateState } from "../delegate/toggle.ts";
 import { modelHome, sameHostDirectory } from "./home.ts";
 
@@ -118,4 +118,20 @@ function configure(setting: typeof delegation, action: DelegateState | "status",
   });
   if (action !== "status") lines.push("请重新启动宿主并新开会话。");
   return lines.join("\n");
+}
+
+export function setOmpSetting(home: string, kind: "workflow" | "delegate", action: string) {
+  const marker = ompSetting(home, kind);
+  const enabled = kind === "workflow" ? "on" : "review";
+  if (!["off", "status", enabled].includes(action)) throw new Error("Invalid omp " + kind + " action");
+  if (action === "off" && !marker.disabled) {
+    mkdirSync(home, { recursive: true });
+    createMarker(marker);
+  } else if (action === enabled && marker.disabled) {
+    if (!matches(marker)) throw new Error("Changed omp setting " + marker.path);
+    unlinkSync(marker.path);
+  }
+  const current = ompSetting(home, kind).disabled ? "off" : enabled;
+  if (action !== "status" && current !== action) throw new Error("Cannot verify " + marker.path);
+  return "omp " + current + " (" + marker.path + ")" + (action === "status" ? "" : " 请重新启动宿主并新开会话。");
 }

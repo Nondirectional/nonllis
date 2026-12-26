@@ -59,13 +59,13 @@ async function lifecycle(fx) {
 
 async function permissions(fx) {
   const rpc = await open(fx);
-  const marker = join(fx.agent, 'nonllis-workflow.disabled');
+  const marker = join(fx.agent, 'nonllis-omp-workflow.disabled');
   await fx.turn(rpc, 'init', steps(action('nonllis_init')));
   const root = join(fx.work, '.nonllis');
   writeFileSync(join(root, 'workflow.local.md'), 'LOCAL_RULE');
   writeFileSync(join(root, 'RUNTIME/close-pending.json'), '{}');
   await fx.turn(rpc, 'disable during tool call', () => {
-    if (readdirSync(fx.agent).includes("nonllis-workflow.disabled")) return;
+    if (readdirSync(fx.agent).includes("nonllis-omp-workflow.disabled")) return;
     writeFileSync(marker, 'nonllis workflow off\n');
     return action('nonllis_task', { action: 'create', title: 'bad' });
   });
@@ -121,7 +121,7 @@ if (process.argv[2] === 'entries') await withFixture(async fx => {
     assert(!/acp_delegate|\$nonllis:|\$ARGUMENTS/.test(message));
     assert(system(packet).includes('PROJECT_RULE'));
   }
-  writeFileSync(join(fx.agent, 'nonllis-workflow.disabled'), 'nonllis workflow off\n');
+  writeFileSync(join(fx.agent, 'nonllis-omp-workflow.disabled'), 'nonllis workflow off\n');
   const [off] = await fx.turn(rpc, '/nonllis-init stale');
   assert(JSON.stringify(off.messages.at(-1)).includes('Workflow: off'));
   await rpc.close();

@@ -297,7 +297,7 @@ describe.skipIf(spawnSync("git", ["--version"]).status !== 0)("nonllis_journal å
     const oid = await commitInFrontend(fx);
     const { pi, tools, handlers, execCwds } = makePi(fx);
     const { install } = await import("../../omp/host.mjs");
-    install({ ...pi, getActiveTools: () => [], setActiveTools: () => {} }, tmp);
+    install({ ...pi, getActiveTools: () => [], setActiveTools: () => {} }, tmp, { PI_CODING_AGENT_DIR: tmp });
     const ctx = { cwd: fx.backend, agent: { kind: "main" }, sessionManager: { getSessionId: () => "example" } };
     await handlers.session_start({}, ctx);
     execCwds.length = 0;

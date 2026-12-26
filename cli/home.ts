@@ -1,5 +1,5 @@
 /** 用户偏好命令不根据当前项目选择配置，避免把项目目录当作用户目录写入。 */
-import { lstatSync, realpathSync, statSync } from "node:fs";
+import { lstatSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
@@ -65,4 +65,62 @@ export function modelHome(host: Host, cwd = process.cwd(), env = process.env) {
     if (parent === dir) break;
   }
   return canonical;
+}
+
+/** omp 的注册目录和 agent 目录分别受 XDG 和 profile 控制，不能从其中之一反推另一处。 */
+export function ompHome(root?: string, requested?: string, env = process.env) {
+  const profile = (requested ?? env.OMP_PROFILE ?? env.PI_PROFILE ?? "").trim() || "default";
+  if (!/^[a-z0-9][a-z0-9._-]{0,63}$/.test(profile) || profile.endsWith(".") ||
+      /^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i.test(profile)) throw new Error("Invalid omp profile");
+  const user = realpathSync(homedir());
+  const config = env.PI_CONFIG_DIR || ".omp";
+  if (isAbsolute(config) || config.split(/[\\/]/).some(p => !p || p === "." || p === "..")) throw new Error("Invalid PI_CONFIG_DIR");
+  if (config.split(/[\\/]/).some(p => p.toLowerCase() === "profiles")) throw new Error("Invalid profile root");
+  const suffix = profile === "default" ? "" : join("profiles", profile);
+  const base = join(user, config, suffix);
+  const standard = join(base, "agent");
+  const agent = !suffix && env.PI_CODING_AGENT_DIR || standard;
+  if (env.XDG_DATA_HOME && !isAbsolute(env.XDG_DATA_HOME)) throw new Error("Invalid XDG_DATA_HOME");
+  const xdg = env.XDG_DATA_HOME && join(env.XDG_DATA_HOME, "omp", suffix);
+  const useXdg = ["linux", "darwin"].includes(process.platform) && agent === standard && xdg && lstatSync(xdg, { throwIfNoEntry: false });
+  // 创建 agent 或插件目录本身不能改变原生宿主下一次解析时的 XDG 选择。
+  if (xdg && !useXdg && agent === standard && base.startsWith(xdg + sep)) {
+    throw new Error("Unstable omp XDG directory " + xdg);
+  }
+  const plugins = join(useXdg && xdg ? xdg : base, "plugins");
+  const codex = location("codex", env);
+  if (!codex) throw new Error("Invalid CODEX_HOME");
+  const protectedDirs = [join(user, ".pi/agent"), codex.fallback, codex.home, codex.canonical];
+  // 命名 profile 启动后 omp 会把自身的 agent 导出到 PI_CODING_AGENT_DIR。
+  // 启动前该变量仍可能指向用户的独立 Pi 目录，须保护其真实路径和未创建的标记。
+  if (env.PI_CODING_AGENT_DIR && env.PI_CODING_AGENT_DIR !== agent) {
+    const pi = location("pi", env);
+    if (!pi) throw new Error("Invalid PI_CODING_AGENT_DIR");
+    protectedDirs.push(pi.home, pi.canonical);
+  }
+  const overlap = (a: string, b: string) => a === b || a.startsWith(b + sep) || b.startsWith(a + sep);
+  for (const dir of [agent, plugins]) {
+    if (dir.split(sep).some(p => /^nonllis-(?:omp-)?(?:workflow|delegate)\.(disabled|review)$/i.test(p)) ||
+        !isAbsolute(dir) || resolve(dir) !== dir || (root && overlap(dir, resolve(root))) ||
+        protectedDirs.some(p => overlap(dir.toLowerCase(), resolve(p).toLowerCase())) ||
+        modelHome("pi", process.cwd(), { PI_CODING_AGENT_DIR: dir }) !== dir) throw new Error("Unsafe omp directory " + dir);
+    for (let path = dir; path !== dirname(path); path = dirname(path)) {
+      const stat = lstatSync(path, { throwIfNoEntry: false });
+      if (stat && !stat.isDirectory()) throw new Error("Unsafe omp directory " + path);
+    }
+  }
+  if (overlap(agent, plugins) || (!suffix && agent !== standard && agent.split(sep).some(p => p.toLowerCase() === "profiles"))) {
+    throw new Error("Overlapping omp directories");
+  }
+  // 变更默认 agent 覆盖时，原生插件目录可能不变。不能沿用另一目录的自检授权。
+  const receipt = join(plugins, "nonllis-managed.json");
+  const entry = lstatSync(receipt, { throwIfNoEntry: false });
+  if (entry) {
+    if (!entry.isFile() || entry.nlink !== 1) throw new Error("Unsafe omp receipt " + receipt);
+    const managed = JSON.parse(readFileSync(receipt, "utf8"));
+    if (managed.agent !== agent || managed.profile !== profile || managed.dest !== join(plugins, "nonllis-managed")) {
+      throw new Error("Unexpected omp profile " + receipt);
+    }
+  }
+  return { profile, agent, plugins, base };
 }

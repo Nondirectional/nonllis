@@ -110,3 +110,15 @@ export function effectiveWorkflow(initial: WorkflowMode, current: WorkflowMode):
   if (typeof initial === "object") return initial;
   return current === initial ? current : { warning: "Workflow 设置已变化，请重新启动宿主并新开会话。" };
 }
+
+/** omp 默认只评审。即使宿主共享 agent 目录，也不能读写 Pi 的同名偏好。 */
+export function ompSetting(home: string, kind: "workflow" | "delegate") {
+  const file = "nonllis-omp-" + kind + ".disabled";
+  const path = join(home, file);
+  const content = kind === "workflow" ? workflowMarker : disabledMarker;
+  const dir = lstatSync(home, { throwIfNoEntry: false });
+  if (dir && !dir.isDirectory()) throw new Error("Invalid omp agent directory " + home);
+  const names = dir ? readdirSync(home).filter(n => n.toLowerCase() === file) : [];
+  if (names.length && (names.length !== 1 || !hasMarker(path, content))) throw new Error("Invalid omp setting " + path);
+  return { path, content, disabled: names.length > 0 };
+}

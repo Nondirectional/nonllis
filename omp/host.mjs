@@ -45,14 +45,14 @@ function definitions(binding) {
   });
 }
 
-export function install(api, home) {
-  const initial = settings(home);
+export function install(api, home, env = process.env) {
+  const initial = settings(home, env);
   let turn;
   let blocked = initial.workflow !== 'on';
   let registered = false;
   let exposed = '';
   function capabilities() {
-    const current = settings(home);
+    const current = settings(home, env);
     blocked ||= current.workflow !== 'on' || initial.delegation !== current.delegation;
     if (blocked && current.workflow === 'on') current.workflow = { warning: 'Settings changed. Restart omp.' };
     return current;

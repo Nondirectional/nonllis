@@ -19,9 +19,13 @@ it("uses the entire main session ID and never borrows the legacy mirror", () => 
     const ws = fallbackWorkspace(cwd, key("a"));
     expect(readOwnPointer(ws)?.task).toBe("old");
     expect(readOwnPointer({ ...ws, sessionOnly: true })).toBeNull();
-    expect(settings(cwd).delegation).toBe("review");
-    writeFileSync(join(cwd, "nonllis-workflow.disabled"), "bad");
-    expect(settings(cwd).workflow).not.toBe("on");
+    expect(settings(cwd, { PI_CODING_AGENT_DIR: cwd }).workflow).not.toBe("on");
+    const agent = mkdtempSync(join(tmpdir(), "omp-agent-"));
+    try {
+      expect(settings(agent, { PI_CODING_AGENT_DIR: agent }).delegation).toBe("review");
+      writeFileSync(join(agent, "nonllis-omp-workflow.disabled"), "bad");
+      expect(settings(agent, { PI_CODING_AGENT_DIR: agent }).workflow).not.toBe("on");
+    } finally { rmSync(agent, { recursive: true }); }
   } finally { rmSync(cwd, { recursive: true }); }
 });
 
@@ -50,7 +54,7 @@ it("failed Git queries never redirect a linked checkout's session pointer", asyn
     git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "init");
     git("worktree", "add", "-q", "-b", "new", cwd);
     const ctx = { cwd, agent: { kind: "main" }, sessionManager: { getSessionId: () => "test" } };
-    await expect(bind(ctx, async () => ({ code: 1, stdout: "", stderr: "" }), settings(root))).rejects.toThrow("Git checkout");
+    await expect(bind(ctx, async () => ({ code: 1, stdout: "", stderr: "" }), settings(root, { PI_CODING_AGENT_DIR: root }))).rejects.toThrow("Git checkout");
     for (const path of [main, cwd]) expect(existsSync(join(path, ".nonllis/RUNTIME"))).toBe(false);
   } finally { rmSync(root, { recursive: true }); }
 });

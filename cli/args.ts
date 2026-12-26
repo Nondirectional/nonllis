@@ -6,6 +6,10 @@ const manage = ["install", "doctor", "update", "uninstall"];
 const delegateActions = ["on", "off", "review", "status"];
 const delegateHosts = ["codex", "pi", "all"];
 const usage = `nonllis install|doctor|update|uninstall <codex|pi|all> [--dry-run]
+nonllis install|doctor|update|uninstall omp [--profile name] [--dry-run]
+nonllis workflow <on|off|status> omp [--profile name]
+nonllis delegate <review|off|status> omp [--profile name]
+all 仅含 Pi 和 Codex。omp 默认只派发独立评审。
 nonllis init                                 初始化当前目录
 nonllis submodel <codex|pi>                  交互配置全局偏好，非终端只列出
 nonllis submodel <codex|pi> list
@@ -25,12 +29,25 @@ export function parseCommand(argv: string[]) {
   const { positionals, values } = parseArgs({
     args: argv, allowPositionals: true, options: {
       help: { type: "boolean", short: "h" }, version: { type: "boolean", short: "v" },
-      "dry-run": { type: "boolean" },
+      "dry-run": { type: "boolean" }, profile: { type: "string" },
     },
   });
   const [command, host, ...args] = positionals;
   const dryRun = !!values["dry-run"];
   if (values.help || !argv.length) return { kind: "help", usage } as const;
+  const profile = values.profile;
+  if (profile !== undefined && (!profile.trim() || profile.trim() !== profile || argv.filter(a => /^--profile(=|$)/.test(a)).length !== 1)) {
+    throw new Error("Invalid omp profile");
+  }
+  if (!values.version && manage.includes(command) && host === "omp" && !args.length) {
+    return { kind: "omp", command, profile, dryRun } as const;
+  }
+  if (!values.version && !dryRun && args.length === 1 && args[0] === "omp" &&
+      ((command === "workflow" && ["on", "off", "status"].includes(host)) ||
+      (command === "delegate" && ["review", "off", "status"].includes(host)))) {
+    return { kind: "omp", command, action: host, profile } as const;
+  }
+  if (profile !== undefined) throw new Error("Only omp accepts --profile");
   if (values.version && argv.length === 1) return { kind: "version" } as const;
   if (!values.version && command === "init" && positionals.length === 1 && !dryRun) {
     return { kind: "init" } as const;

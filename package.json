@@ -20,12 +20,14 @@
   "scripts": {
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
+    "build:omp": "node omp/build.mjs",
+    "test:omp": "node test/omp/test.mjs",
     "build:codex": "node codex/build.mjs",
     "test:codex": "node test/codex/cli.mjs",
     "test:install": "node test/install.mjs",
     "test:pi": "node test/pi/test.mjs",
     "test:delegate": "python3 test/codex/delegate-smoke.py",
-    "build": "npm run build:codex && node cli/build.mjs && node delegate/build.mjs && node cli/pack.mjs"
+    "build": "npm run build:codex && npm run build:omp && node cli/build.mjs && node delegate/build.mjs && node cli/pack.mjs"
   },
   "devDependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",

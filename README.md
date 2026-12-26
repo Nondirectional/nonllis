@@ -24,6 +24,26 @@ nonllis init
 
 该命令在**当前目录**创建 `.nonllis/`，列出新建和跳过的文件，并更新 `AGENTS.md` 中的受管块。再次执行会补齐缺失内容，保留已有任务、规范、日志和多仓清单。新建多仓清单继续使用 `nonllis_init` 的 `repos` 参数，见 [多仓接入](docs/polyrepo-rollout.md)。
 
+## omp 原生插件
+
+实测 Linux x64、`omp/19.8.14`。使用本次构建的离线 tgz，安装端需要 Node.js 20+、npm、Git 和 PATH 中的 omp，无需源码、Pi 或 Codex。先在构建设备执行 `npm run build`，把 `dist/nonllis-<版本>.tgz` 复制到目标机，按上面的离线命令安装。这里的支持范围限于本地构建产物。
+
+```sh
+nonllis install omp --dry-run
+nonllis install omp
+nonllis doctor omp
+nonllis workflow status omp
+nonllis delegate status omp
+```
+
+安装器将白名单内的插件复制到所选 profile，通过原生 `omp plugin link` 注册，并安装独立的 `nonllis_reviewer`。用 `--profile work` 指定命名 profile，例如 `nonllis install omp --profile work`，用 `omp --profile work` 启动。省略时依次读取 `OMP_PROFILE`、`PI_PROFILE`，缺省为 default。保持各次命令的环境一致。使用相对 HOME 的 `PI_CONFIG_DIR`（默认 .omp）。默认 profile 可用绝对路径 `PI_CODING_AGENT_DIR` 覆盖代理目录，命名 profile 使用自己的 agent 目录。请为 omp 单独设目录，避免指向项目、链接或其他宿主。旧命令的 `all` 仍只操作 Pi 和 Codex。
+
+- 重启后，在已有项目中用 `/nonllis-status` 查任务，核对原 PRD 和批准范围，再用 `/nonllis-start <任务目录名>` 接续。返回 Pi 或 Codex 也要按名接续，无需重新 init。新项目用 `/nonllis-init`。
+- 默认 Workflow 开启，派发为 review。用 `/nonllis-finish` 预览、评审和选择性提交。实测使用回环 OpenAI Completions。角色被遮蔽、请求隔离或评审来源无法核实时，停止提交和收尾，运行 `nonllis doctor omp`，检查项目同名角色和宿主设置，修复后重新验证和评审。
+- `nonllis workflow off omp` 只保留 Core 查询，`nonllis workflow on omp` 恢复。仅用户明确选择 `nonllis delegate off omp` 时改为逐行自检，`nonllis delegate review omp` 恢复。修改后重启。omp 尚不支持 delegate on、五角色和 submodel。
+- 升级或回退时先安装目标版本的离线 CLI，再执行 `nonllis update omp` 和 `nonllis doctor omp`。遇手改或链接冲突，先备份并检查报告的路径，恢复原受管文件后重试。用 `nonllis uninstall omp` 移除注册和受管文件，保留开关及项目数据。命名 profile 的各条命令均加同一个 `--profile`。
+- 构建后运行 `npm run test:omp` 验证真实宿主。单跑 `npm run test:omp -- handoff` 检查四向接续和收尾，测试机需要三个宿主。
+
 ## 只使用项目上下文
 
 在含 `.nonllis/` 的目录或子目录中，Core 自动识别项目。只放 `.nonllis/spec/index.md` 也能用。想在 Codex 只查规范、代码位置和任务状态，可以这样设置。
@@ -35,7 +55,7 @@ nonllis workflow off codex
 nonllis delegate off codex
 ```
 
-两个开关相互独立，按当前用户和宿主保存，影响该宿主的所有项目。省略宿主或用 `all` 同时设置两端。切换后重启宿主并新开会话。恢复用 `nonllis workflow on codex`，派发按原值单独恢复。未设置时两者都为 on。只关闭 Workflow 仍能保留 review 或 on 的代理协作，项目外也可以单独使用派发。
+下表适用于 Pi 和 Codex。两个开关相互独立，按当前用户和宿主保存，影响该宿主的所有项目。省略宿主或用 `all` 同时设置两端。切换后重启宿主并新开会话。恢复用 `nonllis workflow on codex`，派发按原值单独恢复。未设置时两者都为 on。只关闭 Workflow 仍能保留 review 或 on 的代理协作，项目外也可以单独使用派发。
 
 | Workflow | Delegate off | Delegate review | Delegate on |
 |---|---|---|---|
@@ -105,7 +125,7 @@ nonllis submodel pi reset worker
 | 刷新已安装的集成 | `nonllis update all` |
 | 移除集成，保留偏好和项目 | `nonllis uninstall codex` |
 
-四个命令都需要明确指定 `codex`、`pi` 或 `all`，都支持 `--dry-run`。双端操作先预检两端。执行中途失败时，用 `doctor` 分别检查，再重试未完成的部分。
+四个命令都需要明确指定 `codex`、`pi`、`omp` 或 `all`，都支持 `--dry-run`。双端操作先预检两端。执行中途失败时，用 `doctor` 分别检查，再重试未完成的部分。
 
 - 升级 CLI 时，先在原 npm 全局前缀下安装新版 tgz，再执行 `nonllis update all` 和 `nonllis doctor all`。单端安装请将 `all` 换成对应宿主。update 只刷新已有集成，不下载新版 CLI。
 - 宿主会引用全局包里的 Pi 扩展和 Codex marketplace。移除 CLI 前，先运行 `nonllis uninstall all` 或卸载使用的单个宿主集成，再执行 `npm uninstall -g nonllis`。

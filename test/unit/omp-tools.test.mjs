@@ -5,7 +5,9 @@ import { tmpdir } from 'node:os';
 import { install } from '../../omp/host.mjs';
 
 function fixture() {
-  const cwd = mkdtempSync(join(tmpdir(), 'nonllis-omp-'));
+  const agent = mkdtempSync(join(tmpdir(), 'nonllis-omp-'));
+  const cwd = join(agent, 'project');
+  mkdirSync(cwd);
   const ctx = { cwd, agent: { kind: 'main' }, sessionManager: { getSessionId: () => 'id' } };
   const events = {}, tools = {}, commands = {};
   install({
@@ -14,10 +16,10 @@ function fixture() {
     registerCommand: (name, command) => { commands[name] = command; },
     getActiveTools: () => [], setActiveTools: () => {},
     exec: async () => ({ stdout: '', code: 1, stderr: '' }),
-  }, cwd);
+  }, agent, { PI_CODING_AGENT_DIR: agent });
   const call = (name, params) => tools['nonllis_' + name].execute('', params, undefined, undefined, ctx);
   const refresh = () => events.before_agent_start({ systemPrompt: '' }, ctx);
-  return { ctx, tools, commands, call, refresh, cleanup: () => rmSync(cwd, { recursive: true }) };
+  return { ctx, agent, tools, commands, call, refresh, cleanup: () => rmSync(agent, { recursive: true }) };
 }
 
 it('rejects forged context, bad paths, child commands and stale bindings', async () => {
@@ -50,7 +52,7 @@ it('retired workflow schemas cannot write, even after the marker is removed', as
     await refresh();
     await call('init', {});
     await refresh();
-    const marker = join(ctx.cwd, 'nonllis-workflow.disabled');
+    const marker = join(ctx.cwd, '..', 'nonllis-omp-workflow.disabled');
     writeFileSync(marker, 'nonllis workflow off\n');
     for (const [name, params] of [
       ['init', {}], ['task', { action: 'start', name: 'old' }], ['task', { action: 'close' }],

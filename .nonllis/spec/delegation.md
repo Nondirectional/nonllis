@@ -72,7 +72,7 @@ edits.push({ path, before, after: before === null ? builtinPreference(after) : a
 
 - `nonllis init` 将调用目录和包根分别传给 `runInit`。npm 的 bin 可以是链接，资源路径从实际入口计算。
 - `nonllis submodel codex|pi` 仅操作当前用户层。拒绝 `--project`。预览、确认和读回均使用相同作用域，不调用项目脚本。已有项目覆盖只在宿主派发时生效。无操作参数时仅在输入和输出均为终端时进入菜单，管道中只读。
-- 宿主管理命令要求明确给出 codex、pi 或 all。适配旧安装脚本时只传校验过的参数，防止缺参触发旧版默认的双端操作。
+- 宿主管理命令要求明确给出 codex、pi、[omp](./omp.md) 或 all，all 仍只含 Codex 和 Pi。适配旧安装脚本时只传校验过的参数，防止缺参触发旧版默认的双端操作。
 - `npm run build` 同时交付离线 tgz 和旧压缩包。CLI 不依赖宿主 SDK。ESM 打包时保留 Codex 资源模块的原始文件位置，并为 YAML 的 CommonJS 依赖提供 createRequire。仅检查构建成功无法发现运行期加载错误。
 
 ```ts

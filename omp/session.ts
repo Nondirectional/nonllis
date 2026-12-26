@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
 import { lstatSync, readFileSync, realpathSync, readdirSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
-import { modeFromHome, workflowFromHome } from "../delegate/toggle.ts";
+import { ompHome } from "../cli/home.ts";
+import { ompSetting } from "../delegate/toggle.ts";
 import { readDelegateContext, inspectionWarning, inspectTask } from "../delegate/context.ts";
 import { recoveryWarning, type Capabilities } from "../extensions/nonllis/capabilities.ts";
 import type { ExecFn } from "../extensions/nonllis/git.ts";
@@ -27,11 +28,11 @@ export function identity(ctx: Context) {
   return { cwd: realpathSync(ctx.cwd), key: "omp-" + createHash("sha256").update(id, "utf16le").digest("hex") };
 }
 
-export function settings(home: string): Capabilities {
+export function settings(home: string, env = process.env): Capabilities {
   try {
-    if (!isAbsolute(home) || !lstatSync(home).isDirectory()) throw new Error("Invalid omp profile");
-    const delegation = modeFromHome(home) === "off" ? "off" : "review";
-    return { host: "omp", delegation, workflow: workflowFromHome(home) };
+    if (ompHome(undefined, undefined, env).agent !== home || !lstatSync(home).isDirectory()) throw new Error("Invalid omp profile");
+    const delegation = ompSetting(home, "delegate").disabled ? "off" : "review";
+    return { host: "omp", delegation, workflow: ompSetting(home, "workflow").disabled ? "off" : "on" };
   } catch (error) {
     const warning = String(error);
     return { host: "omp", delegation: { warning }, workflow: { warning } };

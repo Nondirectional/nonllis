@@ -4,8 +4,9 @@ import { readFileSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseCommand } from "./args.ts";
-import { setDelegation, setWorkflow } from "./delegate.ts";
-import { modelHome } from "./home.ts";
+import { setOmpSetting, setDelegation, setWorkflow } from "./delegate.ts";
+import { manageOmp } from "./omp.mjs";
+import { modelHome, ompHome } from "./home.ts";
 import { initialize } from "./init.ts";
 import { menu } from "./menu.ts";
 import { piModels } from "./pi.ts";
@@ -16,6 +17,10 @@ const root = fileURLToPath(new URL("../", import.meta.url));
 
 async function main(cmd) {
   switch (cmd.kind) {
+    case "omp": {
+      const home = ompHome(root, cmd.profile);
+      return console.log(cmd.action ? setOmpSetting(home.agent, cmd.command, cmd.action) : manageOmp(root, home, cmd));
+    }
     case "help": return console.log(cmd.usage);
     case "version": return console.log(JSON.parse(readFileSync(join(root, "package.json"), "utf8")).version);
     case "init": return initialize(process.cwd(), root);

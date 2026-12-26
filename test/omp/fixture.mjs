@@ -211,7 +211,7 @@ export async function withFixture(run) {
       ...(profile ? ['--profile', profile] : []),
       ...(discover ? [] : ['--no-extensions', '--extension', extension]), ...extra,
     ];
-    const fixture = { root, work, member, agent, version, git, requests, configure,
+    const fixture = { env, root, work, member, agent, version, git, requests, configure,
       command: (args, options) => execute(cli, args, options),
       async open(options) {
         const child = spawn(cli, [...argsFor(options), '--mode', 'rpc', '--no-ui'], {

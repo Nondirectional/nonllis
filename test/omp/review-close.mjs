@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { watch, unlinkSync, chmodSync, mkdirSync, writeFileSync, readFileSync, readdirSync, existsSync, copyFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { unpack } from './package.mjs';
+import { adopt } from './handoff.mjs';
 import { action, tools, withFixture } from './fixture.mjs';
 
 const extension = fileURLToPath(new URL('../../dist/omp.mjs', import.meta.url));
@@ -12,17 +14,20 @@ const cell = code => action('eval', { language: 'js', code: '// nonllis:' + code
 const pass = 'DONE PASS\nScoped candidate and tests passed';
 const isChild = r => r.messages.some(m => m.role === 'system' && JSON.stringify(m).includes('Read only the listed files'));
 const tests = ['npm test passed'];
-const open = (fx, ...args) => fx.open({ discover: true, extra: ['--no-extensions', '--extension', extension, ...args] });
+const open = (fx, ...args) => fx.open({ discover: true, extra: fx.installed ? args : ['--no-extensions', '--extension', extension, ...args] });
 const last = packet => packet.messages.filter(m => m.role === 'tool').at(-1)?.content;
 async function setup(fx, variant) {
   const path = join(fx.agent, 'agents', role + '.md');
   mkdirSync(join(fx.agent, 'agents'), { recursive: true });
-  copyFileSync(new URL('../../dist/nonllis_reviewer.md', import.meta.url), path);
+  if (variant === 'handoff') {
+    unpack(fx)('install omp');
+    fx.installed = true;
+  } else copyFileSync(new URL('../../dist/nonllis_reviewer.md', import.meta.url), path);
   if (variant === 'shadow') {
     mkdirSync(join(fx.work, '.omp/agents'), { recursive: true });
     copyFileSync(path, join(fx.work, '.omp/agents', role + '.md'));
   }
-  if (variant === 'off') writeFileSync(join(fx.agent, 'nonllis-delegate.disabled'), 'nonllis delegate off\n');
+  if (variant === 'off') writeFileSync(join(fx.agent, 'nonllis-omp-delegate.disabled'), 'nonllis delegate off\n');
   let rpc = await open(fx);
   const run = async (step, child = () => pass) => {
     let n = 0;
@@ -60,6 +65,17 @@ async function setup(fx, variant) {
   write(dir + '/prd.md', '# Example\n## Goal\nTest\n## Requirements\n- Scope\n## Acceptance Criteria\n- [ ] evidence\n');
   const started = await run(action('nonllis_task', { action: 'start', name }));
   assert.match(started.result, /Started/);
+  if (variant === 'handoff') {
+    for (const host of ['pi', 'codex']) {
+      await rpc.close();
+      await adopt(fx, name, host);
+      rpc = await open(fx);
+      const again = await run(action('nonllis_task', { action: 'start', name }));
+      assert.match(again.result, /Adopted/);
+      assert(!JSON.stringify(again.packets[0].messages).includes('Active task: .nonllis/tasks/' + name));
+      console.log('Passed omp → ' + host + ' → omp');
+    }
+  }
   if (variant === 'tree') {
     assert.match((await run(action('nonllis_worktree', { action: 'up', task: name }))).result, /task.json updated/);
     root = join(fx.root, 'repo-wt/example');
@@ -182,7 +198,7 @@ async function denied(fx, variant) {
     await aborted;
     assert.equal(result.status, 'aborted');
   } else {
-    if (variant === 'disabled') writeFileSync(join(fx.agent, 'nonllis-delegate.disabled'), 'nonllis delegate off\n');
+    if (variant === 'disabled') writeFileSync(join(fx.agent, 'nonllis-omp-delegate.disabled'), 'nonllis delegate off\n');
     let child = 0;
     const review = await run(judge, request => {
       assert.deepEqual(tools(request), ['read']);
@@ -235,7 +251,8 @@ async function transfer(fx) {
   console.log('Passed merged worktree close');
 }
 
-if (process.argv[2] === 'close') {
+if (process.argv[2] === 'handoff') await withFixture(fx => lifecycle(fx, 'handoff'));
+else if (process.argv[2] === 'close') {
   await withFixture(temporaryLine);
   await withFixture(transfer);
   for (const mode of ['review', 'off']) await withFixture(fx => lifecycle(fx, mode));
