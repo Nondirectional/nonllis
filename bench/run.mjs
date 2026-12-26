@@ -18,7 +18,7 @@ import { closeSummary } from './close-observer.mjs';
 import { provider } from './provider.mjs';
 import { freeModel, jobUsage, requestSizes } from './meter.mjs';
 import { phases, seed } from './phases.mjs';
-import { plan, validateConfig, versions, pilot, matrix, digest } from './plan.mjs';
+import { plan, validateConfig, versions, pilot, matrix, digest, liveRoute } from './plan.mjs';
 
 // The interval covers all overlapping role requests exactly once.
 export function elapsed(start, end, judgeMs = 0) {
@@ -145,7 +145,7 @@ export function resume(rows, pending) {
 }
 export function options(argv) {
   const opts = {};
-  for (const flag of ['live', 'offline', 'pilot', 'matrix', 'debug']) opts[flag] = { type: 'boolean' };
+  for (const flag of ['live', 'offline', 'pilot', 'matrix', 'debug', 'dry-run']) opts[flag] = { type: 'boolean' };
   for (const flag of ['out', 'block', 'host', 'mode', 'rounds', 'seed', 'timeout', 'limit', 'prices'])
     opts[flag] = { type: 'string' };
   const { values: v } = parseArgs({ args: argv, options: opts });
@@ -164,7 +164,7 @@ export function options(argv) {
       : blocks.map(([h, m, t]) => [v.host ?? h, v.mode ?? m, t]);
   }
   const kind = v.live ? 'live' : 'offline';
-  const model = freeModel;
+  const route = v.live ? liveRoute : { model: freeModel, effort: 'low' };
   const endpoint = process.env.BENCH_ENDPOINT ?? 'http://127.0.0.1:3425';
   if (!/^http:\/\/127\.0\.0\.1:\d{1,5}$/.test(endpoint)) throw Error('Use a loopback origin');
   const numbers = {
@@ -181,17 +181,40 @@ export function options(argv) {
       throw Error('Cannot load price table');
     }
   }
-  const config = validateConfig({ kind, model, prices, ...numbers, endpointHash: digest(endpoint), effort: 'low' });
-  return { blocks, config, endpoint, debug: v.debug, out: v.out };
+  const config = validateConfig({ kind, ...route, prices, ...numbers, endpointHash: digest(endpoint) });
+  return { blocks, config, endpoint, debug: v.debug, out: v.out, dryRun: !!v['dry-run'] };
 }
 
 export async function main(argv) {
-  return runSuite(options(argv));
+  const opts = options(argv);
+  const result = await runSuite(opts);
+  if (opts.dryRun) console.log(JSON.stringify(result, null, 2));
+  return result;
+}
+
+function preview({ revision, buildHash, jobs }, round) {
+  const selected = round === undefined ? jobs : jobs.filter(job => job.round === round);
+  const { protocol, kind, model, effort, timeout, seed, rounds, limit, prices } = selected[0];
+  const blocks = new Map();
+  for (const { host, task, mode, group, configHash } of selected) {
+    if (!blocks.has(configHash))
+      blocks.set(configHash, { host, task, mode, configHash, groups: [], attempts: 0 });
+    const block = blocks.get(configHash);
+    block.attempts++;
+    if (!block.groups.includes(group)) block.groups.push(group);
+  }
+  for (const block of blocks.values()) block.groups.sort();
+  return {
+    revision, buildHash, protocol, kind, model, effort, seed, rounds, round, timeout, limit,
+    attempts: selected.length, maxRequests: selected.length * limit,
+    actualUsd: null, assumedPrices: prices ?? null, blocks: [...blocks.values()],
+  };
 }
 
 // Pin the whole manifest even when alternating individual rounds of two builds.
 export async function runSuite(params, round) {
-  if (Object.keys(params).some((k) => !['blocks', 'config', 'endpoint', 'debug', 'out'].includes(k)))
+  if (Object.keys(params).some((k) => !['blocks', 'config', 'endpoint', 'debug', 'out', 'dryRun'].includes(k)) ||
+      (params.dryRun !== undefined && typeof params.dryRun !== 'boolean'))
     throw Error('Invalid suite option');
   const { blocks, endpoint, debug, out } = params;
   if (
@@ -207,12 +230,13 @@ export async function runSuite(params, round) {
   validateTransport(endpoint, debug, config);
   const { revision, buildHash, versions: hosts } = versions(blocks.map((b) => b[0]));
   const jobs = plan(blocks, { ...config, hosts });
+  const suite = { revision, buildHash, jobs };
+  if (params.dryRun) return preview(suite, round);
   const dir = resolve(out ?? join(root, 'dist', 'bench', config.kind + '-' + Date.now()));
   mkdirSync(dir, { recursive: true });
   const file = join(dir, 'results.jsonl'),
     tmp = join(dir, 'pending.json'),
     manifest = join(dir, 'manifest.json');
-  const suite = { revision, buildHash, jobs };
   const read = (path) => JSON.parse(readFileSync(path, 'utf8'));
   const log = (row) => appendFileSync(file, JSON.stringify(row) + '\n');
   const meta = existsSync(manifest) ? read(manifest) : { ...suite, runId: randomUUID() };

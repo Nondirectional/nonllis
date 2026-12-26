@@ -7,7 +7,7 @@ import { roleNames } from '../delegate/models.mjs';
 
 const url = 'http://127.0.0.1:38471/v1';
 const json = JSON.stringify;
-function codex(box, { model, w, d }) {
+function codex(box, { model, w, d, effort = 'low' }) {
   const {
     setup,
     home,
@@ -24,7 +24,7 @@ sandbox_mode = "danger-full-access"
 projects.${json(cwd)}.trust_level = "trusted"
 model_provider = "bench"
 model = ${json(model)}
-model_reasoning_effort = "low"
+model_reasoning_effort = ${json(effort)}
 agents.enabled = ${d}
 model_context_window = 128000
 [model_providers.bench]
@@ -38,7 +38,7 @@ stream_max_retries = 0
   if (d) {
     write(
       join(dir, 'acp-delegate.json'),
-      json(Object.fromEntries(roleNames.map((role) => [role, { model, model_reasoning_effort: 'low' }]))),
+      json(Object.fromEntries(roleNames.map((role) => [role, { model, model_reasoning_effort: effort }]))),
     );
     setup(process.execPath, join(root, 'codex/delegate/cli.mjs'), 'install');
   }
@@ -63,7 +63,7 @@ stream_max_retries = 0
     msg,
   ];
 }
-function piArgs(box, { model, w, d }) {
+function piArgs(box, { model, w, d, effort = 'low' }) {
   const dir = box.env.PI_CODING_AGENT_DIR;
   write(
     join(dir, 'models.json'),
@@ -86,7 +86,7 @@ function piArgs(box, { model, w, d }) {
       },
     }),
   );
-  write(join(dir, 'settings.json'), json({ retry: { enabled: false }, defaultThinkingLevel: 'low' }));
+  write(join(dir, 'settings.json'), json({ retry: { enabled: false }, defaultThinkingLevel: effort }));
   if (d)
     for (const role of roleNames) {
       write(
@@ -95,7 +95,7 @@ function piArgs(box, { model, w, d }) {
 name: ${role}
 description: ${role}
 model: bench/${model}
-thinking: low
+thinking: ${effort}
 ---
 <!-- nonllis:use-builtin -->
 `,
@@ -110,7 +110,7 @@ thinking: low
     '--model',
     'bench/' + model,
     '--thinking',
-    'low',
+    effort,
     '-ne',
   ];
   if (w) args.push('-e', join(root, 'extensions/nonllis/index.ts'), '--skill', join(root, 'skills'));

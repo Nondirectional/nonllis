@@ -300,3 +300,25 @@ test('only the confirmed self-hosted model has zero actual cost, including child
     assert.equal(u.byRole.reviewer.actualUsd, expected);
   }
 });
+
+test('route labels distinguish name, echo, unknown, redaction and stream conflicts', async () => {
+  const { observeBackend, jobUsage } = await import('../meter.mjs');
+  const route = 'group/light-models';
+  const labels = [
+    [undefined], [route], ['qwen4-35b-a3b', 'qwen4-35b-a3b'],
+    ['deepseek-v4.1-flash', 'qwen4-35b-a3b'], ['/home/non/PRIVATE'],
+    ['PRIVATE_TOKEN'], [{ apiKey: 'PRIVATE' }], ['ollama/deepseek-v4.1-flash:1214'],
+  ];
+  const events = labels.map((values, i) => ({
+    ...resp('r' + i, { input_tokens: 5, output_tokens: 1 }),
+    backend: values.reduce((prior, value) => observeBackend(prior, value, route), 'missing'),
+  }));
+  assert.deepEqual(requestSizes(events).map(r => r.backend), [
+    'missing', 'echo', 'qwen4-35b-a3b', 'conflict', 'redacted', 'redacted', 'redacted',
+    'ollama/deepseek-v4.1-flash:1214',
+  ]);
+  const u = jobUsage({ kind: 'live', model: route }, events);
+  assert.equal(u.actualUsd, null);
+  assert.equal(u.estimatedUsd, null);
+  assert.equal(u.total, 48);
+});

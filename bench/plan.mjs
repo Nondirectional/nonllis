@@ -6,8 +6,10 @@ import { root, pi } from './box.mjs';
 import { getCase } from './cases.mjs';
 
 export const digest = (value) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
-// v5 records ordered close attempts and first-call success without raw payloads.
-const protocol = 5;
+// A routing group can return a different backend on each request. Its observations
+// cannot be paired with fixed-model measurements from the previous protocol.
+const protocol = 6;
+export const liveRoute = Object.freeze({ model: 'group/light-models', effort: 'high' });
 export const pilot = [
   ['codex', 'execute', 'fix'],
   ['pi', 'execute', 'trace'],
@@ -56,7 +58,8 @@ export function validateConfig(input) {
   if (kind !== 'live' && kind !== 'offline') throw Error('Select --offline or --live');
   if (typeof model !== 'string' || !/^[a-z0-9][a-z0-9._:/-]{0,199}$/i.test(model))
     throw Error('Invalid model');
-  if (effort !== 'low') throw Error('Invalid effort');
+  if (kind === 'live' && model !== liveRoute.model) throw Error('Invalid benchmark route');
+  if (effort !== (kind === 'live' ? liveRoute.effort : 'low')) throw Error('Invalid effort');
   if (typeof endpointHash !== 'string' || !/^[0-9a-f]{64}$/.test(endpointHash))
     throw Error('Invalid endpoint hash');
   for (const n of [seed, rounds, timeout, limit])

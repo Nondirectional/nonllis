@@ -1064,3 +1064,17 @@ test('two-task protocol 5 runs compare per task without inventing a three-task b
   assert.match(md, /## 分层：codex\|execute\|fix\|/);
   assert.match(md, /## 分层：pi\|full\|feature\|/);
 });
+
+test('routed evidence is counted once per request, excluding unknown fields and other protocols', () => {
+  const row = makeRow({ protocol: 6, model: 'group/light-models',
+    requests: [{ backend: 'echo' }, { backend: 'PRIVATE_TOKEN' }] });
+  const second = makeRow({ protocol: 6, model: row.model, group: '10',
+    requests: [{ backend: 'deepseek-v4.1-flash' }, { backend: 'qwen4-35b-a3b' }] });
+  const md = report([row, row, second]);
+  assert.match(md, /echo × 1/);
+  assert.match(md, /qwen4-35b-a3b × 1/);
+  assert.match(md, /deepseek-v4.1-flash × 1/);
+  assert.match(md, /redacted × 1/);
+  assert.doesNotMatch(md, /PRIVATE_TOKEN/);
+  assert.throws(() => report([{ ...row, workflow: { closeCalls: 0, closeSucceeded: true } }]));
+});

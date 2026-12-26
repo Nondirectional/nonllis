@@ -5,6 +5,8 @@ import { readFileSync } from 'node:fs';
 import { roleNames } from '../delegate/models.mjs';
 import { recordClose, observePiClose, observeCloseResults } from './close-observer.mjs';
 import { payloadBytes } from './payload.mjs';
+import { liveRoute } from './plan.mjs';
+import { observeBackend } from './meter.mjs';
 
 const signature = roleNames.map((role) => [
   role,
@@ -90,21 +92,32 @@ export function offlineResponse(api, call, text) {
     .join('');
 }
 
-export function inspect(body) {
+export function inspect(body, api = Array.isArray(body.messages) ? 'chat' : 'responses') {
   const context = json([
     body.instructions,
-    ...(body.messages ?? body.input).filter((m) => ['system', 'developer'].includes(m.role)),
+    ...(api === 'chat' ? body.messages : body.input).filter((m) => ['system', 'developer'].includes(m.role)),
   ]);
-  const tools = (body.tools ?? []).map((t) => t.name ?? t.function?.name);
+  // Qualify nested Codex tools like their flat wire equivalents. Another
+  // service may expose a tool with the same short name.
+  const nameOf = t => t.name ?? t.function?.name;
+  const tools = (body.tools ?? []).flatMap(t => [
+    nameOf(t), ...(t.tools ?? []).map(child => nameOf(t) + '__' + nameOf(child)),
+  ]);
   const role = signature.find(([, s]) => context.includes(s))?.[0] ?? 'main';
-  const effort = body.reasoning_effort ?? body.reasoning?.effort;
+  const effort = api === 'chat' ? body.reasoning_effort : body.reasoning?.effort;
   return {
     role,
-    workflow: tools.includes('nonllis_task') || tools.includes('mcp__nonllis'),
+    // A single leaked entry contaminates a clean host. The enabled arm also
+    // needs the actual task tool, even when Codex groups tools in a namespace.
+    workflow: tools.some(name => /^(?:mcp__nonllis(?:__|$)|nonllis_)/.test(name)),
+    taskEntry: tools.includes('nonllis_task') || (api === 'responses' && tools.includes('mcp__nonllis__nonllis_task')),
     state: /Status: (no_task|planning|in_progress)/.test(context),
-    agents: tools.includes('multi_agent_v1') || tools.includes('acp_delegate'),
+    agents: tools.some(name =>
+      /^(?:multi_agent_v1(?:__.*)?|(?:spawn|wait|close|resume|interrupt)_agent|send_input|list_agent_models|acp_delegate(?:_.*)?|subagent_models)$/.test(name)),
+    agentEntry: api === 'chat' ? tools.includes('acp_delegate') :
+      tools.some(name => /^(?:multi_agent_v1__)?spawn_agent$/.test(name)),
     guidance: context.includes('主会话调度'),
-    effort: effort === 'low' ? 'low' : null,
+    effort: ['low', 'high'].includes(effort) ? effort : null,
   };
 }
 // Pi resumes an existing transcript under a new runId. Its first request already
@@ -211,6 +224,9 @@ export function observeActions(state, calls) {
 
 export async function provider(socket, job, signal) {
   if (job.kind !== 'offline' && job.kind !== 'live') throw Error('Invalid provider mode');
+  if (job.kind === 'live' && (job.model !== liveRoute.model || job.effort !== liveRoute.effort ||
+      !/^http:\/\/127\.0\.0\.1:\d{1,5}$/.test(job.endpoint)))
+    throw Error('Invalid live route');
   const events = [],
     dispatch = { attempted: 0, started: 0, failed: 0, roles: [] };
   const state = { events, dispatch, phase: 'execute', actions: [], observed: null, fault: null };
@@ -236,18 +252,27 @@ export async function provider(socket, job, signal) {
       }
       const body = JSON.parse(buf);
       if (body.model !== job.model) throw Error('wrong-model');
-      const obs = inspect(body);
+      const obs = inspect(body, api);
       const child = obs.role !== 'main';
       if (!child) observeCloseResults(state, body.messages ?? body.input);
       if (job.debug) console.error(job.host, job.group, { ...obs, effort: obs.effort ?? 'invalid-effort' });
       if (!state.observed) state.observed = obs;
-      if (child && (!job.d || obs.state || obs.guidance || obs.agents)) throw Error('child-leak');
+      // Native Codex threads can inherit an enabled MCP namespace. Pi child
+      // sessions must never expose any of the parent's workflow tools.
+      if (child && (!job.d || obs.state || obs.guidance || obs.agents ||
+          (obs.workflow && (api === 'chat' || !job.w))))
+        throw Error('child-leak');
       if (
         !child &&
-        (obs.workflow !== job.w || obs.agents !== job.d || obs.guidance !== job.d || obs.state !== job.w)
+        (obs.workflow !== job.w || obs.taskEntry !== job.w ||
+          obs.agents !== job.d || obs.agentEntry !== job.d || obs.guidance !== job.d || obs.state !== job.w)
       )
         throw Error('arm-mismatch');
-      if (obs.effort !== 'low') throw Error('wrong-effort');
+      const effort = job.effort ?? 'low';
+      if (obs.effort !== effort ||
+          (body.reasoning_effort !== undefined && body.reasoning_effort !== effort) ||
+          (body.reasoning?.effort !== undefined && body.reasoning.effort !== effort))
+        throw Error('wrong-effort');
       if (events.length >= job.limit) throw Error('request-limit');
       const event = {
         api,
@@ -255,6 +280,7 @@ export async function provider(socket, job, signal) {
         role: obs.role,
         phase: state.phase,
         usage: null,
+        ...(job.kind === 'live' ? { backend: 'missing' } : {}),
         bytes: payloadBytes(body),
       };
       events.push(event);
@@ -296,7 +322,8 @@ export async function provider(socket, job, signal) {
         if (!line.startsWith('data:') || line.slice(5).trim() === '[DONE]') continue;
         const packet = JSON.parse(line.slice(5));
         const output = packet.response ?? packet;
-        if (output.model && output.model !== job.model) throw Error('response-model');
+        if (job.kind === 'live') event.backend = observeBackend(event.backend, output.model, job.model);
+        else if (output.model && output.model !== job.model) throw Error('response-model');
         if (output.usage) event.usage = output.usage;
         collectCall(calls, packet);
       }

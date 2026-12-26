@@ -4,6 +4,7 @@ import { pathToFileURL } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import { pilot } from './plan.mjs';
 import { withReviewEvidence } from './phases.mjs';
+import { backendLabel } from './meter.mjs';
 
 const GROUPS = ['00', '01', '10', '11'];
 const VALID_STATUS = new Set(['pass', 'fail', 'timeout']);
@@ -87,7 +88,7 @@ function attempts(input, seen) {
       }
       seen.set(key, row);
     }
-    if (row.protocol === 5) closeEvidenceOf(row);
+    if (row.protocol >= 5) closeEvidenceOf(row);
     if (row.protocol === 3 && diag && row.group === '11') {
       const job = { ...row, w: true, d: true };
       result.push({ ...row, diagnostics: withReviewEvidence(job, row.workflow, diag) });
@@ -148,7 +149,7 @@ function closeEvidenceOf(row) {
   const first = workflow.firstCloseSucceeded === undefined ? null : workflow.firstCloseSucceeded;
   if (!BOOL3.has(first))
     throw Error('Unsupported benchmark close evidence');
-  if (row.protocol === 5) {
+  if (row.protocol >= 5) {
     const count = calls ?? attempts?.length;
     const initial = attempts?.[0];
     const finish = attempts?.filter(a => a.phase === 'finish');
@@ -780,7 +781,7 @@ function baselineSection(rows, baselineRows) {
 function pilotBudget(current, base) {
   const blocks = pilot.map((b) => b.join('/'));
   const block = (r) => [r.host, r.mode, r.task].join('/');
-  const select = (rows) => rows.filter((r) => [3, 4, 5].includes(r.protocol) && blocks.includes(block(r)));
+  const select = (rows) => rows.filter((r) => [3, 4, 5, 6].includes(r.protocol) && blocks.includes(block(r)));
   const samples = [select(base), select(current)];
   if (
     samples.some((rows) => !rows.length) ||
@@ -896,6 +897,18 @@ export function report(input, baseline = []) {
       `- 测量协议：${protocols.map((protocol) => cell(protocol ?? '未知')).join('、')}；不同协议不计算差值。`,
     );
   if (offlineCount) headlines.push(`- 已排除离线自测 ${offlineCount} 条。`);
+  const routed = live.filter(r => r.protocol >= 6);
+  if (routed.length) {
+    const observations = new Map();
+    for (const row of routed) {
+      for (const request of row.requests ?? []) {
+        const label = backendLabel(request.backend ?? 'missing');
+        observations.set(label, (observations.get(label) ?? 0) + 1);
+      }
+    }
+    const counts = [...observations].sort().map(([id, count]) => id + ' × ' + count);
+    headlines.push('- 路由级结果。响应标识分布为 ' + (counts.join('、') || '未知') + '。echo 仅回显组名，missing、redacted、conflict 均未确认后端。');
+  }
   if (excluded.length)
     headlines.push(
       `- 已排除无效状态 ${excluded.length} 条：${excluded

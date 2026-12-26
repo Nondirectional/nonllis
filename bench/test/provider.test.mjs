@@ -1,6 +1,7 @@
 import { test } from './runner.mjs';
 import assert from 'node:assert/strict';
 import { request } from 'node:http';
+import { readFileSync } from 'node:fs';
 import { box } from '../box.mjs';
 import { provider } from '../provider.mjs';
 import { payloadBytes } from '../payload.mjs';
@@ -15,7 +16,8 @@ async function check(job, input, fault) {
   );
   try {
     const code = await new Promise((resolve, reject) => {
-      const req = request({ socketPath: b.socket, path: '/v1/chat/completions', method: 'POST' }, (res) => {
+      const path = job.host === 'codex' ? '/v1/responses' : '/v1/chat/completions';
+      const req = request({ socketPath: b.socket, path, method: 'POST' }, (res) => {
         res.resume();
         resolve(res.statusCode);
       });
@@ -39,6 +41,66 @@ test('reject wrong model, wrong effort, arm contamination and request overflow b
 test('provider refuses an unknown mode before binding a socket', async () => {
   await assert.rejects(provider(null, { kind: 'offine' }, AbortSignal.timeout(1000)), /provider mode/);
 });
+test('Codex entries in another namespace cannot impersonate workflow or dispatch tools', async () => {
+  const input = { messages: undefined, input: [], reasoning_effort: undefined, reasoning: { effort: 'high' } };
+  for (const [w, d] of [[true, false], [false, true], [true, true]]) {
+    const tools = [{ name: 'mcp__other', tools: [
+      ...(w ? [{ name: 'nonllis_task' }] : []), ...(d ? [{ name: 'spawn_agent' }] : []),
+    ] }];
+    const instructions = (w ? 'Status: no_task ' : '') + (d ? '主会话调度' : '');
+    await check({ host: 'codex', effort: 'high', w, d }, { ...input, instructions, tools }, 'arm-mismatch');
+  }
+});
+for (const host of ['pi', 'codex']) {
+  const pi = host === 'pi';
+  const job = { host, effort: 'high' };
+  const good = pi ? { reasoning_effort: 'high' } :
+    { input: [], messages: undefined, reasoning_effort: undefined, reasoning: { effort: 'high' } };
+  test(host + ' requires its native reasoning field and rejects contradictory effort', async () => {
+    await check(job, pi ? { reasoning_effort: undefined, reasoning: { effort: 'high' } } :
+      { input: [], messages: undefined, reasoning_effort: 'high' }, 'wrong-effort');
+    await check(job, pi ? { ...good, reasoning: { effort: 'low' } } :
+      { ...good, reasoning_effort: 'low' }, 'wrong-effort');
+  });
+  test(host + ' rejects unexpected children and workflow leakage into delegate-only children', async () => {
+    const content = readFileSync(new URL('../../agents/researcher.md', import.meta.url), 'utf8')
+      .split('---\n')[2].trim().split('\n')[0];
+    const child = { ...good, [pi ? 'messages' : 'input']: [{ role: 'system', content }] };
+    await check(job, child, 'child-leak');
+    for (const name of pi ? ['nonllis_task', 'nonllis_line', 'nonllis_init', 'nonllis_journal', 'nonllis_worktree'] :
+      ['mcp__nonllis', 'mcp__nonllis__nonllis_task', 'mcp__nonllis__nonllis_line']) {
+      const tools = pi ? [{ function: { name } }] : [{ name }];
+      await check({ ...job, d: true }, { ...child, tools }, 'child-leak');
+      if (pi) await check({ ...job, w: true, d: true }, { ...child, tools }, 'child-leak');
+      await check(job, { ...good, tools }, 'arm-mismatch');
+    }
+    await check({ ...job, w: true }, {
+      ...good, instructions: 'Status: no_task', tools: pi ? [{ function: { name: 'nonllis_init' } }] :
+        [{ name: 'mcp__nonllis', tools: [{ name: 'nonllis_init' }] }],
+    }, 'arm-mismatch');
+  });
+  test(host + ' auxiliary agent tools alone cannot pass as either a clean host or a dispatch entry', async () => {
+    const content = readFileSync(new URL('../../agents/researcher.md', import.meta.url), 'utf8')
+      .split('---\n')[2].trim().split('\n')[0];
+    for (const name of pi ? ['acp_delegate_wait', 'acp_delegate_cancel', 'subagent_models'] :
+      ['wait_agent', 'send_input', 'close_agent', 'resume_agent', 'list_agent_models',
+        'multi_agent_v1__wait_agent', 'multi_agent_v1__send_input']) {
+      const tools = pi ? [{ function: { name } }] : [{ name }];
+      for (const w of [true, false]) {
+        const workflow = pi ? { function: { name: 'nonllis_task' } } : { name: 'mcp__nonllis__nonllis_task' };
+        await check({ ...job, w }, { ...good, instructions: w ? 'Status: no_task' : '',
+          tools: w ? [...tools, workflow] : tools }, 'arm-mismatch');
+        await check({ ...job, w, d: true }, {
+          ...good, tools, [pi ? 'messages' : 'input']: [{ role: 'system', content }],
+        }, 'child-leak');
+      }
+    }
+    await check({ ...job, d: true }, {
+      ...good, instructions: '主会话调度', tools: pi ? [{ function: { name: 'acp_delegate_wait' } }] :
+        [{ name: 'multi_agent_v1', tools: [{ name: 'wait_agent' }] }],
+    }, 'arm-mismatch');
+  });
+}
 test('inspect never exposes raw effort values from rejected requests', async () => {
   const { inspect } = await import('../provider.mjs');
   for (const input of [
@@ -48,7 +110,7 @@ test('inspect never exposes raw effort values from rejected requests', async () 
     { input: [], reasoning: { effort: 'low' } },
   ]) {
     const obs = inspect(input);
-    assert.ok(obs.effort === 'low' || obs.effort === null);
+    assert.ok(['high', 'low', null].includes(obs.effort));
     assert.equal(JSON.stringify(obs).includes('PRIVATE'), false);
   }
 });

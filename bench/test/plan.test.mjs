@@ -8,7 +8,7 @@ import { join } from 'node:path';
 
 test('a round filter never changes the manifest protocol or allows a different endpoint', async () => {
   const opts = options(['--offline', '--pilot', '--rounds', '3']);
-  assert.ok(plan(pilot, opts.config).every((job) => job.protocol === 5));
+  assert.ok(plan(pilot, opts.config).every((job) => job.protocol === 6));
   await assert.rejects(runSuite(opts, 4), /Invalid round/);
   await assert.rejects(runSuite({ ...opts, endpoint: 'http://localhost:1' }, 1), /loopback/);
 });
@@ -70,9 +70,13 @@ test('only a validated job may reach preparation and checkpointing', async () =>
   assert.equal(saved, false);
 });
 
-test('explicit model, host versions, and price order survive the programmatic plan', () => {
+test('the routed model, host versions, and price order survive the programmatic plan', () => {
   const { config } = options(['--live']);
-  const model = 'ollama/deepseek-v4.1-flash:1214';
+  const model = 'group/light-models';
+  assert.equal(config.effort, 'high');
+  assert.equal(config.model, model);
+  assert.throws(() => plan(pilot, { ...config, model: 'direct' }));
+  assert.throws(() => plan(pilot, { ...config, effort: 'low' }));
   const prices = { version: 'v1', input: .15, cached: .003, output: .60 };
   const hosts = { node: 'v24', pi: '1.9.0', codex: 'codex-cli 0.179.0' };
   const jobs = plan(pilot, { ...config, model, prices, hosts });
@@ -95,12 +99,12 @@ test('pilot orders whole four-arm blocks deterministically', () => {
   }
   assert.equal(plan(pilot, { ...config, rounds: 3 }).length, 36);
 });
-test('protocol 5 supports a two-task measurement while keeping trace available for three-task comparisons', () => {
+test('protocol 6 supports a two-task measurement while keeping trace available for three-task comparisons', () => {
   const { config } = options(['--live', '--pilot']);
   const two = plan([pilot[0], pilot[2]], config);
   assert.equal(two.length, 8);
   assert.deepEqual([...new Set(two.map((job) => job.task))], ['fix', 'feature']);
-  assert.ok(two.every((job) => job.protocol === 5));
+  assert.ok(two.every((job) => job.protocol === 6));
   assert.equal(plan(pilot, config).length, 12);
 });
 test('no accidental live run or invalid limit', () => {
@@ -130,4 +134,35 @@ test('answer-only grading changes invalidate paired comparisons', async () => {
     comparisonHash(config, () => true),
     comparisonHash(config, () => false),
   );
+});
+
+test('dry run is side-effect free and uses the same validated suite as actual execution', async () => {
+  const temp = mkdtempSync(join(tmpdir(), 'preview-'));
+  try {
+    const out = join(temp, 'absent');
+    const opts = options(['--live', '--pilot', '--out', out, '--dry-run']);
+    const view = await runSuite(opts);
+    assert.deepEqual(readdirSync(temp), []);
+    assert.equal(view.attempts, 12);
+    assert.equal(view.maxRequests, 960);
+    assert.equal(view.model, 'group/light-models');
+    assert.equal(view.effort, 'high');
+    assert.equal(view.blocks.length, 3);
+    assert.equal(view.actualUsd, null);
+    assert(!JSON.stringify(view).includes(temp));
+    assert.deepEqual(view, await runSuite(opts));
+    const filtered = await runSuite(options(['--live', '--block', 'trace', '--rounds', '2',
+      '--limit', '15', '--dry-run']));
+    assert.equal(filtered.attempts, 8);
+    assert.equal(filtered.maxRequests, 120);
+    assert.deepEqual(filtered.blocks[0].groups, ['00', '01', '10', '11']);
+    assert.throws(() => options(['--dry-run']));
+    await assert.rejects(runSuite({ ...opts, dryRun: 1 }));
+    const direct = { ...opts.config, model: 'other' };
+    await assert.rejects(runSuite({ ...opts, config: direct }));
+    await assert.rejects(attempt({ ...plan(pilot, opts.config)[0], ...direct, endpoint: opts.endpoint }));
+    assert.deepEqual(readdirSync(temp), []);
+  } finally {
+    rmSync(temp, { recursive: true, force: true });
+  }
 });

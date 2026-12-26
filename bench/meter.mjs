@@ -2,6 +2,23 @@ const FIELDS = ['input', 'cached', 'output', 'reasoning'];
 
 // Only the original self-hosted deployment has a confirmed zero price.
 export const freeModel = 'immvira-ai/qwen4-35b-a3b';
+
+// Only model families and provider prefixes known to the benchmark are reportable.
+// An arbitrary SSE string can contain credentials or request text.
+const allowedBackend = /^(?:(?:immvira-ai|ollama|(?:mac\/)?workbuddy(?:-ai)?|auto|openai)\/)?(?:qwen\d+(?:\.\d+)?-\d+b-a\d+b|deepseek-v\d+(?:\.\d+)?-flash(?:-sg|:\d+)?|hy\d+\.\d+-flash|kimi-k\d+\.\d+-flash|gpt-\d+\.\d+-sol)$/i;
+export function backendLabel(value) {
+  if (['missing', 'echo', 'conflict', 'redacted'].includes(value)) return value;
+  return typeof value === 'string' && value.length <= 120 && allowedBackend.test(value) ? value : 'redacted';
+}
+
+// Repeated stream packets describe one request. Conflicting fields must not
+// turn into multiple observations or silently select the last model.
+export function observeBackend(previous, model, route) {
+  if (model === undefined || model === null || model === '') return previous;
+  const label = model === route ? 'echo' :
+    typeof model === 'string' && allowedBackend.test(model) ? backendLabel(model) : 'redacted';
+  return previous === 'missing' || previous === label ? label : 'conflict';
+}
 export function jobUsage(job, events) {
   return meter(events, { free: job.kind === 'live' && job.model === freeModel, prices: job.prices });
 }
@@ -13,7 +30,7 @@ const phases = new Set(['plan', 'clarify', 'execute', 'finish']);
 // Keep only counters and known labels. A streaming update may repeat a request ID.
 export function requestSizes(events) {
   const requests = new Map();
-  for (const { id, role, phase, bytes } of events) {
+  for (const { id, role, phase, bytes, backend } of events) {
     if (!id || requests.has(id)) continue;
     const valid = bytes && byteFields.every((key) => Number.isSafeInteger(bytes[key]) && bytes[key] >= 0)
       && byteFields.reduce((sum, key) => sum + bytes[key], 0) === bytes.total;
@@ -21,6 +38,7 @@ export function requestSizes(events) {
       index: requests.size + 1,
       role: roles.has(role) ? role : 'unknown',
       phase: phases.has(phase) ? phase : 'unknown',
+      ...(backend === undefined ? {} : { backend: backendLabel(backend) }),
       bytes: valid ? Object.fromEntries(['total', ...byteFields].map((key) => [key, bytes[key]])) : null,
     });
   }
