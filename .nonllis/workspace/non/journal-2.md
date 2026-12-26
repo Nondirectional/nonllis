@@ -73,3 +73,19 @@
 - 记录　dispatch: worker=0 reviewer=2，实施及验收约 9 分钟。
 - 记录　全部响应回显组名，后端和实付未知。本轮不推断优化收益。
 - 待办　P0.4 验证行为事件与评审回执。
+
+
+## Session 58: P0.4 验证行为事件、首次交付与评审结论
+<!-- nonllis:session 58 -->
+
+- **Date**: 2026-12-26 · **Task**: 12-26-bench-behavior-evidence · **Branch**: `main`
+- 摘要　P0.4 在评测中记录首次交付、暂缓、独立评审和复验。按明确证据统计，不可观测的结论单列。
+- 提交　`438001c5877c248f4abd5e368ac1721d6581a545` feat(bench): 分离首次交付、评审回执与修复后复验的行为证据
+- 验证　npm run typecheck、隔离 HOME 的 npm test 1120/1120 和 git diff --check 通过
+- 验证　node --test bench/test/*.test.mjs 182/182 通过，旧超时和追加指令反例修补后通过
+- 验证　node bench/run.mjs --offline --matrix --parallel 3 16/16、review-modes.mjs 两宿主 30/30 及上下文和技能探针通过
+- 验证　node bench/behavior-probe.mjs 13/13 通过，协议 3–6 明细离线重建通过
+- 复核　independent review (acp_reviewer /root/review_p04_spec): 独立复审核对阶段、回执、失效与重放、四态分母和规范，验收通过。
+- 记录　dispatch: worker=0 reviewer=7，实施至验收约 26 分钟。
+- 记录　补实宿主模拟上游和中断反例。明确首行无法验证评审内容真实性，业务快照无法发现中途改动又还原。
+- 待办　P0.5 新增 Core 和 review 配置，补冲突角色回执验证。

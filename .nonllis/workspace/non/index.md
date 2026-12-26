@@ -8,7 +8,7 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-2.md`
-- **Total Sessions**: 57
+- **Total Sessions**: 58
 - **Last Active**: 2026-12-26
 <!-- @@@/auto:current-status -->
 
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-2.md` | ~75 | Active |
+| `journal-2.md` | ~91 | Active |
 | `journal-1.md` | ~1989 | Archived |
 <!-- @@@/auto:active-documents -->
 
@@ -30,6 +30,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 58 | 2026-12-26 | P0.4 验证行为事件、首次交付与评审结论 | `438001c5877c248f4abd5e368ac1721d6581a545` | `main` |
 | 57 | 2026-12-26 | P0.3 验证 Magpie 路由和三题试跑 | `b568b373cb6d52f23ac7d22e7634414905def83a` | `main` |
 | 56 | 2026-12-26 | P0.2 分批执行、用量核对与中断续跑 | `3a56317b05f44504e4fa5e4eaeca9c9ee1dec79b` | `main` |
 | 55 | 2026-12-26 | P0.1 统一使用 light-models 并预览评测清单 | `9ea09754bc27f894b23a0081f13d8cb7311314d9` | `main` |
