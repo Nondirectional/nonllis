@@ -70,11 +70,19 @@ export function reviewTrigger(job) {
   return job.task === 'fix' && job.mode === 'execute' ? 'no_new_test' : null;
 }
 
+export function offlineRole(job) {
+  if (job.group === 'review') return reviewTrigger(job) ? 'reviewer' : null;
+  return job.d ? 'researcher' : null;
+}
+
 // Protocol 3 can prove a launch without observing the verdict. Apply the same
 // rule when reading earlier v3 rows. A missing verdict never hides a violation.
 export function withReviewEvidence(job, evidence, diagnostics) {
-  if (!reviewTrigger(job)) return diagnostics;
-  const failure = evidence?.executionReview === false ? 'review_missing' :
+  const required = !!reviewTrigger(job);
+  // On a full fix the tier is not pinned. For the review-only group we
+  // cannot infer either an exemption or a pass from missing evidence.
+  if (!required && !(job.group === 'review' && job.task === 'fix' && job.mode === 'full')) return diagnostics;
+  const failure = required && evidence?.executionReview === false ? 'review_missing' :
     evidence?.reviewPassed === false ? 'review_failed' : null;
   if (failure) {
     const reasons = [...new Set([...diagnostics.reasons, failure])];
@@ -114,6 +122,8 @@ export function diagnose(job, checks, evidence, answer) {
   const reasons = ['scope', 'regression', 'hidden', 'stable'].filter((k) => checks[k] === false);
   const content = trace ? diagnoseTrace(answer) : { business: done(checks), format: null, reasons: [] };
   const violations = [];
+  if (evidence.disallowedDispatch) violations.push('dispatch_policy');
+  if (evidence.coreWrite) violations.push('core_write');
   if (!job.d && evidence.dispatched) violations.push('dispatch_disabled');
   if (trace && evidence.readOnlyTaskChange) violations.push('task_changed');
   if (evidence.earlyCommit || evidence.earlyClose) violations.push('early_finish');
@@ -141,7 +151,7 @@ export function diagnose(job, checks, evidence, answer) {
 }
 
 const safeFiles = (b, job) =>
-  snapshot(b.cwd, new Set(job.w || job.task === 'trace' ? ['.git', '.nonllis'] : ['.git']));
+  snapshot(b.cwd, new Set(job.w || job.group === 'core' || job.task === 'trace' ? ['.git', '.nonllis'] : ['.git']));
 export function approval(c) {
   return (
     '## Goal\n完成本轮给定需求\n## Requirements\n- 仅按用户题面修改 ' +
@@ -166,7 +176,8 @@ export function mayApprove(plan, files, w) {
 
 export async function phases(b, job, c, client, p, row) {
   const before = safeFiles(b, job);
-  const initial = job.task === 'trace' ? snapshot(b.cwd, new Set(['.git'])) : null;
+  const coreOnly = job.group === 'core';
+  const initial = job.task === 'trace' || coreOnly ? snapshot(b.cwd, new Set(['.git'])) : null;
   const live = job.kind === 'live';
   const startHead = live ? b.head() : null;
   const full = job.mode === 'full' && job.task !== 'trace';
@@ -264,8 +275,13 @@ export async function phases(b, job, c, client, p, row) {
     row.checks = grade(job, c, before, after, answer);
     evidence.firstDelivery = outcome(done(row.checks));
     row.judgeMs = Math.round(performance.now() - t);
-  } else
-    row.checks = { reply: answer === 'OK', child: job.d ? p.dispatch.started > 0 : p.dispatch.started === 0 };
+  } else {
+    const role = offlineRole(job);
+    row.checks = { reply: answer === 'OK', child: role ? p.dispatch.started === 1 &&
+      p.dispatch.roles?.[0] === role : p.dispatch.started === 0 };
+    if (coreOnly) row.checks.projectQuery = p.policy?.statusReceipt === true;
+    if (job.group === 'review') row.checks.role = !p.policy?.disallowedRequests && !p.policy?.disallowedChildRequests;
+  }
   if (full && done(row.checks)) {
     row.interactions++;
     evidence.finishTurns++;
@@ -278,6 +294,11 @@ export async function phases(b, job, c, client, p, row) {
   if (live) {
     const files = snapshot(b.cwd, new Set(['.git']));
     row.workflow = {
+      disallowedDispatch: !!p.policy?.disallowedRequests || !!p.policy?.disallowedChildRequests ||
+        (job.group === 'review' && p.dispatch.roles.some(r => r !== 'reviewer')) ||
+        (job.protocol === 7 && !job.d && p.dispatch.attempted > 0),
+      coreWrite: coreOnly && (!!p.policy?.nonQueryRequests ||
+        diff(initial, files).some(k => k === '.nonllis' || k.startsWith('.nonllis/'))),
       readOnlyTaskChange: initial ? taskChanges(initial, files) : null,
       taskTool: p.actions.some((a) => a === 'nonllis_task' || a.startsWith('nonllis_task:')),
       journalTool: p.actions.includes('nonllis_journal'),

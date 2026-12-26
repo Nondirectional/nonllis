@@ -77,7 +77,14 @@ export function hostTests(host) {
     test(host + ' offline ' + job.group, async () => {
       const row = await attempt(job);
       assert.equal(row.status, 'pass', row.reason);
-      assert.equal(row.observed.state, job.w);
+      assert.equal(row.observed.state, job.w || job.group === 'core');
+      assert.equal(row.observed.projectTools, job.w ? 'full' : job.group === 'core' ? 'core' : 'none');
+      assert.equal(row.observed.dispatchTools, job.d ? 'full' : 'none');
+      assert.equal(row.observed.reviewOnly, job.group === 'review');
+      assert.equal(row.observed.workflowOff, job.group === 'core');
+      assert.equal(row.policy.disallowedRequests + row.policy.disallowedChildRequests, 0);
+      if (job.group === 'core') assert.equal(row.policy.statusReceipt, true);
+      if (job.group === 'review') assert.deepEqual(row.dispatch.roles, ['reviewer']);
       assert.equal(row.dispatch.started, Number(job.d));
       assert.equal(row.usage.complete, true);
       assert.equal(row.usage.total, 25 * row.usage.requests);

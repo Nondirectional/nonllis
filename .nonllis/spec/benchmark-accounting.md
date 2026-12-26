@@ -2,6 +2,8 @@
 applies-to:
   - bench/batch.mjs
   - bench/hosts.mjs
+  - bench/groups.mjs
+  - bench/report-seven.mjs
   - bench/plan.mjs
   - bench/run.mjs
   - bench/provider.mjs
@@ -24,6 +26,13 @@ max-lines: 60
 - 用实际宿主工具清单检查串组。只认所属命名空间的任务和派发入口，单个辅助工具也足以污染关闭组。只有 Codex 开启工作流时子线程可继承 MCP 工具。Pi 子角色始终禁止工作流工具。分别用 `bench/test/provider.test.mjs` 的反例和两端隔离测试验证。
 - 仅 `kind === "live"` 可转发。命令行和程序化入口统一校验。除模型等明示字段外，不得展开任意配置或价格字段。两协议的非法推理档位和调试输出都不能保存请求或异常原文。
 - 运行明细只保留脱敏字段。复测命令与限制见 [基准手册](../../bench/README.md)。用 `node --test bench/test/*.test.mjs` 和 `node bench/run.mjs --offline --matrix` 验证两个真实宿主。
+
+## 六组隔离
+
+- 协议 7 每次主请求检查名称、命名空间和动作枚举。Core 只读入口为 nonllis_task status、nonllis_line list/current、nonllis_worktree status。离线矩阵须实际得到状态回执。直接改动 .nonllis 也算违规。
+- 拼接全部 developer 指令曾让历史状态掩盖当前轮缺失的 Hook。按轮核对当前快照、模式和警告，保留启动时的 on 指引。Codex 原生子代理完成通知也用 user 角色，配合先前原生派发和通知结构识别。同轮工具回执、进展和通知沿用快照。子会话须独立拒绝重复、冲突和过期父状态，不能只看当前状态是否有效。用 `bench/test/groups.test.mjs`、`bench/test/provider.test.mjs` 和三题离线矩阵复验。
+- review 只允许实施阶段的独立评审，定位题不派发。Pi 工具拒绝批量与续跑，Codex 原生派发能力仍可用。记录非法请求和实际子请求，宿主拒绝也算违规。禁用组同样核对请求。完整修复题的档位不固定，review 未能确认豁免或取得有效结论时不计流程通过。用 `node bench/behavior-probe.mjs` 核对两端拦截差异。
+- 派发计量与评审核验曾对 Codex 扁平工具名判断不一致，漏掉追加指令后仍沿用通过结论。识别命令时统一处理短名与 multi_agent_v1__ 前缀，匹配回执时仍须逐字核对原始名称和命名空间。用 `bench/test/behavior.test.mjs` 验证混用、重放和续跑。
 
 ## 分批与恢复
 

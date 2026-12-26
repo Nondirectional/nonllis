@@ -5,11 +5,12 @@ import { join } from 'node:path';
 import { root, pi } from './box.mjs';
 import { getCase } from './cases.mjs';
 import { behaviorVersion } from './behavior.mjs';
+import { applicable, arm } from './groups.mjs';
 
 export const digest = (value) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 // A routing group can return a different backend on each request. Its observations
 // cannot be paired with fixed-model measurements from the previous protocol.
-const protocol = 6;
+export const protocol = 7;
 export const liveRoute = Object.freeze({ model: 'group/light-models', effort: 'high' });
 export const pilot = [
   ['codex', 'execute', 'fix'],
@@ -105,12 +106,14 @@ export function plan(blocks, options) {
     const key = block.join('/');
     if (seen.has(key)) throw Error('Duplicate benchmark block');
     seen.add(key);
-    const config = { host, mode, task, ...safe, caseHash: digest(getCase(task)) };
-    const configHash = comparisonHash(config, getCase(task).judgeAnswer);
+    const fixture = getCase(task);
+    const groups = applicable(fixture);
+    const config = { host, mode, task, ...safe, caseHash: digest(fixture), groups };
+    const configHash = comparisonHash(config, fixture.judgeAnswer);
     for (let round = 1; round <= safe.rounds; round++) {
       const order = (group) => digest([safe.seed, host, mode, task, round, group]);
-      for (const group of ['00', '01', '10', '11'].sort((a, b) => order(a).localeCompare(order(b)))) {
-        out.push({ ...config, protocol, configHash, round, group, w: group[0] === '1', d: group[1] === '1' });
+      for (const group of [...groups].sort((a, b) => order(a).localeCompare(order(b)))) {
+        out.push({ ...config, protocol, configHash, round, group, ...arm(group) });
       }
     }
   }

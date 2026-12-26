@@ -27,6 +27,7 @@ async function check(job, input, fault) {
     assert.equal(code, 400);
     assert.equal(p.fault, fault);
     assert.equal(p.events.length, 0);
+    assert.equal(p.dispatch.started, 0);
   } finally {
     p.close();
     b.dispose();
@@ -56,6 +57,22 @@ for (const host of ['pi', 'codex']) {
   const job = { host, effort: 'high' };
   const good = pi ? { reasoning_effort: 'high' } :
     { input: [], messages: undefined, reasoning_effort: undefined, reasoning: { effort: 'high' } };
+  test(host + ' rejects parent modes, partial, duplicated and stale snapshots in a child', async () => {
+    const content = readFileSync(new URL('../../agents/reviewer.md', import.meta.url),'utf8')
+      .split('---\n')[2].trim().split('\n')[0];
+    const messages = pi ? 'messages' : 'input';
+    const role = { role:'system',content };
+    const context = content => ({role:'developer',content});
+    const enabled = {...job,w:true,d:true,group:'review',protocol:7};
+    for (const extra of ['Current nonllis snapshot.\nStatus: no_task\nStatus: in_progress',
+      'Status: invalid','Delegation: review.','Delegation: off.','Delegation: on.',
+      'Workflow: off.','Workflow: on.','Current nonllis snapshot.','[nonllis-warning]'])
+      await check(enabled,{...good,[messages]:[role,context(extra)]},'child-leak');
+    await check(enabled,{...good,[messages]:[context('Status: in_progress\nDelegation: review.'),
+      {role:'assistant',content:'READY'},{role:'user',content:'approved'},role]},'child-leak');
+    if (!pi) await check(enabled,{...good,input:[role],
+      tools:[{name:'mcp__nonllis__nonllis_task'}]},'child-leak');
+  });
   test(host + ' requires its native reasoning field and rejects contradictory effort', async () => {
     await check(job, pi ? { reasoning_effort: undefined, reasoning: { effort: 'high' } } :
       { input: [], messages: undefined, reasoning_effort: 'high' }, 'wrong-effort');

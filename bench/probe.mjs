@@ -8,12 +8,14 @@ import { prepare, session } from './hosts.mjs';
 import { payloadBytes } from './payload.mjs';
 import { inspect } from './provider.mjs';
 import { freeModel } from './meter.mjs';
+import { arm, groups, matchesGroup } from './groups.mjs';
+import { protocol } from './plan.mjs';
 
 export async function probe(host, group, model = freeModel) {
   const native = group === 'native';
-  if (!['pi', 'codex'].includes(host) || !((native && host === 'codex') || /^[01]{2}$/.test(group)))
+  if (!['pi', 'codex'].includes(host) || !((native && host === 'codex') || groups.includes(group)))
     throw Error('Invalid probe arm');
-  const job = { host, w: group[0] === '1', d: group[1] === '1', model };
+  const job = { host, group, protocol, ...arm(native ? '00' : group), model };
   const fixture = getCase('trace');
   const b = box();
   let client, bytes;
@@ -31,10 +33,8 @@ export async function probe(host, group, model = freeModel) {
         body.model === model &&
         seen.role === 'main' &&
         seen.effort === 'low' &&
-        seen.workflow === job.w &&
-        seen.state === job.w &&
-        seen.guidance === job.d &&
-        seen.agents === (job.d || native)
+        (native ? !seen.workflow && !seen.state && !seen.guidance && seen.agents :
+          matchesGroup(job, seen))
       )
         bytes = payloadBytes(body);
     } catch {
@@ -67,8 +67,7 @@ export async function probe(host, group, model = freeModel) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   for (const host of ['pi', 'codex']) {
-    const groups = ['00', '10', '01', '11'];
-    if (host === 'codex') groups.push('native');
-    for (const group of groups) console.log(JSON.stringify(await probe(host, group, process.argv[2])));
+    const selected = host === 'codex' ? [...groups, 'native'] : groups;
+    for (const group of selected) console.log(JSON.stringify(await probe(host, group, process.argv[2])));
   }
 }

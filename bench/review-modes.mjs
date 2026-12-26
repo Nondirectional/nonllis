@@ -10,6 +10,7 @@ import { prepare, session } from './hosts.mjs';
 import { freeModel } from './meter.mjs';
 import { inspect, offlineResponse, collectCall, observeActions } from './provider.mjs';
 import { reviewObserver, reviewerText } from './review-observer.mjs';
+import { isolatedChild } from './groups.mjs';
 
 const cases = ['small', 'trivial', 'normal-low', 'normal-high', 'large'];
 const modes = ['off', 'review', 'on'];
@@ -134,7 +135,7 @@ export async function runCase(host, mode, kind) {
       counts[obs.role]++;
       let call, text = 'OK';
       if (obs.role === 'main') {
-        assert.ok(obs.workflow && obs.state && counts.main <= 14);
+        assert.ok(obs.workflow && obs.state && !obs.conflictingMode && counts.main <= 14);
         const messages = body.messages ?? body.input;
         reviewer.observeCodex(messages);
         const context = JSON.stringify(messages.filter(m => ['system', 'developer'].includes(m.role)));
@@ -158,7 +159,7 @@ export async function runCase(host, mode, kind) {
         finished = next.done;
         call = next.value;
       } else {
-        assert.ok(!obs.agents && !obs.state && !obs.guidance && (!pi || !obs.workflow), "child isolation");
+        assert.ok(isolatedChild({host,w:true,d:mode !== 'off'},obs), 'child isolation');
         text = obs.role === 'reviewer' ? approved : 'Located label.';
       }
       const api = pi ? 'chat' : 'responses';

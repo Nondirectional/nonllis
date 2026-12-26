@@ -34,6 +34,16 @@ export function decision(text) {
 const hash = text => createHash('sha256').update(text.trim()).digest('hex');
 const validId = id => typeof id === 'string' && id.length > 0;
 export const piRole = name => typeof name === 'string' ? name.trim().toLowerCase() : undefined;
+export function agentName(name, namespace) {
+  if (typeof name !== 'string' || (namespace && namespace !== 'multi_agent_v1')) return null;
+  return name.replace(/^multi_agent_v1__/, '');
+}
+export function freshReviewer(pi, data) {
+  if (!data || typeof data !== 'object' || Array.isArray(data) ||
+      ['tasks','agents','batch','resumeFrom'].some(k => Object.hasOwn(data, k))) return false;
+  return pi ? piRole(data.agent) === 'reviewer' :
+    data.agent_type === 'acp_reviewer' && data.fork_context === false;
+}
 function parse(value) {
   try { return JSON.parse(value); } catch { return null; }
 }
@@ -51,7 +61,8 @@ export function reviewObserver(host, revision = () => null) {
     try { return revision(); } catch { return null; }
   };
   function emitted(phase, ordered, ambiguous) {
-    for (const { id, name, args, itemId, namespace } of ordered) {
+    for (const { id, name: wire, args, itemId, namespace } of ordered) {
+      const name = pi ? wire : agentName(wire, namespace);
       if (!names.has(name) || pi !== name.startsWith('acp_delegate')) continue;
       if (namespace && (pi || namespace !== 'multi_agent_v1')) continue;
       const data = parse(args);
@@ -67,7 +78,7 @@ export function reviewObserver(host, revision = () => null) {
       if (launch) {
         if (pi ? piRole(data?.agent) !== 'reviewer' : data?.agent_type !== 'acp_reviewer') continue;
         round = { phase, request: ++clock, revision: stamp(), receipt: 'unknown',
-          independent: pi ? data.resumeFrom === undefined : data.fork_context === false };
+          independent: freshReviewer(pi, data) };
         rounds.push(round);
       }
       if (!validId(id) || !data) continue;
@@ -76,7 +87,9 @@ export function reviewObserver(host, revision = () => null) {
         calls.set(id, null);
         continue;
       }
-      calls.set(id, { name, itemId, data, round, namespace, pending: true,
+      // Normalize only for policy decisions. The receipt must echo the
+      // original wire spelling, namespace, item, ID and arguments.
+      calls.set(id, { name: wire, itemId, data, round, namespace, pending: true,
         waitingFor: launch ? null : new Set(runs.keys()) });
     }
   }
@@ -137,8 +150,9 @@ export function reviewObserver(host, revision = () => null) {
       if (call.round) finish(call.round, 'error');
       return;
     }
+    if (agent !== undefined && piRole(agent) !== 'reviewer') return;
     if (call.round) {
-      if ((agent && piRole(agent) !== 'reviewer') || !attach(call.round, runId)) return;
+      if (!attach(call.round, runId)) return;
     } else if (call.data.runId !== runId || !call.waitingFor.has(runId)) return;
     const round = runs.get(runId);
     if (!round) return;

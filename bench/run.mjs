@@ -13,6 +13,8 @@ import { provider } from './provider.mjs';
 import { freeModel, jobUsage, requestSizes } from './meter.mjs';
 import { phases, seed } from './phases.mjs';
 import { recordReview, recordDeferral } from './behavior.mjs';
+import { isDeepStrictEqual } from 'node:util';
+import { groups as allGroups } from './groups.mjs';
 import { plan, validateConfig, versions, pilot, matrix, digest, liveRoute } from './plan.mjs';
 
 // The interval covers all overlapping role requests exactly once.
@@ -34,12 +36,12 @@ function validateTransport(endpoint, debug, config) {
 // deliberately ignores repeat count, so reconstruct only one round.
 export async function attempt(input, checkpoint = () => {}) {
   const { endpoint, debug, runId, revision, buildHash, host, mode, task, round, group, protocol,
-    w, d, caseHash, configHash, rounds, ...config } = input;
+    w, d, groups, caseHash, configHash, rounds, ...config } = input;
   if (!Number.isSafeInteger(rounds) || rounds > 2147483647 ||
       !Number.isSafeInteger(round) || round < 1 || round > rounds) throw Error('Invalid round');
   const job = plan([[host, mode, task]], { ...config, rounds: 1 }).find((j) => j.group === group);
   if (!job || job.protocol !== protocol || job.caseHash !== caseHash || job.configHash !== configHash ||
-      job.w !== w || job.d !== d) throw Error('Invalid benchmark attempt');
+      job.w !== w || job.d !== d || !isDeepStrictEqual(job.groups, groups)) throw Error('Invalid benchmark attempt');
   validateTransport(endpoint, debug, job);
   const ids = {};
   for (const [key, value, pattern] of [
@@ -79,6 +81,7 @@ async function runAttempt(job, checkpoint) {
     row.requests = requestSizes(p.events);
     row.dispatch = p.dispatch;
     row.observed = p.observed;
+    row.policy = p.policy;
     row.actions = p.actions;
     if (p.progress && row.behavior?.firstDelivery === 'unknown' && p.phase === 'execute')
       recordDeferral(row.behavior, p, null, null);
@@ -207,7 +210,10 @@ function preview({ revision, buildHash, jobs }, round, batch, retryErrors = fals
     block.attempts++;
     if (!block.groups.includes(group)) block.groups.push(group);
   }
-  for (const block of blocks.values()) block.groups.sort();
+  for (const block of blocks.values()) {
+    block.groups.sort();
+    block.excluded = allGroups.filter(g => !block.groups.includes(g));
+  }
   return {
     revision, buildHash, protocol, kind, model, effort, seed, rounds, round, timeout, limit,
     attempts: selected.length, maxRequests: selected.length * limit,

@@ -17,7 +17,9 @@ async function fixture(fn, parallel = 1) {
   const root = mkdtempSync(join(tmpdir(), 'nonllis-batch-'));
   const dir = join(root, 'run');
   const config = options(['--live', '--parallel', String(parallel)]).config;
-  const suite = { revision: '1'.repeat(40), buildHash: '2'.repeat(16), jobs: plan([pilot[0]], config) };
+  // Four jobs keep the interrupted/resumed ledger examples independent of preset size.
+  const jobs = plan([pilot[0]], config).filter(j => /^[01]{2}$/.test(j.group));
+  const suite = { revision: '1'.repeat(40), buildHash: '2'.repeat(16), jobs };
   const events = [], starts = [];
   const run = (props = {}) => runBatch(dir, suite, {
     progress(info) { events.push(info); },

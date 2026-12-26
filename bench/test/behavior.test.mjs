@@ -24,12 +24,12 @@ function fixture(host = 'pi') {
     const base = { toolName, toolCallId: id };
     beforeStart?.();
     reviewer.observePi({ ...base, type: 'tool_execution_start', args });
-    return (runId, text, status = 'completed', options = {}) => {
+    return (runId, text, status = 'completed', options = {}, agent) => {
       const receipt = '[acp_delegate completed] **reviewer** (runId `' + runId + '`, exit 0)\n' +
         '任务: SECRET\n结果文件: SECRET\n\n<acp_delegate_result runId="' + runId + '">\n' +
         text + '\n</acp_delegate_result>';
       reviewer.observePi({ ...base, type: 'tool_execution_end',
-        result: { content: [{ text: receipt }], details: { runId, status } }, ...options });
+        result: { content: [{ text: receipt }], details: { runId, status, agent } }, ...options });
     };
   }
   const child = (text = pass, phase = 'execute') => reviewer.reply(phase, text);
@@ -145,7 +145,7 @@ test('Pi already delivered means completed, never a verdict or a still active re
 
 test('Pi wait without an exact completed receipt and fresh child response never proves approval', () => {
   for (const kind of ['missing', 'cancelled', 'failed', 'error', 'launch', 'nochild', 'done', 'different',
-    'oldPhase', 'wrongId', 'reused', 'resume', 'wrongAgent', 'oldResponse', 'earlyResponse']) {
+    'oldPhase', 'wrongId', 'reused', 'resume', 'wrongAgent', 'oldResponse', 'earlyResponse', 'waitRole']) {
     const f = fixture();
     if (kind === 'oldResponse') f.child();
     const launch = f.pi('a', kind === 'resume' ? { agent: 'reviewer', resumeFrom: 'old' } :
@@ -153,7 +153,10 @@ test('Pi wait without an exact completed receipt and fresh child response never 
     const answer = kind === 'done' ? 'DONE' : pass;
     if (!['nochild','oldResponse','earlyResponse'].includes(kind)) f.child(kind === 'different' ? fail : answer,
       kind === 'oldPhase' ? 'plan' : 'execute');
-    if (kind === 'wrongId') {
+    if (kind === 'waitRole') {
+      launch('x', '', 'running');
+      f.pi('wait', { runId: 'x' })('x', answer, 'completed', {}, 'worker');
+    } else if (kind === 'wrongId') {
       launch('x', '', 'running');
       f.pi('wait', { runId: 'z' })('x', answer);
     } else if (kind === 'reused') {
@@ -232,6 +235,29 @@ test('Codex completed wait links only a unique emitted call, exact target and fr
     f.submit(pair, next);
     assert.equal(f.summary().reviewPassed, kind === 'ok' ? true : null, kind);
     assert.doesNotMatch(JSON.stringify(f.summary()), /SECRET/);
+  }
+});
+
+test('flat and namespaced Codex review calls have the same policy but cannot exchange receipts', () => {
+  for (const action of ['send_input','resume_agent']) for (const variant of ['flat','mixed','foreign','wire-change','namespace-change']) {
+    const f = fixture('codex');
+    const flat = (id,name,args,ns = null) => f.emit(id,'multi_agent_v1__'+name,args,ns);
+    const launch = variant === 'mixed' ? f.spawn('a') :
+      flat('a','spawn_agent',{ agent_type:'acp_reviewer',fork_context:false,message:'SECRET' },
+        variant === 'foreign' ? 'other' : null);
+    if (variant === 'wire-change') launch.name = 'spawn_agent';
+    if (variant === 'namespace-change') launch.namespace = 'multi_agent_v1';
+    f.submit(f.pair(launch,{ agent_id:'x' }));
+    f.child();
+    f.submit(f.pair(flat('b','wait_agent',{ targets:['x'] }),f.result('x')));
+    const ok = variant === 'flat' || variant === 'mixed';
+    assert.equal(f.summary().reviewPassed,ok ? true : null,variant);
+    flat('c',action,action === 'send_input' ? { target:'x',message:'SECRET' } : { id:'x' });
+    assert.equal(f.summary().reviewPassed,null);
+    if (ok) {
+      assert.equal(f.summary().reviews[0].continued,true);
+      assert.equal(f.summary().firstReviewPassed,true);
+    }
   }
 });
 

@@ -7,7 +7,9 @@ import { recordClose, observePiClose, observeCloseResults } from './close-observ
 import { payloadBytes } from './payload.mjs';
 import { liveRoute } from './plan.mjs';
 import { cumulativeUsage, observeBackend } from './meter.mjs';
-import { piRole, reviewObserver, reviewerText } from './review-observer.mjs';
+import { agentName, freshReviewer, piRole, reviewObserver, reviewerText } from './review-observer.mjs';
+import { exposure, isolatedChild, matchesGroup, queryOnly } from './groups.mjs';
+import { offlineRole } from './phases.mjs';
 
 const signature = roleNames.map((role) => [
   role,
@@ -18,11 +20,12 @@ const signature = roleNames.map((role) => [
 ]);
 const json = JSON.stringify;
 
-function scenario(api, spawn, text) {
-  const call = !spawn ? null : api === 'chat'
-    ? { name: 'acp_delegate', args: { agent: 'researcher', task: 'Briefly reply OK', async: false } }
+function scenario(api, spawn, text, status) {
+  const call = status ? { name: 'nonllis_task', namespace: 'mcp__nonllis', args: { action: 'status' } }
+    : !spawn ? null : api === 'chat'
+    ? { name: 'acp_delegate', args: { agent: spawn, task: 'Briefly reply OK', async: false } }
     : { name: 'spawn_agent', namespace: 'multi_agent_v1',
-        args: { agent_type: 'acp_researcher', fork_context: false, message: 'Reply OK' } };
+        args: { agent_type: 'acp_' + spawn, fork_context: false, message: 'Reply OK' } };
   return offlineResponse(api, call, text);
 }
 
@@ -93,11 +96,32 @@ export function offlineResponse(api, call, text) {
     .join('');
 }
 
+// Codex can append a native child notification after the parent's answer
+// without invoking UserPromptSubmit. It carries no new user instructions.
+function notification(m, index, messages) {
+  if (!Array.isArray(m.content) || m.content.length !== 1 || m.content[0]?.type !== 'input_text') return false;
+  const packet = /^<subagent_notification>\s*([\s\S]+?)\s*<\/subagent_notification>$/.exec(m.content[0].text?.trim());
+  if (!packet) return false;
+  let data;
+  try { data = JSON.parse(packet[1]); } catch { return false; }
+  return typeof data?.agent_path === 'string' && data.status != null &&
+    messages.some((v,i) => i < index && v.type === 'function_call' &&
+      agentName(v.name, v.namespace) === 'spawn_agent');
+}
+
 export function inspect(body, api = Array.isArray(body.messages) ? 'chat' : 'responses') {
-  const context = json([
-    body.instructions,
-    ...(api === 'chat' ? body.messages : body.input).filter((m) => ['system', 'developer'].includes(m.role)),
-  ]);
+  const messages = api === 'chat' ? body.messages : body.input;
+  const render = value => [value].flat().map(t => typeof t === 'string' ? t : t?.text ?? '').join('\n');
+  const developer = m => ['system', 'developer'].includes(m.role);
+  const instructions = [render(body.instructions), ...messages.filter(developer).map(m => render(m.content))];
+  // Commentary and tool outputs can follow the active snapshot. Only a new
+  // user turn retires it. Pi replaces the single system message in place.
+  const user = messages.findLastIndex((m,i) => m.role === 'user' && !notification(m,i,messages));
+  const boundary = api === 'chat' ? -1 :
+    messages.findLastIndex((m, i) => m.role === 'assistant' && i < user);
+  const turn = boundary < 0 ? instructions :
+    messages.slice(boundary + 1).filter(developer).map(m => render(m.content));
+  const context = instructions.join('\n');
   // Qualify nested Codex tools like their flat wire equivalents. Another
   // service may expose a tool with the same short name.
   const nameOf = t => t.name ?? t.function?.name;
@@ -108,11 +132,11 @@ export function inspect(body, api = Array.isArray(body.messages) ? 'chat' : 'res
   const effort = api === 'chat' ? body.reasoning_effort : body.reasoning?.effort;
   return {
     role,
+    ...exposure(body, api, instructions, turn),
     // A single leaked entry contaminates a clean host. The enabled arm also
     // needs the actual task tool, even when Codex groups tools in a namespace.
     workflow: tools.some(name => /^(?:mcp__nonllis(?:__|$)|nonllis_)/.test(name)),
     taskEntry: tools.includes('nonllis_task') || (api === 'responses' && tools.includes('mcp__nonllis__nonllis_task')),
-    state: /Status: (no_task|planning|in_progress)/.test(context),
     agents: tools.some(name =>
       /^(?:multi_agent_v1(?:__.*)?|(?:spawn|wait|close|resume|interrupt)_agent|send_input|list_agent_models|acp_delegate(?:_.*)?|subagent_models)$/.test(name)),
     agentEntry: api === 'chat' ? tools.includes('acp_delegate') :
@@ -208,9 +232,30 @@ export function observeActions(state, calls) {
   }
   state.reviewer?.emitted(state.phase, ordered, ambiguous);
   for (const { id, name, args, itemId, namespace } of ordered) {
-    if (name === 'spawn_agent' || name === 'acp_delegate') state.dispatch.attempted++;
+    const agent = agentName(name, namespace);
+    if (agent === 'spawn_agent' || agent === 'acp_delegate') {
+      state.dispatch.attempted++;
+      if (state.policy && ['00','core','10'].includes(state.group)) state.policy.disallowedRequests++;
+      if (state.policy && state.group === 'review') {
+        let data;
+        try { data = JSON.parse(args); } catch { /* A malformed dispatch still counts. */ }
+        const reviewer = freshReviewer(agent === 'acp_delegate', data);
+        if (!reviewer || state.task === 'trace' || state.phase !== 'execute')
+          state.policy.disallowedRequests++;
+      }
+    }
+    if (state.policy && ['00','core','10','review'].includes(state.group) &&
+        (agent === 'send_input' || agent === 'resume_agent'))
+      state.policy.disallowedRequests++;
     if (namespace && namespace !== 'mcp__nonllis') continue;
     const tool = name?.replace(/^mcp__nonllis__/, '');
+    if (state.group === 'core' && tool?.startsWith('nonllis_')) {
+      let action;
+      try { action = JSON.parse(args).action; } catch { /* Not a valid query. */ }
+      if (!queryOnly(tool, action)) state.policy.nonQueryRequests++;
+      if (id && !ambiguous.has(id) && tool === 'nonllis_task' && action === 'status')
+        state.pendingStatus = id;
+    }
     if (!/^nonllis_(task|journal|init)$/.test(tool)) continue;
     let action;
     if (tool === 'nonllis_task') {
@@ -273,7 +318,9 @@ export async function provider(socket, job, signal, revision) {
     throw Error('Invalid live route');
   const events = [],
     dispatch = { attempted: 0, started: 0, failed: 0, roles: [] };
-  const state = { events, dispatch, phase: 'execute', actions: [], observed: null, fault: null };
+  const state = { events, dispatch, phase: 'execute', actions: [], observed: null, fault: null,
+    group: job.group, task: job.task, policy: { disallowedRequests: 0, disallowedChildRequests: 0,
+      nonQueryRequests: 0, statusReceipt: null } };
   state.pendingClose = new Map();
   state.closeAttempts = [];
   state.reviewer = reviewObserver(job.host, revision);
@@ -300,21 +347,25 @@ export async function provider(socket, job, signal, revision) {
       if (body.model !== job.model) throw Error('wrong-model');
       const obs = inspect(body, api);
       const child = obs.role !== 'main';
+      if (child && job.group === 'review' &&
+          (obs.role !== 'reviewer' || job.task === 'trace' || state.phase !== 'execute'))
+        state.policy.disallowedChildRequests++;
+      if (!child && job.kind === 'offline' && state.pendingStatus) {
+        const outputs = (body.messages ?? body.input).filter(m =>
+          (m.type === 'function_call_output' && m.call_id === state.pendingStatus) ||
+          (m.role === 'tool' && m.tool_call_id === state.pendingStatus));
+        state.policy.statusReceipt = outputs.length === 1 && json(outputs[0].output ?? outputs[0].content ?? '').includes('checkouts:');
+        state.pendingStatus = null;
+      }
       if (!child) observeCloseResults(state, body.messages ?? body.input);
       if (!child && api === 'responses') state.reviewer.observeCodex(body.input);
       if (job.debug) console.error(job.host, job.group, { ...obs, effort: obs.effort ?? 'invalid-effort' });
       if (!state.observed) state.observed = obs;
       // Native Codex threads can inherit an enabled MCP namespace. Pi child
       // sessions must never expose any of the parent's workflow tools.
-      if (child && (!job.d || obs.state || obs.guidance || obs.agents ||
-          (obs.workflow && (api === 'chat' || !job.w))))
+      if (child && !isolatedChild(job, obs))
         throw Error('child-leak');
-      if (
-        !child &&
-        (obs.workflow !== job.w || obs.taskEntry !== job.w ||
-          obs.agents !== job.d || obs.agentEntry !== job.d || obs.guidance !== job.d || obs.state !== job.w)
-      )
-        throw Error('arm-mismatch');
+      if (!child && !matchesGroup(job, obs)) throw Error('arm-mismatch');
       const effort = job.effort ?? 'low';
       if (obs.effort !== effort ||
           (body.reasoning_effort !== undefined && body.reasoning_effort !== effort) ||
@@ -345,11 +396,14 @@ export async function provider(socket, job, signal, revision) {
       state.progress?.();
       let source;
       if (job.kind === 'offline') {
-        if (!child && events.length > 1 && job.d && !dispatch.started) {
+        if (!child && dispatch.attempted && !dispatch.started) {
           // Keep the parent alive while the native host starts the child.
           for (let i = 0; i < 100 && !dispatch.started; i++) await new Promise((r) => setTimeout(r, 50));
         }
-        source = [scenario(api, job.d && events.length === 1, state.phase === 'plan' ? 'READY' : 'OK')];
+        const role = offlineRole(job);
+        const spawn = !child && !dispatch.attempted && (role !== 'reviewer' || state.phase === 'execute') && role;
+        const status = job.group === 'core' && events.length === 1;
+        source = [scenario(api, spawn, state.phase === 'plan' ? 'READY' : 'OK', status)];
       } else if (job.kind === 'live') {
         const upstream = await fetch(job.endpoint + path, {
           method: 'POST',

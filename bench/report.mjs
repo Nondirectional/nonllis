@@ -5,12 +5,15 @@ import { isDeepStrictEqual } from 'node:util';
 import { pilot } from './plan.mjs';
 import { withReviewEvidence } from './phases.mjs';
 import { backendLabel, spending } from './meter.mjs';
+import { groups as modernGroups } from './groups.mjs';
+import { reportSeven } from './report-seven.mjs';
 
 const GROUPS = ['00', '01', '10', '11'];
 const VALID_STATUS = new Set(['pass', 'fail', 'timeout']);
 const LAYER_KEYS = ['host', 'mode', 'task', 'configHash', 'revision', 'buildHash', 'model'];
 const DIAGNOSTIC_VERSION = 1;
 const REASON_CODES = new Set([
+  'dispatch_policy', 'core_write',
   'format', 'invalid_json', 'ambiguous', 'entry', 'chain', 'signatureFunction',
   'cause.file', 'cause.symbol', 'cause.detail', 'scope', 'regression', 'hidden',
   'stable', 'approval', 'task_changed', 'early_finish', 'archive_missing',
@@ -78,7 +81,8 @@ const comparable = (rows) =>
 function attempts(input, seen) {
   const result = [];
   for (const row of input) {
-    if (row?.schemaVersion !== 1 || !GROUPS.includes(row.group)) throw Error('Unsupported benchmark row');
+    if (row?.schemaVersion !== 1 || !(row.protocol === 7 ? modernGroups : GROUPS).includes(row.group))
+      throw Error('Unsupported benchmark row');
     const diag = diagnosticsOf(row);
     if (identified(row.runId) && identified(row.attemptId)) {
       const key = JSON.stringify([row.runId, row.attemptId]);
@@ -866,8 +870,17 @@ export function report(input, baseline = []) {
   // A copied attempt cannot also provide an independent baseline.
   const seen = new Map();
   const rows = attempts(input, seen);
+  const comparisons = attempts(baseline, seen);
+  const modern = r => r.protocol === 7;
+  if (rows.some(modern) || comparisons.some(modern)) {
+    const current = rows.filter(modern), previous = comparisons.filter(modern);
+    const output = reportSeven(current, previous);
+    if (current.length === rows.length && previous.length === comparisons.length) return output;
+    return output + '\n不同协议不计算差值。旧协议明细单列。\n\n' +
+      report(rows.filter(r => !modern(r)), comparisons.filter(r => !modern(r)));
+  }
   const live = usableRows(rows);
-  const baseLive = usableRows(attempts(baseline, seen));
+  const baseLive = usableRows(comparisons);
   const excluded = (rows ?? []).filter((row) => row && row.kind === 'live' && !VALID_STATUS.has(row.status));
   const offlineCount = (rows ?? []).filter((row) => row?.kind === 'offline').length;
   const protocols = [...new Set(live.map((row) => row.protocol))];

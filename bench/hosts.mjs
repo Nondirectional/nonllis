@@ -4,6 +4,8 @@ import { createInterface } from 'node:readline';
 import { pi, root, write } from './box.mjs';
 import { codexDispatch } from '../codex/guidance.ts';
 import { roleNames } from '../delegate/models.mjs';
+import { markerPath, disabledMarker, reviewMarkerPath, reviewMarker,
+  workflowMarkerPath, workflowMarker } from '../delegate/toggle.ts';
 
 const url = 'http://127.0.0.1:38471/v1';
 const json = JSON.stringify;
@@ -124,14 +126,14 @@ export function prepare(box, job, files, task) {
   git('config', 'user.name', 'Fixture');
   git('config', 'user.email', 'fixture@example.invalid');
   for (const [path, data] of Object.entries(files)) write(join(cwd, path), data);
-  if (job.w) {
+  const coreOnly = job.group === 'core';
+  if (job.w || coreOnly) {
     setup(process.execPath, join(root, 'dist/cli.mjs'), 'init');
-    if (!job.d)
-      write(
-        join(job.host === 'pi' ? env.PI_CODING_AGENT_DIR : env.CODEX_HOME, 'nonllis-delegate.disabled'),
-        'nonllis delegate off\n',
-      );
-    if (task) {
+    const dir = job.host === 'pi' ? env.PI_CODING_AGENT_DIR : env.CODEX_HOME;
+    if (!job.d) write(markerPath(dir), disabledMarker);
+    if (coreOnly) write(workflowMarkerPath(dir), workflowMarker);
+    if (job.group === 'review') write(reviewMarkerPath(dir), reviewMarker);
+    if (job.w && task) {
       const dir = join(cwd, '.nonllis/tasks', task.name);
       write(
         join(dir, 'task.json'),
@@ -153,7 +155,8 @@ export function prepare(box, job, files, task) {
   }
   git('add', '.');
   git('commit', '-qm', 'fixture');
-  return job.host === 'pi' ? piArgs(box, job) : codex(box, job);
+  const install = coreOnly ? { ...job, w: true } : job;
+  return job.host === 'pi' ? piArgs(box, install) : codex(box, install);
 }
 
 // A Pi RPC session persists across approval turns. Codex resumes its own thread.
