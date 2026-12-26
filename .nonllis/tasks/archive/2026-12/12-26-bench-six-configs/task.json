@@ -1,9 +1,9 @@
 {
   "name": "12-26-bench-six-configs",
   "title": "P0.5 增加 Core 和 review 并支持六种对照",
-  "status": "in_progress",
+  "status": "completed",
   "created_at": "2026-12-26",
-  "completed_at": null,
+  "completed_at": "2026-12-26",
   "branch": "main",
   "parent": "12-26-evaluation-first-roadmap",
   "notes": "",

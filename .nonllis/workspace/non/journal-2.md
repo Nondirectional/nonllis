@@ -89,3 +89,19 @@
 - 记录　dispatch: worker=0 reviewer=7，实施至验收约 26 分钟。
 - 记录　补实宿主模拟上游和中断反例。明确首行无法验证评审内容真实性，业务快照无法发现中途改动又还原。
 - 待办　P0.5 新增 Core 和 review 配置，补冲突角色回执验证。
+
+
+## Session 59: P0.5 增加 Core 和 review 并支持六种对照
+<!-- nonllis:session 59 -->
+
+- **Date**: 2026-12-26 · **Task**: 12-26-bench-six-configs · **Branch**: `main`
+- 摘要　P0.5 用协议 7 隔离六种配置并核实实际工具、指令、角色和同轮配对。历史四组保持独立。
+- 提交　`1d9ade22954f47aa1831e41781ada26e4483f10e` feat(bench): 增加只读 Core 与独立评审的六组对照和配对检查
+- 验证　npm run typecheck、隔离 HOME 的 npm test 1132/1132、git diff --check 通过
+- 验证　node --test bench/test/*.test.mjs 199/199 通过，三题离线矩阵 72/72 通过
+- 验证　node bench/behavior-probe.mjs 17 项、review-modes.mjs 全 30 项及首请求、上下文、技能探针通过
+- 验证　协议 3–6 的 47 份历史报告离线复算通过
+- 复核　independent review (acp_reviewer /root/review_p05_spec): 独立复审核对六组身份、主子隔离、派发时机与回执、配对、测试及规范，验收通过。
+- 记录　dispatch: worker=0 reviewer=6，实施、修复及复验约 29 分钟。
+- 记录　修复旧快照、通知边界、混合请求、扁平工具名和子会话隔离。Pi 会拦截普通派发，Codex 原生可启动，两端均记违规。
+- 待办　P0.6 按三批验证 43 题。P0.7 补跨协议基线单列与重复终态的逐条显示。
