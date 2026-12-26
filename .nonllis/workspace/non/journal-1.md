@@ -1951,3 +1951,23 @@ P0 至 P4 综合验收四项通过，五项子任务共 20 项验收记录齐全
 - 记录　前三轮评审指出跨线和嵌套仓、Git 归属及忽略规则、路径归一化、隔离参数、删除目录评审和旧版回退问题。修复并全量复验后 omp5_targets 通过，补规范后 omp5_final 复审通过。
 - 记录　主会话核对批准范围，受管 worker 仅写当前选择性提交可见的文件。独立成员仓只读。未连接在线模型，实测 Linux x64、omp/19.8.14 回环 Completions。
 - 记录　dispatch: worker=0 reviewer=5（合计约 6 分钟）
+
+
+## Session 52: 验证 omp 宿主契约与最低支持版本
+<!-- nonllis:session 52 -->
+
+- **Date**: 2026-12-26 · **Task**: 12-25-omp-host-probe · **Branch**: `main`
+- 摘要　复验 omp/19.8.14 的工具、会话、派发与选择性提交契约，补齐恢复后真实目录断言，保留两项原生能力缺口。
+
+| Hash | Message |
+|------|---------|
+| `14c1e212d1ffe608cfe09f40445848b9db510601` | test(omp): 核对跨进程恢复后的真实会话和工作目录 |
+| `9ae6a2adab5f48367037a7de3ebce8c98d3097d4` | test(omp): probe native host contracts |
+
+- 验证　node --check 覆盖 fixture、probe、probe-extension 三个入口，通过
+- 验证　node test/omp/probe.mjs runtime、session、safety 原版和修订版均成功复现，分别 5、6、5 项通过，另 2 项原生能力 unsupported
+- 验证　隔离副本恢复后插入 /move，工作目录断言按预期拒绝错误目录，负测通过
+- 验证　npm test 1061 项通过，修正归档链接后 npm test -- docs 87 项通过，git diff --check 通过
+- 复核　independent review (Codex acp_reviewer /root/probe_archive): 独立只读复审通过。核对原提交、恢复后主会话身份及实际目录、正反例日志和归档链接，探针结果和能力限制符合验收范围。
+- 记录　按用户指令在 Codex 接续原任务。原生派发钩子不能单独证明角色来源，工具表仅靠 setActiveTools 仍含 report_issue。后续产品层验证与探针结论分别记录。
+- 记录　本次收尾 dispatch: worker=0 reviewer=3（约 1 分钟）。补齐恢复目录断言、修正报告链接并复验，最终独立复审通过。

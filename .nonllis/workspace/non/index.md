@@ -8,7 +8,7 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-1.md`
-- **Total Sessions**: 51
+- **Total Sessions**: 52
 - **Last Active**: 2026-12-26
 <!-- @@@/auto:current-status -->
 
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-1.md` | ~1953 | Active |
+| `journal-1.md` | ~1973 | Active |
 <!-- @@@/auto:active-documents -->
 
 ---
@@ -29,6 +29,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 52 | 2026-12-26 | 验证 omp 宿主契约与最低支持版本 | `14c1e212d1ffe608cfe09f40445848b9db510601`, `9ae6a2adab5f48367037a7de3ebce8c98d3097d4` | `main` |
 | 51 | 2026-12-26 | 扩展 omp 五角色派发与模型偏好 | `9c163e01b2eb1f324977cec7a8ead62008bf8b19` | `main` |
 | 50 | 2026-12-26 | 交付 omp 插件与三宿主回归 | `ebc85938eed95e25c57537fdf3c5ddf00e64ea41` | `main` |
 | 49 | 2026-12-25 | 接入 omp 独立评审与安全收尾 | `d08f7042109e633b5d6cb16738333c6807dc19a2` | `main` |
