@@ -8,7 +8,7 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-2.md`
-- **Total Sessions**: 62
+- **Total Sessions**: 63
 - **Last Active**: 2026-12-26
 <!-- @@@/auto:current-status -->
 
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-2.md` | ~158 | Active |
+| `journal-2.md` | ~175 | Active |
 | `journal-1.md` | ~1989 | Archived |
 <!-- @@@/auto:active-documents -->
 
@@ -30,6 +30,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 63 | 2026-12-26 | P1.1 统一三宿主的检查与收尾指引 | `2aecdb21bb78fb6a22211ecb75271991401a8819` | `main` |
 | 62 | 2026-12-26 | P0.8 建立 0.4.0 全题库真实评测基线 | `76d39d703153d83c74257e6f283fbb44c88b0c75` | `main` |
 | 61 | 2026-12-26 | P0.7 提供分层统计、交付质量与配对差异报告 | `7dae705ef70958fa77847b62904fa9533674c009` | `main` |
 | 60 | 2026-12-26 | P0.6 完成八类 43 道评测题及外部判题 | `250b69134d18b39139c448af5a89f67aae209a80` | `main` |

@@ -156,3 +156,20 @@
 - 记录　主子统一 light-models high。三次配置不符单列并补齐。总计 9688 请求、89899151 Token，后端及实付未知。
 - 记录　保留题只看汇总。160 个必审实施样本中仅 5 个首审结论明确，恢复类含保留题后通过 50/65。
 - 待办　P1.1 统一宿主指引和评审交付，保持独立评审与自检边界。
+
+
+## Session 63: P1.1 统一三宿主的检查与收尾指引
+<!-- nonllis:session 63 -->
+
+- **Date**: 2026-12-26 · **Task**: 12-26-host-review-prompts · **Branch**: `main`
+- 摘要　P1.1 对齐 Pi、Codex、omp 的评审和正式提交指引，内置启动回执直达当前档位。补充真实对照必审回执从 13/18 到 18/18，明确通过 3/18。
+- 提交　`2aecdb21bb78fb6a22211ecb75271991401a8819` fix(workflow): 对齐三宿主的启动评审提示与 omp 正式提交门禁
+- 验证　npm run typecheck、常规及隔离 npm test 各 1221、git diff --check 和未跟踪补查通过
+- 验证　node --test bench/test/*.test.mjs 295 项、离线 233、矩阵 72、模式 30、行为 17、场景 36、探针 48、历史复算通过
+- 验证　隔离 npm run build、test:pi、test:codex、test:omp、test:delegate 与 test:install 通过
+- 验证　三组各 54 对 light-models high 实测及指纹复建、40 组状态和 24 份重复启动回执对照核验通过
+- 复核　independent review (acp_reviewer /root/review_p11_3): 独立复审检查实际文件、角色名、同轮与跨轮指引、低档位未评审提交拒绝、项目覆盖、回环及真实对照，验收通过。
+- 记录　dispatch: worker=0 reviewer=3，独立评审约 6 分钟。首次指出 omp 裸角色和未命中常规阈值的拒绝测试缺口，修正后复验两次通过。
+- 记录　补充试验 54/54 对交付一致，必审派发齐全但只有 3 个明确判决，增加 213887 Token 及 13 个请求。价格与后端未知。
+- 记录　omp 使用回环 CLI，隔离插件回执并错开监听器并发。
+- 待办　P1.2 集中共享规则、来源预览与兼容验证。P3.2 继续验证评审结论和证据时效。
