@@ -1971,3 +1971,19 @@ P0 至 P4 综合验收四项通过，五项子任务共 20 项验收记录齐全
 - 复核　independent review (Codex acp_reviewer /root/probe_archive): 独立只读复审通过。核对原提交、恢复后主会话身份及实际目录、正反例日志和归档链接，探针结果和能力限制符合验收范围。
 - 记录　按用户指令在 Codex 接续原任务。原生派发钩子不能单独证明角色来源，工具表仅靠 setActiveTools 仍含 report_issue。后续产品层验证与探针结论分别记录。
 - 记录　本次收尾 dispatch: worker=0 reviewer=3（约 1 分钟）。补齐恢复目录断言、修正报告链接并复验，最终独立复审通过。
+
+
+## Session 53: 为 nonllis 添加 omp 原生宿主支持
+<!-- nonllis:session 53 -->
+
+- **Date**: 2026-12-26 · **Task**: 12-25-omp-support · **Branch**: `main`
+- 摘要　完成 omp 原生支持两阶段验收，核实五个子任务均已独立评审并归档，确认三宿主接续、评审隔离、选择性收尾和五角色偏好。
+- 提交　`6bdb8c6d555a1fee690c50d153f707c4d4074145` docs(omp): 汇总原生宿主支持与五项验收证据
+- 验证　npm run build、npm run typecheck、npm test 通过，64 个测试文件合计 1061 项通过
+- 验证　npm run test:install、npm run test:pi、npm run test:codex -- install、npm run test:codex、npm run test:delegate、npm run test:omp 均通过
+- 验证　node test/omp/release.mjs upgrade 使用 43bcf10 旧包验证 review 和 off 的升级回退通过，另测双 omp RPC 进程同仓 A/B/A 指针隔离通过
+- 验证　node test/omp/probe.mjs runtime、session、safety 复验 16 项通过、2 项原生能力 unsupported，适配器拒绝角色遮蔽及工具越权用例通过
+- 验证　git merge-base --is-ancestor 与归档记录交叉核验通过，五子任务六笔工作提交、五次归档、Session 48 至 52 及 33 个归档链接一致
+- 复核　independent review (Codex acp_reviewer /root/omp_parent_close): 独立只读复审通过。父任务四份工件与评审哈希一致，五项验收均有回归日志和测试断言，子任务归属、归档、评审来源、日志索引及相对链接已核实。
+- 记录　两项原生接口限制与适配器的拒绝用例分开记录。仅验证 Linux x64、omp/19.8.14 与本地回环模型，未进行线上发布。
+- 记录　父任务收尾 dispatch: worker=0 reviewer=1（约 40 秒），复审通过，无需修复。

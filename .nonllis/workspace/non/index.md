@@ -8,7 +8,7 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-1.md`
-- **Total Sessions**: 52
+- **Total Sessions**: 53
 - **Last Active**: 2026-12-26
 <!-- @@@/auto:current-status -->
 
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-1.md` | ~1973 | Active |
+| `journal-1.md` | ~1989 | Active |
 <!-- @@@/auto:active-documents -->
 
 ---
@@ -29,6 +29,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 53 | 2026-12-26 | 为 nonllis 添加 omp 原生宿主支持 | `6bdb8c6d555a1fee690c50d153f707c4d4074145` | `main` |
 | 52 | 2026-12-26 | 验证 omp 宿主契约与最低支持版本 | `14c1e212d1ffe608cfe09f40445848b9db510601`, `9ae6a2adab5f48367037a7de3ebce8c98d3097d4` | `main` |
 | 51 | 2026-12-26 | 扩展 omp 五角色派发与模型偏好 | `9c163e01b2eb1f324977cec7a8ead62008bf8b19` | `main` |
 | 50 | 2026-12-26 | 交付 omp 插件与三宿主回归 | `ebc85938eed95e25c57537fdf3c5ddf00e64ea41` | `main` |
