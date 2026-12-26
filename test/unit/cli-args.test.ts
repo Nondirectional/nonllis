@@ -23,7 +23,9 @@ it("分离宿主管理、初始化、模型管理和帮助", () => {
   }
   expect(parseCommand(["--version"]).kind).toBe("version");
   expect(parseCommand(["init", "--help"]).kind).toBe("help");
-  expect(parseCommand(["--help"]).usage).toContain("nonllis delegate <on|off|review|status> [codex|pi|all]");
+  const help = parseCommand(["--help"]);
+  if (help.kind !== "help") throw Error("Expected usage");
+  expect(help.usage).toContain("nonllis delegate <on|off|review|status> [codex|pi|all]");
 });
 
 it.each(["install", "uninstall", "doctor bad", "update all pi", "init here", "init --dry-run",
@@ -35,5 +37,24 @@ it.each(["install", "uninstall", "doctor bad", "update all pi", "init here", "in
   "delegate on --dry-run", "delegate status all codex", "delegate all", "delegate review --project .",
   "delegate review codex pi", "delegate review extra",
 ])("拒绝 %s", command => {
+  expect(() => parseCommand(command.split(" "))).toThrow();
+});
+
+it("context 使用独立参数，不会触发已安装宿主的设置变更", () => {
+  for (const host of ["pi", "codex", "omp"]) {
+    expect(parseCommand(["context", host, "--json", "--session", "example", "--entry", "before-dev"])).toMatchObject({
+      kind: "context", host, phase: "turn", entry: "before-dev", session: "example", json: true,
+    });
+  }
+  expect(parseCommand(["context", "omp", "--profile", "work", "--phase", "compact"])).toMatchObject({
+    host: "omp", profile: "work", phase: "compact",
+  });
+});
+
+it.each(["context", "context all", "context pi --profile work", "context pi --entry ../settings",
+  "context pi --entry toString", "context pi --phase start --entry status", "context codex --phase other",
+  "context pi --dry-run", "context pi --json --json", "context pi --session=1 --session=2",
+  "context pi --profile=", "context omp --session=", "context pi --entry check arg", "init --json",
+  "install pi --session foo", "workflow off --entry finish"])("拒绝诊断参数误用 %s", command => {
   expect(() => parseCommand(command.split(" "))).toThrow();
 });

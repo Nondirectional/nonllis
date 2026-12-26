@@ -64,7 +64,9 @@ function contents(file: string) {
 
 // Keep recovery and project policies visible even when a bad manifest prevents binding.
 // Do not guess a task or load package lifecycle instructions on this path.
-export async function diagnostics(ctx: Context, exec: ExecFn) {
+export async function diagnostics(
+  ctx: Context, exec: ExecFn, onRule?: (file: string, kind: "project" | "local") => void,
+) {
   const { cwd, key } = identity(ctx);
   const root = findRoot(cwd);
   if (!root) return "";
@@ -78,7 +80,10 @@ export async function diagnostics(ctx: Context, exec: ExecFn) {
   for (const file of ["workflow.md", "workflow.local.md"]) {
     const path = join(root, ".nonllis", file);
     try {
-      if (regular(path)) messages.push("Project rules: " + file + "\n" + readFileSync(path, "utf8"));
+      if (regular(path)) {
+        messages.push("Project rules: " + file + "\n" + readFileSync(path, "utf8"));
+        onRule?.(path, file === "workflow.md" ? "project" : "local");
+      }
     } catch { messages.push("Cannot verify project rules: " + file); }
   }
   return messages.filter(Boolean).join("\n");

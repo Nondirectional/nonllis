@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseCommand } from "./args.ts";
+import { previewContext, printContext } from "./context.mjs";
 import { setOmpSetting, setDelegation, setWorkflow } from "./delegate.ts";
 import { manageOmp } from "./omp.mjs";
 import { modelHome, ompHome } from "./home.ts";
@@ -21,6 +22,14 @@ async function main(cmd) {
       const home = ompHome(root, cmd.profile);
       return console.log(cmd.action ? setOmpSetting(home.agent, cmd.command, cmd.action) : manageOmp(root, home, cmd));
     }
+    case "context":
+      try {
+        return console.log(printContext(await previewContext(root, cmd), cmd.json));
+      } catch (error) {
+        if (!cmd.json) throw error;
+        process.exitCode = 1;
+        return console.log(JSON.stringify({ version: 1, host: cmd.host, error: error.message }));
+      }
     case "help": return console.log(cmd.usage);
     case "version": return console.log(JSON.parse(readFileSync(join(root, "package.json"), "utf8")).version);
     case "init": return initialize(process.cwd(), root);

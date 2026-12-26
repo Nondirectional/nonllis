@@ -20,6 +20,7 @@ max-lines: 80
 | 题库抽样、外部判题、写入边界、接续与恢复场景 | [`benchmark-scenarios.md`](./benchmark-scenarios.md) |
 | 基准的交付、审批、评审回执、返工和行为指标 | [`benchmark-evidence.md`](./benchmark-evidence.md) |
 | 独立 CLI、共享角色、两端派发、模型设置、安装和打包 | [`delegation.md`](./delegation.md) |
+| 只读 CLI 项目查询、会话与检出核验、三宿主指引预览和来源 | [`inspection.md`](./inspection.md) |
 | `omp/`、`test/omp/`、omp 会话绑定与生命周期入口 | [`omp.md`](./omp.md) |
 | `codex/`、`test/codex/`、共享 `capabilities.ts`、`runtime.ts` 和 `tools.ts` | [`codex-cli.md`](./codex-cli.md)（Core 只读边界、线程身份、Hook 与 MCP 的目录和轮次校验、构建与真实 CLI 回归） |
 | `extensions/nonllis/index.ts` 的 `makeExecFn`，或任何 git 查询 / 新增 exec 调用点 | [`polyrepo-execfn.md`](./polyrepo-execfn.md)（per-call `cwd` 优先、所有 `exec(` 显式传 `cwd`、改适配器后必走 `test/unit/index.test.ts` 整链路） |

@@ -5,7 +5,7 @@
  * registerTool 里取出工具对象直调 execute；不依赖 pi 运行时。
  */
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { isolatedOmpHome } from "../fixtures/omp.ts";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -489,4 +489,22 @@ it("Pi 工具的 promptGuidelines 覆盖免任务小改与 close 收尾入口", 
   expect(taskTool.promptGuidelines.join("\n")).toMatch(/task-free small edits/);
   expect(taskTool.parameters.properties.action.enum).toContain("close");
   expect(taskTool.description).toContain("close in main");
+});
+
+it("Pi 在项目工作流无法读取时仍然先写入 Core 只读提示", async ({ onTestFinished }) => {
+  const { dir, parent } = makeWorkDir();
+  const agent = join(parent, "test-agent");
+  mkdirSync(agent);
+  vi.stubEnv("PI_CODING_AGENT_DIR", agent);
+  onTestFinished(() => { vi.unstubAllEnvs(); });
+  writeFileSync(join(agent, "nonllis-workflow.disabled"), "nonllis workflow off\n");
+  mkdirSync(join(dir, ".nonllis/workflow.md"), { recursive: true });
+  const { pi, handlers } = makeMockPi();
+  nonllisExtension(pi);
+  const ctx = { cwd: dir, sessionManager: { getSessionId: () => "pi-off" } };
+  await handlers.session_start({}, ctx);
+  const sections: Record<string, string> = {};
+  await expect(handlers.before_agent_start({ systemPromptOptions: { sections } }, ctx)).rejects.toThrow(/EISDIR/);
+  expect(sections.nonllis_core).toContain("Workflow: off");
+  expect(sections.nonllis_core).toContain("只读");
 });

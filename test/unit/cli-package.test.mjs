@@ -85,6 +85,16 @@ it.skipIf(!existsSync(archive))("离线全局安装，从项目目录调用，�
   expect(existsSync(join(cwd, ".nonllis"))).toBe(false);
   expect(run(bin, ["init"])).toContain("创建");
   expect(run(bin, ["init"])).toContain("跳过");
+  for (const host of ["pi", "codex", "omp"]) {
+    const result = JSON.parse(run(bin, ["context", host, "--entry", "status", "--json"]));
+    expect(result.entry.body).toContain("只读");
+    expect(result.sources.every(s => s.file.startsWith(pkg + "/") && existsSync(s.file))).toBe(true);
+    expect(result.warnings).toEqual([]);
+    expect(Object.values(result.sections).join("")).toContain("Status: no_task");
+  }
+  expect(run(bin, ["context", "pi", "--phase", "start"])).toContain("nonllis_startup");
+  const rejected = JSON.parse(run(bin, ["context", "pi", "--session", "a/b", "--json"], 1));
+  expect(rejected.error).toMatch(/Invalid Pi session/);
   run(process.execPath, [join(pkg, "codex/delegate/cli.mjs"), "install"]);
   const files = [".nonllis/agents.json", ".pi/agents/reviewer.md", ".codex/acp-delegate.json",
     ".agents/skills/submodel/scripts/submodel.mjs"];

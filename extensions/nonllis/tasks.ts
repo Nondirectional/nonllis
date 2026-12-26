@@ -20,7 +20,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
-import { writeFileAtomic } from "./atomic.ts";
+import { readMetadataText, writeFileAtomic } from "./atomic.ts";
 import { withCloseLock } from "./close-files.ts";
 import { branch, classifyTaskCommits, dirtyCount, taskCommitsFor, taskCommitsForAll, type TaskCommit } from "./git.ts";
 import type { ExecFn } from "./git.ts";
@@ -45,7 +45,7 @@ import {
   type Tier,
 } from "./tier.ts";
 import { loadReposConfig } from "./repos-config.ts";
-import { resolveWorkflow } from "./workflow.ts";
+import { hostWorkflow, workflowTier } from "./workflow.ts";
 import { ompCommitRule } from "../../delegate/skills.mjs";
 import type { Capabilities } from "./capabilities.ts";
 import type { DelegateMode } from "../../delegate/toggle.ts";
@@ -181,7 +181,7 @@ export function serializeTask(task: TaskJson): string {
 export function readTaskJson(file: string): ReadResult {
   let raw: string;
   try {
-    raw = readFileSync(file, "utf8");
+    raw = readMetadataText(file);
   } catch {
     return { ok: false, problem: `cannot read ${file}` };
   }
@@ -282,6 +282,10 @@ export function readActiveTask(ws: Workspace, { readOnly = false } = {}): Active
   if (!isValidTaskName(own.task)) {
     if (!readOnly) clearOwnPointer(ws, own.task);
     return { name: own.task, stale: true, source: own.source, dir: null, checkout: own.checkout, line: null };
+  }
+  if (ws.inspectionRoots && own.checkout && !ws.inspectionRoots.has(resolve(ws.repoRoot, own.checkout))) {
+    return { name: own.task, stale: true, source: own.source, dir: null, checkout: own.checkout, line: null,
+      conflict: "Unverified task checkout. Inspect the session pointer." };
   }
   if (ws.line !== undefined && own.source === "session") {
     // 旧 pi 会话允许只读查看原线的唯一任务。当前线或平铺存在同名目录时不能回退。
@@ -916,12 +920,13 @@ function pointerLineOf(ws: Workspace, task: TaskJson, dir: string): string | nul
 function startReviewRule(block: string, tier: Tier, host: Capabilities["host"], solo: boolean): string {
   const check = "Run full checks and review every diff line and new file.";
   if (solo || tier === "trivial") return (tier === "large" ? "Verify each ≤45-minute Plan slice. " : "") + check;
-  const line = block.split("\n").find(s => s.startsWith("- `" + tier + "`"));
+  const line = block.split("\n").find(s => workflowTier(s) === tier);
   if (!line) return "[nonllis-warning] Check the workflow for required review before proceeding.";
-  const role = host === "omp" ? "nonllis_reviewer" : host === "codex" ? "acp_reviewer" : "reviewer";
   const condition = tier === "normal" ? "任一条件即必审，哪怕只改一行。只运行已有测试也属于无新增覆盖。仅未触发时逐行自检。" : "";
   const output = host === "omp" ? "" : "无指定格式时，要求评审者首行仅写 DONE PASS 或 DONE FAIL，另起行列证据。无法验证写 BLOCKED。";
-  return line.replace("`reviewer`", "`" + role + "`") + "\n" + condition +
+  // Codex 发行包已转换角色名，直接加载源码的宿主也要给出可调用的角色。
+  const threshold = host === "codex" ? line.replace("`reviewer`", "`acp_reviewer`") : line;
+  return threshold + "\n" + condition +
     "全量验证。必审时即使暂缓提交也要在交付前新开只读上下文，等待独立评审并核实结论。修正后复验复审。" + output;
 }
 
@@ -942,7 +947,7 @@ function startNextLine(
   }
   const commit = host === "omp" ? " " + ompCommitRule(delegation) : "";
   try {
-    const workflow = resolveWorkflow(ws.checkoutRoot, packageRoot, ["in_progress"], delegation === "off");
+    const workflow = hostWorkflow(ws.checkoutRoot, packageRoot, ["in_progress"], host, delegation);
     const local = join(ws.checkoutRoot, ".nonllis", "workflow.local.md");
     const files = workflow.local === null ? workflow.file : `${workflow.file} and ${local}`;
     const block = workflow.blocks.get("in_progress");

@@ -1,12 +1,24 @@
 /**
- * atomic.ts — 原子写文本（全 package 唯一实现）。
+ * atomic.ts — 项目元数据的普通文件读取与原子写入。
  *
  * 从 tasks.ts 抽出的原因：pointers.ts 需要原子写，而 tasks.ts 依赖 pointers.ts，
  * 若继续放在 tasks.ts 会形成循环 import。tasks.ts 仍 re-export，既有调用方（journal.ts）不变。
  */
 
 import { randomUUID } from "node:crypto";
-import { writeFileSync, renameSync, rmSync } from "node:fs";
+import { closeSync, constants, fstatSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+
+/** 没有写端的命名管道会让同步读取无限等待。先检查目标，再用非阻塞打开的同一描述符复核和读取。 */
+export function readMetadataText(file: string): string {
+  if (!statSync(file).isFile()) throw Error("Expected regular metadata file: " + file);
+  const fd = openSync(file, constants.O_RDONLY | constants.O_NONBLOCK);
+  try {
+    if (!fstatSync(fd).isFile()) throw Error("Expected regular metadata file: " + file);
+    return readFileSync(fd, "utf8");
+  } finally {
+    closeSync(fd);
+  }
+}
 
 /**
  * 原子写文本：先写同目录 tmp 文件，再 rename 覆盖目标。

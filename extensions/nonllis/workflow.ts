@@ -12,6 +12,10 @@
 
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { ompRoleNames } from "../../delegate/skills.mjs";
+import type { DelegateMode } from "../../delegate/toggle.ts";
+import type { Capabilities } from "./capabilities.ts";
+import type { Tier } from "./tier.ts";
 
 /** workflow 块标签允许的字符：`[workflow-state:planning]` 里的 `planning` 部分。 */
 const STATUS_NAME = "[A-Za-z0-9_-]+";
@@ -100,4 +104,37 @@ export function resolveWorkflow(
   const missing = statuses.filter((status) => !blocks.has(status));
 
   return { source, file, blocks, local, missing };
+}
+
+/** 启动回执与后续轮次共用同一套内置规则。项目块和追加项不是宿主模板。 */
+export function hostWorkflow(
+  root: string, packageRoot: string, statuses: readonly string[],
+  host: Capabilities["host"], delegation: DelegateMode, coreOnly = false,
+): ResolvedWorkflow {
+  const solo = delegation === "off" || typeof delegation === "object";
+  const workflow = resolveWorkflow(root, packageRoot, statuses, solo, coreOnly);
+  if (workflow.source === "project" || coreOnly) return workflow;
+  if (typeof delegation === "object") {
+    // 配置损坏时不得展示明确关闭派发才有的自检授权。
+    const pending = workflow.blocks.get("review_pending");
+    if (pending) workflow.blocks.set("in_progress", pending);
+    else workflow.blocks.delete("in_progress");
+  } else if (!solo) {
+    for (const [status, body] of workflow.blocks) {
+      // omp 受管角色仅接受已绑定的活动任务。
+      let text = delegation === "review" || (host === "omp" && status === "no_task")
+        ? body.replace(/ On only: .*$/gm, "") : body;
+      if (host === "omp") text = ompRoleNames(text)
+        .replaceAll("via acp_delegate", "via native task")
+        .replace("no design or independent review.", "no design. Self-check for routine validation only.");
+      workflow.blocks.set(status, text);
+    }
+  }
+  workflow.missing = statuses.filter(status => !workflow.blocks.has(status));
+  return workflow;
+}
+
+/** 同一行既是启动回执中的阈值，也是状态块中的档位分支。 */
+export function workflowTier(line: string): Tier | undefined {
+  return /^- `(trivial|normal|large)`/.exec(line)?.[1] as Tier | undefined;
 }

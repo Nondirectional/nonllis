@@ -20,10 +20,9 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ExecFn } from "./git.ts";
 import { parseJournalArgs } from "./journal.ts";
-import { aliasContext } from "../../delegate/skills.mjs";
 import { coreNotice, type Capabilities } from "./capabilities.ts";
-import { delegateMode, delegationChanged, staleDelegation, modeNotice, workflowMode, effectiveWorkflow } from "../../delegate/toggle.ts";
-import { collectInjectionExtras, findRoot, renderStartup, renderState } from "./runtime.ts";
+import { delegateMode, delegationChanged, staleDelegation, workflowMode, effectiveWorkflow } from "../../delegate/toggle.ts";
+import { collectInjectionExtras, findRoot, renderPiSections } from "./runtime.ts";
 import { coreTools, executeTool as executeShared, toolDefinitions, toolParameters } from "./tools.ts";
 import { resolvePolyWorkspace, sanitizeSessionKey } from "./workspace.ts";
 
@@ -305,30 +304,11 @@ export default function nonllisExtension(pi: ExtensionAPI): void {
   // --- 每轮注入 ---
   pi.on("before_agent_start", async (event, ctx) => {
     const caps = capabilities();
-    const sections = event.systemPromptOptions.sections;
-    if (caps.workflow !== "on") sections.nonllis_core = coreNotice(caps);
-    const ws = await currentWorkspace(ctx.cwd);
-    if (!ws) return;
-    const exec = makeExecFn(pi.exec, ctx.cwd);
-
-    // 每轮状态段（sections 每轮从空开始，必须每轮重新赋值）；
-    // workflow / worktree 装配状态 / spec 路由的采集都在共享 runtime 里。
-    const state = await renderState(ws, exec, PACKAGE_ROOT, { capabilities: caps });
-    if (caps.delegation !== "on") sections.nonllis_delegation = modeNotice(caps.delegation);
-    sections.nonllis_state = state;
-    if (caps.workflow === "on" && event.messageType === "user") {
-      // Pi 展开模板只传正文，不附文件位置。相对引用应从包内解析，不能取项目同名文件。
-      if (event.prompt.startsWith("<!-- nonllis:start -->")) {
-        sections.nonllis_template = `nonllis-start 模板目录（相对链接基准） ${resolve(PACKAGE_ROOT, "prompts")}`;
-      }
-      const section = aliasContext("pi", PACKAGE_ROOT, event.prompt);
-      if (section) sections.nonllis_operation = section;
-    }
-
-    // 多仓会话可中途切线，刷新成员仓 Git 视图和规范层。
-    if (firstTurn || ws.repos) {
-      sections.nonllis_startup = await renderStartup(ws, exec, PACKAGE_ROOT, caps);
-      firstTurn = false;
-    }
+    const workspace = currentWorkspace(ctx.cwd);
+    await renderPiSections(workspace, makeExecFn(pi.exec, ctx.cwd), PACKAGE_ROOT, caps, {
+      target: event.systemPromptOptions.sections, firstTurn,
+      prompt: event.messageType === "user" ? event.prompt : undefined,
+    });
+    if (workspace) firstTurn = false;
   });
 }

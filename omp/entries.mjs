@@ -1,19 +1,11 @@
-import { readFileSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
-import { aliases, entries, ompCommitRule, ompRoleNames, piSource } from '../delegate/skills.mjs';
+import { dirname, resolve } from 'node:path';
+import { entries, ompCommitRule, ompRoleNames, readEntry } from '../delegate/skills.mjs';
 
 export { entries };
 
 export function expand(root, key, args, mode = 'review') {
-  if (!entries.includes(key)) throw new Error('Unknown nonllis entry');
-  const [target, section] = Object.hasOwn(aliases, key) ? aliases[key] : [key];
-  const file = join(root, piSource(target));
-  let body = readFileSync(file, 'utf8').replaceAll('\r\n', '\n').replace(/^---\n[\s\S]*?\n---\n/, '');
-  if (section) {
-    const parts = body.split('\n## ' + section + '\n');
-    if (parts.length !== 2) throw new Error('Missing nonllis section: ' + section);
-    body = parts[1].split('\n## ')[0];
-  }
+  const { target, section, file, body: source } = readEntry(root, 'omp', key, true);
+  let body = source;
   if (!['on', 'review', 'off'].includes(mode) && key !== 'status') return ompCommitRule(mode);
   const commit = ['start', 'check', 'update-spec', 'finish'].includes(key);
   const rule = commit ? '\n\n' + ompCommitRule(mode) : '';
@@ -27,10 +19,11 @@ export function expand(root, key, args, mode = 'review') {
     .replace(/^- 用 `acp_delegate` .*$/gm, '- 需要独立评审时，按 /nonllis-finish 对预览补丁发起受管评审。未核实时保持待评审，阻止提交和收尾。')
     .replace(/\]\(((?:\.\.?\/|references\/)[^)]+)\)/g, (_, path) => '](' + resolve(dirname(file), path) + ')');
   if (mode === 'off' && target === 'check') {
-    // Avoid a second dispatch path in the disabled profile. Tier escalation
-    // and Plan slices still apply, even though every tier is self-checked.
+    // 仅完整 check 包含 verify。关闭派发仍须按原文升档，避免在此另写一套阈值。
+    const threshold = /^- `large` [^\n。]+。(.*?升 large。)/m.exec(body)?.[1];
+    if (!section && !threshold) throw Error('Missing nonllis-check tier threshold');
     body = body.replace(/on 和 review 的常规验证[\s\S]*?(?=\n## spec\n)/,
-      '当前明确关闭派发，常规验证逐行自检。跨可执行层且含 extensions/、碰不变量、新接口或超过 300 行时升 large。超档先用 `nonllis_task start` 升档，不降档。large 每片最多 45 分钟，逐片复验。\n')
+      () => '当前明确关闭派发，常规验证逐行自检。' + threshold + '超档先用 `nonllis_task start` 升档，不降档。large 每片最多 45 分钟，逐片复验。\n')
       .replace(/`Delegation: review` 与 on 下，.*?其他情况须先通过自检。/, '');
   }
   if (target === 'finish' && !section) body = body.split('\n## close\n')[0] + `

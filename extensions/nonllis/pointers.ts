@@ -9,9 +9,9 @@
  * - 所有写盘走原子写；解析失败一律跳过（不抛），由 doctor 报 anomaly。
  */
 
-import { mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { lstatSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
-import { writeFileAtomic } from "./atomic.ts";
+import { readMetadataText, writeFileAtomic } from "./atomic.ts";
 import { isValidTaskName } from "./task-name.ts";
 import { checkoutRelPath, type Workspace } from "./workspace.ts";
 
@@ -79,7 +79,7 @@ export function legacyFile(root: string): string {
 /** 读旧格式指针：文件缺失 / 空内容 → null。不校验任务名（调用方自己判）。 */
 export function readLegacyPointer(root: string): string | null {
   try {
-    const raw = readFileSync(legacyFile(root), "utf8").trim();
+    const raw = readMetadataText(legacyFile(root)).trim();
     return raw === "" ? null : raw;
   } catch {
     return null;
@@ -120,7 +120,7 @@ function safeCheckout(value: unknown): string {
 export function readSessionPointer(repoRoot: string, sessionKey: string): SessionPointer | null {
   let raw: string;
   try {
-    raw = readFileSync(sessionFile(repoRoot, sessionKey), "utf8");
+    raw = readMetadataText(sessionFile(repoRoot, sessionKey));
   } catch {
     return null;
   }
@@ -275,7 +275,7 @@ export interface LiveSessionPointer extends SessionPointer {
 }
 
 /** 读仓库里全部活会话指针（按 key 升序）；墓碑与损坏文件跳过。 */
-export function readAllPointers(repoRoot: string): { key: string; pointer: LiveSessionPointer }[] {
+export function readAllPointers(repoRoot: string, inspect = false): { key: string; pointer: LiveSessionPointer }[] {
   const dir = join(repoRoot, RUNTIME_DIR, SESSIONS_SUBDIR);
   let names: string[];
   try {
@@ -285,6 +285,13 @@ export function readAllPointers(repoRoot: string): { key: string; pointer: LiveS
   }
   const out: { key: string; pointer: LiveSessionPointer }[] = [];
   for (const name of names.sort()) {
+    // 预览已检查会话目录。其他窗口的链接不能替当前项目声明活动任务。
+    if (inspect) {
+      try {
+        const stat = lstatSync(join(dir, name));
+        if (!stat.isFile() || stat.nlink !== 1) continue;
+      } catch { continue; }
+    }
     const key = name.slice(0, -".json".length);
     const pointer = readSessionPointer(repoRoot, key);
     if (pointer !== null && pointer.task !== null) {

@@ -1,0 +1,12 @@
+{
+  "name": "12-26-prompt-sources-preview",
+  "title": "P1.2 统一共享提示规则并预览最终指引",
+  "status": "in_progress",
+  "created_at": "2026-12-26",
+  "completed_at": null,
+  "branch": "main",
+  "parent": "12-26-evaluation-first-roadmap",
+  "notes": "",
+  "tier": "large",
+  "tier_base": "large"
+}

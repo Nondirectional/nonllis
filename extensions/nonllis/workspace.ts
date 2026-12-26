@@ -14,7 +14,8 @@
  *   fallbackWorkspace / resolveWorkspace 返回值和测试里的 wsFor 字面量一个字都不用改。
  */
 
-import { existsSync, lstatSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { existsSync, lstatSync, realpathSync, statSync } from "node:fs";
+import { readMetadataText } from "./atomic.ts";
 import { basename, relative, resolve } from "node:path";
 import { branch, type ExecFn } from "./git.ts";
 import { loadReposConfig, type LinesConfig, type ReposConfig } from "./repos-config.ts";
@@ -140,6 +141,8 @@ export interface RepoView {
 export interface Workspace {
   /** 严格隔离的宿主只按会话恢复，旧镜像无法证明归属。 */
   sessionOnly?: boolean;
+  /** 离线预览只读取本检出及已核验 Git 归属的任务。该限制同时作用于自己的指针和其他窗口摘要。 */
+  inspectionRoots?: ReadonlySet<string>;
   checkoutRoot: string;
   repoRoot: string;
   isWorktree: boolean;
@@ -476,12 +479,12 @@ export function checkoutLocationMatches(dir: string): boolean {
     const stat = lstatSync(file, { throwIfNoEntry: false });
     if (!stat || stat.isDirectory()) return true;
     if (!stat.isFile()) return false;
-    const link = /^gitdir: (.+)$/.exec(readFileSync(file, "utf8").trimEnd());
+    const link = /^gitdir: (.+)$/.exec(readMetadataText(file).trimEnd());
     if (!link) return false;
     const admin = resolve(dir, link[1]);
     // 子模块与独立 git-dir 也使用文件形式的 .git，但没有 worktree 专用的 commondir。
     if (!existsSync(resolve(admin, "commondir"))) return true;
-    const back = readFileSync(resolve(admin, "gitdir"), "utf8").trimEnd();
+    const back = readMetadataText(resolve(admin, "gitdir")).trimEnd();
     return realpathSync(resolve(admin, back)) === file;
   } catch { return false; }
 }

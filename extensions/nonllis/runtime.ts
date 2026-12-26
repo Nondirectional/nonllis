@@ -13,8 +13,8 @@
 
 import { existsSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { capabilitySummary, memberPaths, recoveryWarning, type Capabilities } from "./capabilities.ts";
-import type { DelegateMode } from "../../delegate/toggle.ts";
+import { capabilitySummary, coreNotice, memberPaths, recoveryWarning, type Capabilities } from "./capabilities.ts";
+import { modeNotice, type DelegateMode } from "../../delegate/toggle.ts";
 import { inspectionWarning, readDelegateContext, renderDelegateContext, type DelegateContext } from "../../delegate/context.ts";
 import {
   buildStartupSection,
@@ -29,11 +29,14 @@ import { readWorktreeState } from "./provision.ts";
 import { loadReposConfig } from "./repos-config.ts";
 import { collectChangedFiles, loadSpecMetas, routeSpecs, type CodeRootInput } from "./spec-routing.ts";
 import { sessionView } from "./session-line.ts";
-import { resolveWorkflow } from "./workflow.ts";
-import { ompCommitRule, ompRoleNames } from "../../delegate/skills.mjs";
+import { readActiveTask, readTaskJson } from "./tasks.ts";
+import { hostWorkflow, resolveWorkflow, type ResolvedWorkflow } from "./workflow.ts";
+import { aliasContext, ompCommitRule, type AliasObserver } from "../../delegate/skills.mjs";
 import type { Workspace } from "./workspace.ts";
 
-/** 每轮关心的 workflow 状态块集合。 */
+/** 记录实际读取的来源，避免预览在渲染后重新猜测优先级。 */
+export type WorkflowSourceObserver = (workflow: ResolvedWorkflow) => void;
+export type PromptTrace = { source?: WorkflowSourceObserver; onAlias?: AliasObserver };
 const WORKFLOW_STATUSES = ["no_task", "planning", "in_progress"] as const;
 
 /**
@@ -135,7 +138,7 @@ export async function renderState(
   ws: Workspace,
   exec: ExecFn,
   packageRoot: string,
-  options: { delegation?: DelegateMode; capabilities?: Capabilities } = {},
+  options: { delegation?: DelegateMode; capabilities?: Capabilities; source?: WorkflowSourceObserver } = {},
 ): Promise<string> {
   const coreOnly = !!options.capabilities && options.capabilities.workflow !== "on";
   const view = sessionView(ws, undefined, coreOnly);
@@ -143,31 +146,10 @@ export async function renderState(
   if (view) ws = view.ws;
   // 项目覆盖的 workflow.md 优先，回退 package 内置；缺块由 context 可见报错
   const delegation = options.capabilities?.delegation ?? options.delegation ?? "on";
-  const solo = delegation === "off" || typeof delegation === "object";
-  const workflow = resolveWorkflow(ws.checkoutRoot, packageRoot, WORKFLOW_STATUSES, solo, coreOnly);
-  // review 与 on 共用分档评审和收尾规则。只裁掉包内标记的可选派发指引，项目覆盖原样保留。
-  if (delegation === "review" && workflow.source === "package") {
-    for (const [status, body] of workflow.blocks) {
-      workflow.blocks.set(status, body.replace(/ On only: .*$/gm, ""));
-    }
-  }
-  const managed = !coreOnly && options.capabilities?.host === "omp";
-  // omp 的原生 task 和正式提交预览比通用工作流更严格。保留项目正文与追加项。
-  if (managed && workflow.source === "package" && !solo) {
-    for (const [status, body] of workflow.blocks) {
-      // omp 受管派发必须绑定当前检出的活动任务，不能在空闲阶段建议调研员。
-      const active = status === "no_task" ? body.replace(/ On only: .*$/gm, "") : body;
-      workflow.blocks.set(status, ompRoleNames(active)
-        .replaceAll("via acp_delegate", "via native task")
-        .replace("no design or independent review.", "no design. Self-check for routine validation only."));
-    }
-  }
-  // 异常时暂停派发，但不能借用明确关闭时的自检授权。
-  if (typeof delegation === "object" && workflow.source === "package") {
-    const blocked = workflow.blocks.get("review_pending");
-    if (blocked) workflow.blocks.set("in_progress", blocked);
-    else workflow.blocks.delete("in_progress");
-  }
+  const host = options.capabilities?.host ?? "pi";
+  const managed = !coreOnly && host === "omp";
+  const workflow = hostWorkflow(ws.checkoutRoot, packageRoot, WORKFLOW_STATUSES, host, delegation, coreOnly);
+  options.source?.(workflow);
   // worktree 装配状态与 spec 路由要读盘 / 跑 git，异步采集后交给纯函数构造
   const before = readDelegateContext(ws);
   if (coreOnly && before && "task" in before) {
@@ -194,6 +176,15 @@ export async function renderState(
   return [recoveryWarning(ws), state].filter(Boolean).join("\n");
 }
 
+// 旧项目的无主镜像可用于显示任务归属，但不会生成派发上下文，也不得用预览补写会话指针。
+function hasLiveMirror(ws: Workspace, name: string): boolean {
+  if (ws.sessionOnly) return false;
+  const pointer = readActiveTask(ws, { readOnly: true });
+  if (!pointer?.dir || pointer.source === "session" || pointer.name !== name) return false;
+  const read = readTaskJson(join(pointer.dir, "task.json"));
+  return read.ok && read.task.name === name && read.task.status !== "completed";
+}
+
 /**
  * 渲染首轮启动摘要段（`nonllis_startup` 的裸文本），含分支 / 脏文件 / journal 统计。
  *
@@ -207,6 +198,7 @@ export async function renderStartup(
   exec: ExecFn,
   packageRoot: string,
   caps?: Capabilities,
+  source?: WorkflowSourceObserver,
 ): Promise<string> {
   const coreOnly = !!caps && caps.workflow !== "on";
   const view = sessionView(ws, undefined, coreOnly);
@@ -215,6 +207,12 @@ export async function renderStartup(
   if (view || (coreOnly && ws.repos)) {
     const active = readDelegateContext(ws);
     if (active && "warning" in active) return `[nonllis-warning] ${active.warning}`;
+    // 选线层为中断收尾保留目录归属。启动摘要只有在任务仍有效时才能据此推荐成员代码根。
+    if (view?.task && (active
+      ? active.task.name !== view.task || (view.active && active.line !== view.active)
+      : !hasLiveMirror(ws, view.task))) {
+      return "[nonllis-warning] Stale pointer or changed task. Verify task status and customer line before continuing.";
+    }
     if (coreOnly && active) {
       const warning = await inspectionWarning(ws, active, exec);
       if (warning) return "[nonllis-warning] " + warning;
@@ -222,7 +220,9 @@ export async function renderStartup(
     if (active?.worktreePath) ws = { ...ws, repos: active.repos };
   }
   const root = ws.checkoutRoot;
-  const workflow = resolveWorkflow(root, packageRoot, WORKFLOW_STATUSES, false, coreOnly);
+  const solo = caps?.delegation === "off" || typeof caps?.delegation === "object";
+  const workflow = resolveWorkflow(root, packageRoot, WORKFLOW_STATUSES, solo, coreOnly);
+  source?.(workflow);
   const withSource = (text: string) => caps ? capabilitySummary(ws, caps) + "\n" + text : text;
   // journal 是仓库级状态：worktree 里读到的是分叉副本，统一读主 checkout（背景见 `spec/worktree.md`）
   const journalInfo = readJournalInfo(ws.repoRoot);
@@ -257,4 +257,31 @@ export async function renderStartup(
   // 单仓 / manifest 非法：既有逻辑一行不变，查纪律根的 Branch。
   const [branchName, dirty] = await Promise.all([branch(exec, root), dirtyCount(exec, root)]);
   return withSource(buildStartupSection(ws, { branch: branchName, dirty }, journalInfo, workflow, undefined, coreOnly));
+}
+
+/** Pi 每轮重建 sections。预览与扩展只共享文本构造，不共享工具注册和首轮标记。 */
+export async function renderPiSections(
+  workspace: Workspace | null | Promise<Workspace | null>, exec: ExecFn, packageRoot: string, caps: Capabilities,
+  options: { firstTurn: boolean; prompt?: string; target?: Record<string, string> } & PromptTrace,
+): Promise<Record<string, string>> {
+  // Pi 遇到扩展异常仍可能发出请求。先把只读限制写入宿主，再等待工作区和项目规则。
+  const sections = options.target ?? {};
+  if (caps.workflow !== "on") sections.nonllis_core = coreNotice(caps);
+  const ws = await workspace;
+  if (!ws) return sections;
+
+  if (caps.delegation !== "on") sections.nonllis_delegation = modeNotice(caps.delegation);
+  sections.nonllis_state = await renderState(ws, exec, packageRoot, { capabilities: caps, source: options.source });
+  if (caps.workflow === "on" && options.prompt) {
+    // Pi 展开模板时不带来源。相对链接必须从包内解析。
+    if (options.prompt.startsWith("<!-- nonllis:start -->")) {
+      sections.nonllis_template = `nonllis-start 模板目录（相对链接基准） ${resolve(packageRoot, "prompts")}`;
+    }
+    const section = aliasContext("pi", packageRoot, options.prompt, options.onAlias);
+    if (section) sections.nonllis_operation = section;
+  }
+  if (options.firstTurn || ws.repos) {
+    sections.nonllis_startup = await renderStartup(ws, exec, packageRoot, caps);
+  }
+  return sections;
 }

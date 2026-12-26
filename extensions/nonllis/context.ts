@@ -13,7 +13,9 @@
  *     state 多 configError / lineWarning 两种可见降级。单仓形态逐字节不变（既有完整快照是护栏）。
  */
 
-import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, realpathSync, statSync } from "node:fs";
+import { readMetadataText } from "./atomic.ts";
+import { checkedPath } from "./close-files.ts";
 import { dirname, join, resolve, sep } from "node:path";
 import { loadReposConfig } from "./repos-config.ts";
 import { safeRelativePath } from "./provision.ts";
@@ -22,7 +24,7 @@ import { readAllPointers } from "./pointers.ts";
 import { readActiveTask, readTaskJson, TASKS_DIR, taskDir } from "./tasks.ts";
 import type { Tier } from "./tier.ts";
 import { checkoutRelPath, relativeCheckout, repoName, type RepoView, type Workspace } from "./workspace.ts";
-import type { ResolvedWorkflow } from "./workflow.ts";
+import { workflowTier, type ResolvedWorkflow } from "./workflow.ts";
 
 /** 任务目录里可能出现的产物（design.md §2：prd/design 可选，research/ 可选）。 */
 const ARTIFACT_NAMES = ["prd.md", "design.md", "research"];
@@ -277,6 +279,15 @@ export function buildStateSection(input: StateInput): string {
         `Fix or remove .nonllis/tasks/${active.name}/task.json`,
       ]);
     }
+    // 已完成任务不再参与工作树归属核验，不能用旧路径构造代码根。保留项目自己的完成态约束。
+    if (read.task.status === "completed") {
+      const block = workflow.source === "project" ? workflow.blocks.get("completed") : undefined;
+      return buildWarning([
+        "Stale pointer ignored: " + active.name + " is completed. Verify task status before continuing.",
+        ...(block ? [block.trim()] : []),
+        ...(workflow.local ? [workflow.local.trim()] : []),
+      ]);
+    }
     status = read.task.status;
     taskName = read.task.name;
     taskTitle = read.task.title;
@@ -422,11 +433,10 @@ function narrowWorkflowBlock(
   tier: Tier,
 ): string | undefined {
   if (block === undefined || status !== "in_progress") return block;
-  const tierLine = /^- `(trivial|normal|large)`/;
   const kept: string[] = [];
   for (const line of block.split("\n")) {
-    const match = tierLine.exec(line);
-    if (match !== null && match[1] !== tier) continue;
+    const match = workflowTier(line);
+    if (match && match !== tier) continue;
     kept.push(line);
   }
   return kept.join("\n");
@@ -439,11 +449,19 @@ function narrowWorkflowBlock(
 function buildOthersLine(ws: Workspace, ownTask: string | null): string | null {
   const rows: { task: string; status: string; checkout: string; line: string | null }[] = [];
   const seen = new Set<string>();
-  for (const entry of readAllPointers(ws.repoRoot)) {
+  for (const entry of readAllPointers(ws.repoRoot, !!ws.inspectionRoots)) {
     if (entry.key === ws.sessionKey || entry.pointer.task === ownTask || seen.has(entry.pointer.task)) {
       continue;
     }
-    const dir = taskDir(join(ws.repoRoot, entry.pointer.checkout), entry.pointer.task);
+    const base = resolve(ws.repoRoot, entry.pointer.checkout);
+    if (ws.inspectionRoots) {
+      if (!ws.inspectionRoots.has(base)) continue;
+      try {
+        const file = checkedPath(base, TASKS_DIR + "/" + entry.pointer.task + "/task.json");
+        if (lstatSync(file).nlink !== 1) continue;
+      } catch { continue; }
+    }
+    const dir = taskDir(base, entry.pointer.task);
     const read = readTaskJson(join(dir, "task.json"));
     if (!read.ok) {
       continue;
@@ -621,10 +639,10 @@ export function buildStartupSection(
  * 读盘出错也按 null 处理（startup 段不能被 journal 问题阻塞）。
  */
 export function readJournalInfo(root: string): JournalInfo | null {
-  const dir = join(root, WORKSPACE_DIR);
   let entries: string[];
   try {
-    entries = readdirSync(dir);
+    // 外部日志也会有合法的卷名。枚举前先核对目录，选卷后再核对文件自身。
+    entries = readdirSync(checkedPath(root, WORKSPACE_DIR, true));
   } catch {
     return null;
   }
@@ -638,7 +656,9 @@ export function readJournalInfo(root: string): JournalInfo | null {
   if (best === null) return null;
 
   try {
-    const text = readFileSync(join(dir, best.file), "utf8");
+    const file = checkedPath(root, WORKSPACE_DIR + "/" + best.file);
+    if (lstatSync(file).nlink !== 1) return null;
+    const text = readMetadataText(file);
     return {
       file: `${WORKSPACE_DIR}/${best.file}`,
       // 行数与 wc -l 语义一致：以换行符个数计（尾随换行不额外算一行）

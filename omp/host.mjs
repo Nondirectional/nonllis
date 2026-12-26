@@ -47,6 +47,21 @@ function definitions(binding) {
   });
 }
 
+// The CLI can inspect these sections without a live tool registry or session writes.
+export async function ompContext(binding, ctx, root, source, onRule) {
+  const { ws, exec, capabilities: caps } = binding;
+  let text = coreNotice(caps);
+  if (binding.repair) {
+    text = [text, binding.repair, await diagnostics(ctx, exec, onRule)].filter(Boolean).join('\n');
+  } else if (ws) {
+    const startup = await renderStartup(ws, exec, root, caps);
+    const state = await renderState(ws, exec, root, { capabilities: caps, source });
+    text = ['Current omp nonllis state. Supersedes prior snapshots.', startup, state,
+      text || (caps.delegation === 'on' ? guidance : modeNotice(caps.delegation, 'nonllis_reviewer')), caps.workflow === 'on' ? pending : ''].filter(Boolean).join('\n');
+  }
+  return text;
+}
+
 export function install(api, home, env = process.env, native) {
   const initial = settings(home, env);
   let turn;
@@ -146,17 +161,9 @@ export function install(api, home, env = process.env, native) {
       }
       const binding = await resolve(ctx);
       commands();
-      const { ws, exec, capabilities: caps } = binding;
+      const { ws } = binding;
       await expose(binding);
-      let text = coreNotice(caps);
-      if (binding.repair) {
-        text = [text, binding.repair, await diagnostics(ctx, exec)].filter(Boolean).join('\n');
-      } else if (ws) {
-        const startup = await renderStartup(ws, exec, packageRoot, caps);
-        const state = await renderState(ws, exec, packageRoot, { capabilities: caps });
-        text = ['Current omp nonllis state. Supersedes prior snapshots.', startup, state,
-          text || (caps.delegation === 'on' ? guidance : modeNotice(caps.delegation, 'nonllis_reviewer')), caps.workflow === 'on' ? pending : ''].filter(Boolean).join('\n');
-      }
+      const text = await ompContext(binding, ctx, packageRoot);
       if (ws) binding.models = projectModels(binding);
       turn = binding;
       return text;

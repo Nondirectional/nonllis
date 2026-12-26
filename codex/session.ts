@@ -22,8 +22,8 @@ export type Binding = { delegation: DelegateMode; workflow: WorkflowMode; cwd: s
 declare const NONLLIS_LINE_KEYS: string[];
 const lineKeys = typeof NONLLIS_LINE_KEYS === "undefined" ? ["NONLLIS_LINE"] : NONLLIS_LINE_KEYS;
 
-function requireLineKey(name?: string) {
-  if (name && !lineKeys.includes(name)) {
+function requireLineKey(name?: string, allowed = lineKeys) {
+  if (name && !allowed.includes(name)) {
     throw new Error("Custom lines.env is not configured. Rebuild the plugin with that variable name and reinstall.");
   }
 }
@@ -78,10 +78,10 @@ export function mcpTurn(meta?: Record<string, unknown>): Turn {
 }
 
 /** 多仓 Git 与项目装配脚本都必须在调用者指定的目录内执行，且 argv 不经过 shell。 */
-export function makeExec(cwd: string): ExecFn {
+export function makeExec(cwd: string, env: NodeJS.ProcessEnv = process.env): ExecFn {
   return (command, args, options) => new Promise((done) => {
     execFile(command, args, {
-      ...options, cwd: options?.cwd ?? cwd, encoding: "utf8", maxBuffer: 16 * 1024 * 1024,
+      ...options, env, cwd: options?.cwd ?? cwd, encoding: "utf8", maxBuffer: 16 * 1024 * 1024,
     }, (error, stdout, stderr) => done({
       code: error ? (typeof error.code === "number" ? error.code : 1) : 0,
       stdout, stderr: stderr || error?.message || "", killed: error?.killed || options?.signal?.aborted,
@@ -90,20 +90,24 @@ export function makeExec(cwd: string): ExecFn {
 }
 
 /** 每次重算，确保 init 后可直接调用任务工具。校验前只走无项目写入的解析路径。 */
-export async function bind(cwd: unknown, key: string, env: NodeJS.ProcessEnv): Promise<Binding> {
+export async function bind(
+  cwd: unknown, key: string, env: NodeJS.ProcessEnv, preview?: { exec: ExecFn; lineKeys: string[] },
+): Promise<Binding> {
   if (typeof cwd !== "string" || !isAbsolute(cwd)) throw new Error("Missing absolute Codex cwd");
   const dir = realpathSync(cwd);
-  const exec = makeExec(dir);
+  const exec = preview?.exec ?? makeExec(dir);
   const root = findRoot(dir);
-  const lineEnv = Object.fromEntries(lineKeys.map((name) => [name, env[name]]));
+  const allowed = preview?.lineKeys ?? lineKeys;
+  const lineEnv = Object.fromEntries(allowed.map((name) => [name, env[name]]));
   const lineFingerprint = createHash("sha256").update(JSON.stringify(lineEnv)).digest("hex");
   const ws = root ? await resolvePolyWorkspace(exec, root, dir, key, lineEnv) : null;
+  if (ws && preview) ws.sessionOnly = true;
   if (ws?.configError) throw new Error(`Invalid repos.json: ${ws.configError}`);
-  if (ws?.lineWarning) throw new Error(ws.lineWarning);
+  if (ws?.lineWarning) throw new Error(preview ? "Invalid customer line. Check the configured environment variable." : ws.lineWarning);
   if (ws?.repos) {
     const config = loadReposConfig(ws.checkoutRoot);
     if (!config.ok) throw new Error(config.error);
-    requireLineKey(config.config.lines?.env);
+    requireLineKey(config.config.lines?.env, allowed);
     checkPointer(ws);
   }
   return { cwd: dir, exec, ws, lineFingerprint, delegation: delegateMode("codex", env), workflow: workflowMode("codex", env) };
