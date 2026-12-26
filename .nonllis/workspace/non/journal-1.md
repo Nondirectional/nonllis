@@ -1934,3 +1934,20 @@ P0 至 P4 综合验收四项通过，五项子任务共 20 项验收记录齐全
 - 记录　dispatch: worker=0 reviewer=6（含修复与全量复验约 22 分钟）。前四轮发现目录别名、注册表与依赖冲突、备份及预演副作用，修复后分别通过实现与规范独立复审。
 - 记录　Linux x64、omp/19.8.14 回环模型实测。保留原 all 范围，omp 显式启用。干净副本重建 tgz 哈希一致，未发布到注册表。
 - 待办　子任务 5 五角色派发和模型偏好须另行批准。
+
+
+## Session 51: 扩展 omp 五角色派发与模型偏好
+<!-- nonllis:session 51 -->
+
+- **Date**: 2026-12-26 · **Task**: 12-25-omp-delegation · **Branch**: `main`
+- 摘要　为 omp 增加显式启用的五角色派发、原生模型和思考等级核验，保留默认 review、选择性提交与旧版升级回退。
+- 提交　`9c163e01b2eb1f324977cec7a8ead62008bf8b19` feat(omp): 接入五角色派发与原生模型偏好
+- 验证　npm run build、npm run typecheck、git diff --check 通过
+- 验证　npm test 64 个文件 1061 项通过，更新规范后复跑通过
+- 验证　npm run test:omp 通过，覆盖五角色、三模式、隔离、原生模型冲突、工作提交、归档和接续
+- 验证　node test/omp/release.mjs upgrade 使用 43bcf10 旧包，review 和 off 升级回退通过
+- 验证　npm run test:install、npm run test:pi、npm run test:codex -- install、npm run test:codex、npm run test:delegate 通过
+- 复核　independent review (Codex acp_reviewer /root/omp5_final): 独立只读复审核对全部 37 个文件、五角色来源和工具隔离、worker 的客户线与 Git 写入范围、模型授权、升级回退、选择性提交和规范，最终验收通过。
+- 记录　前三轮评审指出跨线和嵌套仓、Git 归属及忽略规则、路径归一化、隔离参数、删除目录评审和旧版回退问题。修复并全量复验后 omp5_targets 通过，补规范后 omp5_final 复审通过。
+- 记录　主会话核对批准范围，受管 worker 仅写当前选择性提交可见的文件。独立成员仓只读。未连接在线模型，实测 Linux x64、omp/19.8.14 回环 Completions。
+- 记录　dispatch: worker=0 reviewer=5（合计约 6 分钟）
