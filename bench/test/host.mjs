@@ -83,7 +83,11 @@ export function hostTests(host) {
       assert.equal(row.observed.reviewOnly, job.group === 'review');
       assert.equal(row.observed.workflowOff, job.group === 'core');
       assert.equal(row.policy.disallowedRequests + row.policy.disallowedChildRequests, 0);
-      if (job.group === 'core') assert.equal(row.policy.statusReceipt, true);
+      if (job.group === 'core') {
+        assert.equal(row.policy.statusReceipt,true);
+        assert.equal(row.project[0].action,'status');
+        assert.equal(row.project[0].result,'success');
+      }
       if (job.group === 'review') assert.deepEqual(row.dispatch.roles, ['reviewer']);
       assert.equal(row.dispatch.started, Number(job.d));
       assert.equal(row.usage.complete, true);

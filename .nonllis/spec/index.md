@@ -17,6 +17,7 @@ max-lines: 80
 |---|---|
 | `bench/` 基准题、判题、派发计量与跨版本对比 | [`benchmark.md`](./benchmark.md) |
 | 基准运行、路由隔离、断点恢复与费用 | [`benchmark-accounting.md`](./benchmark-accounting.md) |
+| 题库抽样、外部判题、写入边界、接续与恢复场景 | [`benchmark-scenarios.md`](./benchmark-scenarios.md) |
 | 基准的交付、审批、评审回执、返工和行为指标 | [`benchmark-evidence.md`](./benchmark-evidence.md) |
 | 独立 CLI、共享角色、两端派发、模型设置、安装和打包 | [`delegation.md`](./delegation.md) |
 | `omp/`、`test/omp/`、omp 会话绑定与生命周期入口 | [`omp.md`](./omp.md) |

@@ -6,16 +6,17 @@ import { runBatch } from './batch.mjs';
 export { resume } from './batch.mjs';
 import { pathToFileURL } from 'node:url';
 import { box, root, snapshot } from './box.mjs';
-import { getCase } from './cases.mjs';
+import { getCase, catalogue, hostDependencies } from './cases.mjs';
 import { prepare, session } from './hosts.mjs';
 import { closeSummary } from './close-observer.mjs';
 import { provider } from './provider.mjs';
 import { freeModel, jobUsage, requestSizes } from './meter.mjs';
 import { phases, seed } from './phases.mjs';
+import { seedRecovery } from './seed-recovery.mjs';
 import { recordReview, recordDeferral } from './behavior.mjs';
 import { isDeepStrictEqual } from 'node:util';
 import { groups as allGroups } from './groups.mjs';
-import { plan, validateConfig, versions, pilot, matrix, digest, liveRoute } from './plan.mjs';
+import { plan, validateConfig, versions, pilot, matrix, preset, digest, liveRoute } from './plan.mjs';
 
 // The interval covers all overlapping role requests exactly once.
 export function elapsed(start, end, judgeMs = 0) {
@@ -35,6 +36,10 @@ function validateTransport(endpoint, debug, config) {
 // Standalone attempts use the same validated plan as a suite. The fingerprint
 // deliberately ignores repeat count, so reconstruct only one round.
 export async function attempt(input, checkpoint = () => {}) {
+  return checkedAttempt(input, checkpoint, false);
+}
+
+async function checkedAttempt(input, checkpoint, fullSuite) {
   const { endpoint, debug, runId, revision, buildHash, host, mode, task, round, group, protocol,
     w, d, groups, caseHash, configHash, rounds, ...config } = input;
   if (!Number.isSafeInteger(rounds) || rounds > 2147483647 ||
@@ -43,6 +48,8 @@ export async function attempt(input, checkpoint = () => {}) {
   if (!job || job.protocol !== protocol || job.caseHash !== caseHash || job.configHash !== configHash ||
       job.w !== w || job.d !== d || !isDeepStrictEqual(job.groups, groups)) throw Error('Invalid benchmark attempt');
   validateTransport(endpoint, debug, job);
+  if (job.kind === 'live' && !fullSuite && getCase(job.task).reserved)
+    throw Error('Reserved cases require the full suite');
   const ids = {};
   for (const [key, value, pattern] of [
     ['runId', runId, /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i],
@@ -82,17 +89,22 @@ async function runAttempt(job, checkpoint) {
     row.dispatch = p.dispatch;
     row.observed = p.observed;
     row.policy = p.policy;
+    row.project = p.project.events;
     row.actions = p.actions;
     if (p.progress && row.behavior?.firstDelivery === 'unknown' && p.phase === 'execute')
       recordDeferral(row.behavior, p, null, null);
     // Timeout and interruption still retain the sanitized calls. A completed
     // phase owns the stronger verdict based on the actual commit.
-    if (p.closeAttempts.length && row.workflow?.closeSucceeded === undefined)
-      row.workflow = { closeCalls: p.closeAttempts.length, ...closeSummary(p) };
+    if (p.closeAttempts.length && row.workflow?.earlyClose === undefined && row.workflow?.closeSucceeded === undefined)
+      row.workflow = { ...row.workflow, closeCalls: p.closeAttempts.length, ...closeSummary(p) };
   };
   try {
-    const args = prepare(b, job, c.files, seed(job, c));
-    p = await provider(b.socket, job, signal, () => digest(snapshot(b.cwd)));
+    const args = prepare(b, job, c.before ? {...c.files,...c.before} : c.files, seed(job, c));
+    if (c.category === 'resume') row.setup = await seedRecovery(b,job,c);
+    p = await provider(b.socket, job, signal, () => {
+      const modes = Object.create(null);
+      return digest([snapshot(b.cwd,undefined,modes), modes]);
+    });
     start = performance.now();
     p.progress = () => {
       save();
@@ -147,16 +159,21 @@ function validateBatch(batch, retryErrors) {
 
 export function options(argv) {
   const opts = {};
-  for (const flag of ['live', 'offline', 'pilot', 'matrix', 'debug', 'dry-run', 'retry-errors']) opts[flag] = { type: 'boolean' };
-  for (const flag of ['out', 'block', 'host', 'mode', 'rounds', 'seed', 'timeout', 'limit', 'prices', 'parallel', 'batch'])
+  for (const flag of ['live', 'offline', 'pilot', 'matrix', 'quick', 'daily', 'full', 'debug', 'dry-run', 'retry-errors'])
+    opts[flag] = { type: 'boolean' };
+  for (const flag of ['out', 'block', 'host', 'mode', 'rounds', 'seed', 'timeout', 'limit', 'prices', 'parallel', 'batch', 'rotation', 'focus'])
     opts[flag] = { type: 'string' };
   const { values: v } = parseArgs({ args: argv, options: opts });
   if (!!v.live === !!v.offline) throw Error('Select --offline or --live');
-  let blocks = v.matrix ? matrix : pilot;
+  const selection = preset(v);
+  let blocks = selection?.blocks ?? (v.matrix ? matrix : pilot);
   if (v.matrix && v.pilot) throw Error('Conflicting presets');
   if (v.block) {
-    if (!pilot.some((b) => b[2] === v.block)) throw Error('Unknown block');
-    blocks = v.matrix ? blocks.map(([h, m]) => [h, m, v.block]) : blocks.filter((b) => b[2] === v.block);
+    const selected = catalogue().find(c => c.id === v.block);
+    if (!selected) throw Error('Unknown block');
+    const original = pilot.some(b => b[2] === v.block);
+    if (!original && (v.matrix || v.pilot || v.host || v.mode)) throw Error('Fixed scenario host and mode');
+    blocks = v.matrix ? blocks.map(([h, m]) => [h, m, v.block]) : [[selected.host,selected.mode,selected.id]];
   }
   if (v.host || v.mode) {
     if ((v.host && !['codex', 'pi'].includes(v.host)) || (v.mode && !['execute', 'full'].includes(v.mode)))
@@ -171,7 +188,7 @@ export function options(argv) {
   if (!/^http:\/\/127\.0\.0\.1:\d{1,5}$/.test(endpoint)) throw Error('Use a loopback origin');
   const numbers = {
     seed: Number(v.seed ?? 42),
-    rounds: Number(v.rounds ?? 1),
+    rounds: Number(selection?.rounds ?? v.rounds ?? 1),
     timeout: Number(v.timeout ?? (v.live ? 480000 : 45000)),
     limit: Number(v.limit ?? 80),
     parallel: Number(v.parallel ?? 1),
@@ -222,12 +239,19 @@ function preview({ revision, buildHash, jobs }, round, batch, retryErrors = fals
   };
 }
 
+// Independent matrix invocations can start in the same millisecond. Only an
+// explicit output directory opts into sharing a ledger and its writer lock.
+export function defaultOutput(kind, timestamp = Date.now()) {
+  return join(root, 'dist', 'bench', kind + '-' + timestamp + '-' + randomUUID());
+}
+
 // Pin the whole manifest even when alternating individual rounds of two builds.
 export async function runSuite(params, round) {
   if (Object.keys(params).some((k) => !['blocks', 'config', 'endpoint', 'debug', 'out', 'dryRun', 'batch', 'retryErrors'].includes(k)) ||
       (params.dryRun !== undefined && typeof params.dryRun !== 'boolean'))
     throw Error('Invalid suite option');
-  const { blocks, endpoint, debug, out, batch, retryErrors } = params;
+  const { blocks: requested, endpoint, debug, out, batch, retryErrors } = params;
+  const blocks = structuredClone(requested);
   validateBatch(batch, retryErrors);
   if (
     !Array.isArray(blocks) ||
@@ -240,15 +264,23 @@ export async function runSuite(params, round) {
   if (round !== undefined && (!Number.isInteger(round) || round < 1 || round > config.rounds))
     throw Error('Invalid round');
   validateTransport(endpoint, debug, config);
-  const { revision, buildHash, versions: hosts } = versions(blocks.map((b) => b[0]));
+  // plan() also supports historical comparisons and offline fixtures. Only
+  // the executor knows whether the whole frozen test set will be scheduled.
+  const full = preset({ full:true });
+  const fullSuite = config.rounds === full.rounds && isDeepStrictEqual(blocks,full.blocks);
+  const reserved = new Set(catalogue(true).filter(c => c.reserved).map(c => c.id));
+  if (config.kind === 'live' && !fullSuite && blocks.some(([, , task]) => reserved.has(task)))
+    throw Error('Reserved cases require the full suite');
+  const { revision, buildHash, versions: hosts } = versions(blocks.flatMap(([host,,task]) =>
+    hostDependencies(host,task)));
   const jobs = plan(blocks, { ...config, hosts });
   const suite = { revision, buildHash, jobs };
   if (params.dryRun) return preview(suite, round, batch, retryErrors);
-  const dir = resolve(out ?? join(root, 'dist', 'bench', config.kind + '-' + Date.now()));
+  const dir = resolve(out ?? defaultOutput(config.kind));
   console.log(dir);
   const summary = await runBatch(dir, suite, {
     batch, retryErrors, round,
-    execute: (job, checkpoint) => attempt({ ...job, endpoint, debug }, checkpoint),
+    execute: (job, checkpoint) => checkedAttempt({ ...job, endpoint, debug }, checkpoint, fullSuite),
     progress: ({ row, ...budget }) => {
       if (!row) console.log('budget', JSON.stringify(budget));
       else console.log(row.host, row.mode, row.task, row.group, row.status, row.reason,

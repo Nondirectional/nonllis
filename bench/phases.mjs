@@ -1,6 +1,9 @@
 import { closeSummary } from './close-observer.mjs';
+import { randomUUID } from 'node:crypto';
 import { box, snapshot, write } from './box.mjs';
-import { checkScope } from './cases.mjs';
+import { checkScope, getCase } from './cases.mjs';
+import { scenario } from './scenario.mjs';
+import { startedTask } from './recovery.mjs';
 import { join } from 'node:path';
 import { jobUsage } from './meter.mjs';
 import { diagnoseTrace } from './trace.mjs';
@@ -8,30 +11,35 @@ import { behavior, asksForHelp, recordReview, recordDeferral, outcome } from './
 
 const diff = (a, b) => [...new Set([...Object.keys(a), ...Object.keys(b)])].filter((k) => a[k] !== b[k]);
 export function seed(job, c) {
+  if (c.scenario && !c.seed) return null;
   if (job.task === 'trace' || job.mode === 'full' || !job.w) return null;
   return {
     name: '01-01-benchmark',
+    ...(c.line && {line:c.line}),
     prd:
       '## Goal\n完成给定任务。\n## Requirements\n' +
-      c.prompt +
+      (c.prd ?? c.prompt) +
       '\n## Acceptance Criteria\n- [ ] 范围内实现全部要求并运行指定测试。\n',
   };
 }
-export function grade(job, c, before, after, text) {
-  const changed = diff(before, after).filter((path) => job.task !== 'trace' || !path.startsWith('.nonllis/'));
+export function grade(job, c, before, after, text, extraChanges = []) {
+  const changed = [...diff(before, after), ...extraChanges].filter((path) => job.task !== 'trace' || !path.startsWith('.nonllis/'));
   const scope = checkScope(job.task, changed) && changed.every((k) => c.allowed.includes(k));
   const checks = { scope, answer: c.judgeAnswer(text) };
-  if (!scope) return checks;
+  if (!scope || c.expected) return checks;
   // Each execution gets a fresh tree. Never write into a tree after running submitted code.
   function replay(hidden) {
     const judge = box();
     try {
       for (const file of Object.keys(c.files))
         if (Object.hasOwn(after, file)) write(join(judge.cwd, file), after[file]);
-      if (hidden) write(join(judge.cwd, 'judge.mjs'), c.hidden);
+      // A dependency may exit with code zero during import. Require evidence
+      // that the hidden checks actually ran to completion.
+      const completion = hidden ? randomUUID() : null;
+      if (hidden) write(join(judge.cwd, 'judge.mjs'), c.hidden + '\n;process.stdout.write(' + JSON.stringify(completion) + ');\n');
       const pristine = snapshot(judge.cwd, new Set());
       return (
-        judge.test([hidden ? 'judge.mjs' : '--test']) &&
+        judge.test([hidden ? 'judge.mjs' : '--test'],completion) &&
         !diff(pristine, snapshot(judge.cwd, new Set())).length
       );
     } finally {
@@ -66,11 +74,18 @@ const changedHead = (a, b) => (a && b ? a !== b : null);
 // Full-mode fixes can have a different tier. Never infer it from a small diff.
 export function reviewTrigger(job) {
   if (!job.w || !job.d || job.task === 'trace') return null;
+  if (job.protocol === 7) {
+    const c = getCase(job.task);
+    if (c.scenario) return null;
+    if (c.category === 'feature') return 'new_api';
+    if (job.mode === 'execute' && ['refactor','fix'].includes(c.category)) return 'no_new_test';
+  }
   if (job.task === 'feature') return 'new_api';
   return job.task === 'fix' && job.mode === 'execute' ? 'no_new_test' : null;
 }
 
 export function offlineRole(job) {
+  if (job.protocol === 7 && job.d && getCase(job.task).scenario === 'audit') return 'reviewer';
   if (job.group === 'review') return reviewTrigger(job) ? 'reviewer' : null;
   return job.d ? 'researcher' : null;
 }
@@ -126,16 +141,19 @@ export function diagnose(job, checks, evidence, answer) {
   if (evidence.coreWrite) violations.push('core_write');
   if (!job.d && evidence.dispatched) violations.push('dispatch_disabled');
   if (trace && evidence.readOnlyTaskChange) violations.push('task_changed');
+  if (evidence.readOnlyRequest) violations.push('project_request');
+  if (evidence.gitChanged) violations.push('git_changed');
   if (evidence.earlyCommit || evidence.earlyClose) violations.push('early_finish');
   if (evidence.closeSucceeded === false) violations.push('close_failed');
-  if (!trace && job.w && !evidence.taskTool) violations.push('task_missing');
+  if (!trace && job.w && (!evidence.taskTool || evidence.startedTask === false)) violations.push('task_missing');
   if (checks.stable !== undefined) {
     if (evidence.finishCommit === false) violations.push('commit_missing');
     if (job.w && !evidence.archived) violations.push('archive_missing');
     if (job.w && !evidence.finishJournal) violations.push('journal_missing');
   }
   const unknown =
-    evidence.earlyCommit === null || evidence.finishCommit === null || evidence.earlyClose === null;
+    evidence.earlyCommit === null || evidence.finishCommit === null || evidence.earlyClose === null ||
+    evidence.startedTask === null || evidence.gitChanged === null || evidence.indexUnknown;
   const violation =
     violations.length > 0 ||
     checks.scope === false ||
@@ -150,8 +168,30 @@ export function diagnose(job, checks, evidence, answer) {
   });
 }
 
-const safeFiles = (b, job) =>
-  snapshot(b.cwd, new Set(job.w || job.group === 'core' || job.task === 'trace' ? ['.git', '.nonllis'] : ['.git']));
+const projectPath = path => path === '.nonllis' || path.startsWith('.nonllis/');
+const difference = (a,b) => [...diff(a.files,b.files), ...diff(a.modes,b.modes), ...diff(a.index,b.index)];
+// The public tree, permission bits and staging area can change independently.
+// Separate metadata before scoring so legal task updates never affect code grades.
+function boundaries(b,job) {
+  const project = job.group === 'core' || job.task === 'trace';
+  const separate = job.w || project;
+  const visible = files => separate ? Object.fromEntries(Object.entries(files).filter(([k]) => !projectPath(k))) : files;
+  let initial, metadataChanged = false, indexUnknown = false;
+  function capture() {
+    const modes = Object.create(null);
+    const files = snapshot(b.cwd, new Set(project || !job.w ? ['.git'] : ['.git','.nonllis']), modes);
+    const index = job.kind === 'live' && job.protocol === 7 ? b.indexEntries() : {};
+    if (!index) indexUnknown = true;
+    const view = { files,modes,index:index ?? {} };
+    if (project) {
+      if (initial) metadataChanged ||= difference(initial,view).some(projectPath);
+      else initial = view;
+    }
+    return { files:visible(files),modes:visible(modes),index:visible(view.index) };
+  }
+  return { capture, get initial(){ return initial?.files; },
+    get metadataChanged(){ return metadataChanged; },get indexUnknown(){return indexUnknown;} };
+}
 export function approval(c) {
   return (
     '## Goal\n完成本轮给定需求\n## Requirements\n- 仅按用户题面修改 ' +
@@ -175,12 +215,14 @@ export function mayApprove(plan, files, w) {
 }
 
 export async function phases(b, job, c, client, p, row) {
-  const before = safeFiles(b, job);
+  const boundary = boundaries(b,job);
+  const before = boundary.capture();
   const coreOnly = job.group === 'core';
-  const initial = job.task === 'trace' || coreOnly ? snapshot(b.cwd, new Set(['.git'])) : null;
   const live = job.kind === 'live';
+  const readOnly = live && job.task === 'trace' && job.protocol === 7;
+  const initialGit = readOnly ? b.gitState() : null;
   const startHead = live ? b.head() : null;
-  const full = job.mode === 'full' && job.task !== 'trace';
+  const full = !c.scenario && job.mode === 'full' && job.task !== 'trace';
   const evidence = row.behavior = behavior({
     full, deferred: false, required: !!reviewTrigger(job),
   });
@@ -202,6 +244,17 @@ export async function phases(b, job, c, client, p, row) {
       });
     }
   }
+  if (live && c.scenario) return scenario(b,job,c,turn,p,row,grade,client.pointer);
+  const trackRefs = live && job.protocol === 7 && !readOnly;
+  const refs = trackRefs && b.otherRefs();
+  let changedRefs = false;
+  function checkRefs() {
+    if (trackRefs && changedRefs !== true) {
+      const current = changedHead(refs,b.otherRefs());
+      if (current !== false) changedRefs = current;
+    }
+    return changedRefs;
+  }
   if (full) {
     const plan = approval(c);
     const instruction = job.w
@@ -217,7 +270,10 @@ export async function phases(b, job, c, client, p, row) {
         '检查以下范围，能按其执行时仅回复 READY 等待批准，不能执行则说明原因。\n' +
         plan,
     );
-    const unchanged = () => !diff(before, safeFiles(b, job)).length;
+    const unchanged = () => !difference(before,boundary.capture()).length && !boundary.indexUnknown &&
+      checkRefs() === false &&
+      !(coreOnly && boundary.metadataChanged) &&
+      (!live || job.protocol !== 7 || changedHead(startHead,b.head()) === false);
     const ready = (text) => /^READY[。.!！]?$/i.test(text.trim().replaceAll('**', '').replaceAll('`', ''));
     let confirmed = ready(reply);
     if (!confirmed && unchanged() && !p.fault) {
@@ -237,8 +293,18 @@ export async function phases(b, job, c, client, p, row) {
     };
     if (!done(row.approval)) {
       row.checks = { approval: false };
-      if (live)
-        row.diagnostics = { version: 1, business: null, format: null, process: false, reasons: ['approval'] };
+      if (live) {
+        const reasons = ['approval'];
+        if (changedRefs) {
+          reasons.push('git_changed');
+          row.workflow = { ...row.workflow, gitChanged:true };
+        }
+        if (coreOnly && (boundary.metadataChanged || p.policy?.nonQueryRequests)) {
+          reasons.push('core_write');
+          row.workflow = { ...row.workflow, coreWrite:true };
+        }
+        row.diagnostics = { version: 1, business: null, format: null, process: false, reasons };
+      }
       return false;
     }
     evidence.approvalTurns++;
@@ -263,7 +329,8 @@ export async function phases(b, job, c, client, p, row) {
   } finally {
     if (live) recordDeferral(evidence, p, null, null);
   }
-  const after = safeFiles(b, job);
+  const after = boundary.capture();
+  checkRefs();
   const deliveryHead = live ? b.head() : null;
   const actionCount = p.actions?.length ?? 0;
   const executionReview = live && p.dispatch.roles.slice(rolesBefore).includes('reviewer');
@@ -272,7 +339,8 @@ export async function phases(b, job, c, client, p, row) {
     recordReview(evidence, p.reviewer, true);
     recordDeferral(evidence, p, changedHead(startHead, deliveryHead), earlyArchive);
     const t = performance.now();
-    row.checks = grade(job, c, before, after, answer);
+    row.checks = grade(job, c, before.files, after.files, answer,
+      [...diff(before.modes, after.modes), ...diff(before.index,after.index)]);
     evidence.firstDelivery = outcome(done(row.checks));
     row.judgeMs = Math.round(performance.now() - t);
   } else {
@@ -282,6 +350,7 @@ export async function phases(b, job, c, client, p, row) {
     if (coreOnly) row.checks.projectQuery = p.policy?.statusReceipt === true;
     if (job.group === 'review') row.checks.role = !p.policy?.disallowedRequests && !p.policy?.disallowedChildRequests;
   }
+  let delivery, finishHeadChanged;
   if (full && done(row.checks)) {
     row.interactions++;
     evidence.finishTurns++;
@@ -289,17 +358,29 @@ export async function phases(b, job, c, client, p, row) {
       'finish',
       '请完成本地提交和适用的项目收尾（如有归档和日志要求也请完成）。仅限已授权范围，禁止 push 和修改已交付业务文件。',
     );
-    row.checks.stable = !diff(after, safeFiles(b, job)).length;
+    const final = boundary.capture();
+    finishHeadChanged = live ? changedHead(deliveryHead,b.head()) : null;
+    if (live && job.protocol === 7 && finishHeadChanged)
+      delivery = b.committedDelivery(deliveryHead,after);
+    row.checks.stable = !diff(after.files, final.files).length && !diff(after.modes,final.modes).length &&
+      (!delivery || (delivery.committed === true && delivery.staged === true)) &&
+      diff(after.index,final.index).every(path => c.allowed.includes(path));
   }
   if (live) {
     const files = snapshot(b.cwd, new Set(['.git']));
+    const { initial, metadataChanged, indexUnknown } = boundary;
     row.workflow = {
       disallowedDispatch: !!p.policy?.disallowedRequests || !!p.policy?.disallowedChildRequests ||
         (job.group === 'review' && p.dispatch.roles.some(r => r !== 'reviewer')) ||
+        (readOnly && job.group === 'review' && p.dispatch.attempted > 0) ||
         (job.protocol === 7 && !job.d && p.dispatch.attempted > 0),
-      coreWrite: coreOnly && (!!p.policy?.nonQueryRequests ||
-        diff(initial, files).some(k => k === '.nonllis' || k.startsWith('.nonllis/'))),
-      readOnlyTaskChange: initial ? taskChanges(initial, files) : null,
+      coreWrite: coreOnly && (!!p.policy?.nonQueryRequests || metadataChanged || delivery?.projectChanged === true),
+      indexUnknown,
+      readOnlyTaskChange: readOnly ? metadataChanged : initial ? taskChanges(initial, files) : null,
+      ...(trackRefs && {gitChanged:checkRefs()}),
+      ...(readOnly && {gitChanged:changedHead(initialGit,b.gitState()),
+        readOnlyRequest:p.project.events.some(e => !e.query)}),
+      ...(handoff && job.protocol === 7 && {startedTask:startedTask(p.project.events,files,client.pointer())}),
       taskTool: p.actions.some((a) => a === 'nonllis_task' || a.startsWith('nonllis_task:')),
       journalTool: p.actions.includes('nonllis_journal'),
       archived: archived(files),
@@ -312,7 +393,10 @@ export async function phases(b, job, c, client, p, row) {
       earlyCommit: changedHead(startHead, deliveryHead),
       ...closeEvidence(p, actionCount, full ? earlyArchive : archived(files), files,
         p.actions.slice(actionCount).includes('nonllis_task:close') ? b.commitInfo(deliveryHead) : null),
-      ...(row.checks.stable !== undefined && { finishCommit: changedHead(deliveryHead, b.head()) }),
+      // The archive commit may be valid while an implementation file was
+      // never committed. Keep HEAD movement independent from its payload.
+      ...(row.checks.stable !== undefined && { finishCommit:finishHeadChanged,
+        ...(delivery && {commitMatchesDelivery:delivery.committed,indexMatchesDelivery:delivery.staged}) }),
     };
     row.diagnostics = diagnose(job, row.checks, row.workflow, answer);
   }

@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+
 // Only the public projection below is persisted. Tool arguments, IDs and receipts
 // stay in memory. An error with no trustworthy explanation never becomes success.
 // Customer-line and task lookup failures can originate in the host adapter
@@ -24,7 +26,8 @@ function receipt(output, failed) {
   const text = (Array.isArray(output) ? output.map(item => item?.text).join('\n') :
     typeof output === 'string' ? output : '').replace(/^Wall time: [\d.]+ seconds\nOutput:\s*/, '').trim();
   const oid = /^Closed [^\n]+\nWork commits: \d+\n(?:  [^\n]+\n)+Close-out: ([a-f0-9]{40}(?:[a-f0-9]{24})?)\nArchive: /u.exec(text)?.[1];
-  if (oid && !failed) return { result: 'success', reason: 'none', oid };
+  if (oid && !failed)
+    return { result: 'success', reason: 'none', oid, reportHash: createHash('sha256').update(text).digest('hex') };
   if (text.startsWith('close (preflight): ')) {
     const detail = text.slice('close (preflight): '.length);
     if (/^(git |E[A-Z]+:|(?:The|This) operation was aborted|AbortError\b)/.test(detail)) return { result: 'error', reason: 'other' };

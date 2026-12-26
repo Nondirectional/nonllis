@@ -1,36 +1,7 @@
 import { getCase } from './cases.mjs';
+import { scanRoots } from './answers.mjs';
 
 const expected = JSON.parse(/^```json[ \t]*\r?\n([\s\S]*?)\r?\n```$/.exec(getCase('trace').answer)[1]);
-
-function scanRoots(text) {
-  const roots = [];
-  const stack = [];
-  let quote = false;
-  let escape = false;
-  for (let pos = 0; pos < text.length; pos++) {
-    const ch = text[pos];
-    if (quote) {
-      if (escape) escape = false;
-      else if (ch === '\\') escape = true;
-      else if (ch === '"') quote = false;
-      continue;
-    }
-    if (ch === '"') {
-      if (stack.length) quote = true;
-      continue;
-    }
-    if (ch === '{' || ch === '[') {
-      if (stack.length === 0) roots.push({ start: pos, kind: ch });
-      stack.push(ch);
-    } else if (ch === '}' || ch === ']') {
-      if (!stack.length) return null;
-      const open = stack.pop();
-      if ((open === '{' && ch !== '}') || (open === '[' && ch !== ']')) return null;
-      if (stack.length === 0) roots[roots.length - 1].end = pos + 1;
-    }
-  }
-  return stack.length === 0 && !quote ? roots : null;
-}
 
 function diagnoseFields(value) {
   const reasons = [];

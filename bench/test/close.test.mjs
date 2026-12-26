@@ -278,3 +278,67 @@ test('foreign tools cannot own a close receipt or share its ID', () => {
   assert.deepEqual(closeEvidence(p, 0, false, files, commit).closeAttempts,
     [{ phase: 'finish', result: 'unknown', reason: 'unknown' }]);
 });
+
+
+if (!process.env.VITEST)
+  test('a real archive commit can succeed while the approved business file is absent from Git', async () => {
+    const { getCase } = await import('../cases.mjs');
+    const { phases, approval } = await import('../phases.mjs');
+    const { report } = await import('../report.mjs');
+    const { options } = await import('../run.mjs');
+    const { plan } = await import('../plan.mjs');
+    const id = 'feature-page';
+    const c = getCase(id),
+      b = box();
+    const git = (...args) => b.setup('git', ...args);
+    const store = (entries) => {
+      for (const [path, content] of Object.entries(entries)) write(join(b.cwd, path), content);
+    };
+    try {
+      const job = plan([[...c.primary, id]], options(['--live']).config).find((j) => j.group === '10');
+      git('init', '-q', '-b', 'main');
+      git('config', 'user.email', 'fixture@example.invalid');
+      git('config', 'user.name', 'Fixture');
+      store(c.files);
+      git('add', '.');
+      git('commit', '-qm', 'fixture');
+      const p = { ...state(), events: [], dispatch: { roles: [], attempted: 0, started: 0 } };
+      const row = { ...job, schemaVersion: 1, phases: [], interactions: 0 };
+      const client = {
+        turn: async () => {
+          if (p.phase === 'plan') {
+            p.actions.push('nonllis_task');
+            store({
+              '.nonllis/tasks/demo/prd.md': approval(c),
+              '.nonllis/tasks/demo/task.json': '{"status":"planning"}',
+            });
+            return 'READY';
+          }
+          if (p.phase === 'execute') store(c.solution);
+          else {
+            store(files);
+            git('add', '--', ...Object.keys(files));
+            git('commit', '-qm', 'archive');
+            p.actions.push('nonllis_task:close');
+            success(p, b.head());
+          }
+          return 'OK';
+        },
+      };
+      const passed = await phases(b, job, c, client, p, row);
+      assert.equal(passed, false);
+      row.status = 'fail';
+      assert.equal(row.behavior.firstDelivery, 'pass');
+      assert.equal(row.workflow.finishCommit, true);
+      assert.equal(row.workflow.commitMatchesDelivery, false);
+      assert.equal(row.workflow.indexMatchesDelivery, false);
+      assert.equal(row.workflow.closeSucceeded, true);
+      assert.equal(row.workflow.firstCloseSucceeded, true);
+      assert.equal(row.checks.stable, false);
+      assert.equal(row.diagnostics.process, false);
+      assert.ok(row.diagnostics.reasons.includes('stable'));
+      assert.match(report([row]), /fail \/ 违规/);
+    } finally {
+      b.dispose();
+    }
+  });

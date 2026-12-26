@@ -1,6 +1,7 @@
 import { cpSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
+import { createHash } from 'node:crypto';
 import { pi, root, write } from './box.mjs';
 import { codexDispatch } from '../codex/guidance.ts';
 import { roleNames } from '../delegate/models.mjs';
@@ -65,7 +66,7 @@ stream_max_retries = 0
     msg,
   ];
 }
-function piArgs(box, { model, w, d, effort = 'low' }) {
+export function piArgs(box, { model, w, d, effort = 'low' }) {
   const dir = box.env.PI_CODING_AGENT_DIR;
   write(
     join(dir, 'models.json'),
@@ -134,11 +135,12 @@ export function prepare(box, job, files, task) {
     if (coreOnly) write(workflowMarkerPath(dir), workflowMarker);
     if (job.group === 'review') write(reviewMarkerPath(dir), reviewMarker);
     if (job.w && task) {
-      const dir = join(cwd, '.nonllis/tasks', task.name);
+      const dir = join(cwd, '.nonllis/tasks', ...(task.line ? ['lines',task.line] : []), task.name);
       write(
         join(dir, 'task.json'),
         json({
           name: task.name,
+          ...(task.line && {line:task.line}),
           title: job.task,
           status: 'in_progress',
           created_at: '2026-01-01',
@@ -151,6 +153,13 @@ export function prepare(box, job, files, task) {
         }),
       );
       write(join(dir, 'prd.md'), task.prd);
+      if (task.line) {
+        // A legacy pointer predates the line field. The directory still
+        // owns the task after the checkout loses its manifest.
+        write(join(cwd,'.nonllis/RUNTIME/sessions/legacy.json'),json({
+          task:task.name,checkout:'.',branch:'main',updated_at:'2026-01-01T00:00:00Z',
+        }));
+      }
     }
   }
   git('add', '.');
@@ -161,7 +170,16 @@ export function prepare(box, job, files, task) {
 
 // A Pi RPC session persists across approval turns. Codex resumes its own thread.
 export function session(box, host, args, signal, debug = false, onTool) {
-  let child, thread, finished;
+  let child, thread, finished, piId;
+  // Match the session that actually ran the tool. Never export either the
+  // thread ID or the derived file name with the result.
+  function pointer() {
+    if (host === 'codex' && typeof thread === 'string' && thread.trim())
+      return '.nonllis/RUNTIME/sessions/cx-' + createHash('sha256').update(thread).digest('hex') + '.json';
+    if (host === 'pi' && typeof piId === 'string' && /^[a-z0-9_-]{1,80}$/i.test(piId))
+      return '.nonllis/RUNTIME/sessions/' + piId + '.json';
+    return null;
+  }
   function stop() {
     if (child?.pid) {
       try {
@@ -173,6 +191,7 @@ export function session(box, host, args, signal, debug = false, onTool) {
   function start(msg) {
     child = box.launch(host, args(msg, thread));
     child.stdin.on('error', () => {});
+    if (host === 'pi') child.stdin.write(json({ type:'get_state', id:'bench-session' }) + '\n');
     child.stderr.on('data', (b) => {
       if (debug) console.error('host stderr bytes', b.length);
     });
@@ -195,6 +214,8 @@ export function session(box, host, args, signal, debug = false, onTool) {
       if (debug && ['thread.started', 'turn.failed', 'agent_settled', 'message_end'].includes(e.type))
         console.error(e.type);
       if (host === 'pi') onTool?.(e);
+      if (host === 'pi' && e.type === 'response' && e.command === 'get_state' && e.id === 'bench-session')
+        piId = e.data?.sessionId;
       if (e.type === 'thread.started') thread = e.thread_id;
       if (e.type === 'item.completed' && e.item.type === 'agent_message') answer = e.item.text;
       if (e.type === 'turn.failed') failed = true;
@@ -222,5 +243,5 @@ export function session(box, host, args, signal, debug = false, onTool) {
       else child.stdin.end();
     });
   }
-  return { turn, stop };
+  return { turn, stop, pointer };
 }

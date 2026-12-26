@@ -1,4 +1,12 @@
 import { createHash } from 'node:crypto';
+import { materialize } from './case-kit.mjs';
+import { firstWave } from './cases-workflow.mjs';
+import { codeCases } from './cases-code.mjs';
+import { refactorCases } from './cases-refactor.mjs';
+import { analysisCases } from './cases-analysis.mjs';
+import { resumeCases } from './cases-resume.mjs';
+import { reservedCases } from './cases-reserved.mjs';
+import { applicable } from './groups.mjs';
 
 function sha256(text) {
   return createHash('sha256').update(text, 'utf8').digest('hex');
@@ -579,10 +587,20 @@ function normalizePath(path) {
   return path.replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+$/, '');
 }
 
+const original = { fix:['codex','execute'], trace:['pi','execute'], feature:['pi','full'] };
+const scenarios = { ...firstWave, ...codeCases, ...refactorCases, ...analysisCases, ...resumeCases,
+  ...Object.fromEntries(Object.entries(reservedCases).map(([id,c]) => [id,{...c,reserved:true}])) };
+// The previous Pi session leaves real state in a Codex handoff fixture.
+export function hostDependencies(host, task) {
+  return scenarios[task]?.seed === 'handoff' ? [host, 'pi'] : [host];
+}
 export function getCase(task) {
+  if (Object.hasOwn(scenarios,task)) return materialize(scenarios[task]);
   if (!Object.hasOwn(CASES, task)) throw new RangeError('未知题目: ' + String(task));
   const item = CASES[task];
   return {
+    category:task, version:1, primary:[...original[task]],
+    negative:task === 'trace' ? { answer:'{}' } : { solution:{} },
     prompt: item.prompt,
     files: { ...item.files },
     allowed: [...item.allowed],
@@ -591,6 +609,18 @@ export function getCase(task) {
     hidden: item.hidden,
     judgeAnswer: item.judgeAnswer,
   };
+}
+
+// Listing never exposes prompts, checks or solutions. The CLI selects
+// development cases by default, including for an unqualified pilot.
+export function catalogue(includeReserved = false) {
+  return [...Object.keys(original), ...Object.keys(scenarios)].filter(id =>
+    includeReserved || !scenarios[id]?.reserved).map(id => {
+    const c = original[id] ? { category:id, primary:original[id] } : scenarios[id];
+    const [host,mode] = c.primary;
+    return { id,category:c.category,host,mode,reserved:!!c.reserved,groups:applicable(c),
+      wave:c.reserved ? 3 : original[id] || Object.hasOwn(firstWave,id) ? 1 : 2 };
+  });
 }
 
 export function checkScope(task, changedPaths) {

@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { root, pi } from './box.mjs';
-import { getCase } from './cases.mjs';
+import { catalogue, getCase, hostDependencies } from './cases.mjs';
 import { behaviorVersion } from './behavior.mjs';
 import { applicable, arm } from './groups.mjs';
 
@@ -18,18 +18,63 @@ export const pilot = [
   ['pi', 'full', 'feature'],
 ];
 export const matrix = ['codex', 'pi'].flatMap((h) => ['execute', 'full'].map((m) => [h, m, 'fix']));
+
+const quick = [...pilot.map((b) => b[2]), 'flow-choice', 'review-boundary'];
+const anchors = [...quick, 'refactor-clock', 'plan-ambiguity', 'resume-handoff'];
+// Select explicitly by rotation number. A date change must not change a
+// partially completed manifest or the baseline on a second machine.
+export function preset(options) {
+  const selected = ['quick', 'daily', 'full', 'focus'].filter(k => options[k] !== undefined);
+  if (options.rotation !== undefined && !options.daily) throw Error('Rotation requires --daily');
+  if (!selected.length) return null;
+  if (selected.length !== 1 ||
+      ['matrix','pilot','block','host','mode','rounds'].some(k => options[k] !== undefined))
+    throw Error('Conflicting presets');
+  const [kind] = selected;
+  const cases = catalogue(kind === 'full');
+  const byId = new Map(cases.map(c => [c.id,c]));
+  let ids;
+  if (kind === 'quick') ids = quick;
+  if (kind === 'daily') {
+    const value = options.rotation ?? '0';
+    if (!/^\d+$/.test(value) || !Number.isSafeInteger(Number(value))) throw Error('Invalid rotation');
+    const pool = cases.map(c => c.id).filter(id => !anchors.includes(id));
+    const count = 20 - anchors.length;
+    const start = (Number(value) % pool.length) * count;
+    ids = [...anchors, ...Array.from({length:count}, (_,i) => pool[(start+i)%pool.length])];
+  }
+  if (kind === 'full') ids = cases.map(c => c.id);
+  if (kind === 'focus') ids = options.focus.split(',');
+  if (!ids.length || new Set(ids).size !== ids.length || ids.some(id => !byId.has(id)))
+    throw Error('Unknown or duplicate scenario');
+  const blocks = ids.map(id => {
+    const { host, mode } = byId.get(id);
+    return [host,mode,id];
+  });
+  return { blocks, rounds:kind === 'quick' ? 1 : kind === 'full' ? 5 : 3 };
+}
+
+// Hash scoring, instructions and evidence collection independently of the
+// subject's build. Changing a shared helper must invalidate an old pairing
+// even when a fixture or its thin judgeAnswer wrapper has not changed.
+const scorer = digest(['answers','behavior','box','case-kit','cases','close-observer','groups',
+  'hosts','meter','phases','plan','project-observer','provider','recovery','review-observer',
+  'run','scenario','seed-recovery','trace'].map(name =>
+    readFileSync(new URL('./' + name + '.mjs', import.meta.url),'utf8')));
 // JSON omits functions. Freeze the actual answer grader as well as the file fixtures
 // and hidden scripts, while allowing framework revisions and repeat counts to vary.
 export function comparisonHash(config, judgeAnswer) {
   return digest({
     ...config,
     rounds: undefined,
-    hosts: { node: config.hosts?.node, [config.host]: config.hosts?.[config.host] },
+    hosts: Object.fromEntries(['node', ...hostDependencies(config.host, config.task)]
+      .map(name => [name, config.hosts?.[name]])),
     judge: judgeAnswer.toString(),
     // Exclude the early v5 collector that lacked replay and output-order guards.
     closeCollector: 2,
     usageCollector: 2,
     behaviorVersion,
+    scorer,
     protocol,
   }).slice(0, 16);
 }
@@ -94,15 +139,19 @@ export function plan(blocks, options) {
   }
   const out = [];
   const seen = new Set();
+  const cases = new Map(catalogue(true).map(item => [item.id,item]));
   for (const block of blocks) {
     if (!Array.isArray(block) || block.length !== 3) throw Error('Invalid block');
     const [host, mode, task] = block;
     if (
       !['codex', 'pi'].includes(host) ||
       !['execute', 'full'].includes(mode) ||
-      !pilot.some((b) => b[2] === task)
+      !cases.has(task) || (!pilot.some(b => b[2] === task) &&
+        (cases.get(task).mode !== mode || cases.get(task).host !== host))
     )
       throw Error('Invalid block');
+    if (safe.hosts && hostDependencies(host, task).some(name => !safe.hosts[name]?.trim()))
+      throw Error('Missing host version');
     const key = block.join('/');
     if (seen.has(key)) throw Error('Duplicate benchmark block');
     seen.add(key);

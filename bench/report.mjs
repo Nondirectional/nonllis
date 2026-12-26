@@ -14,6 +14,7 @@ const LAYER_KEYS = ['host', 'mode', 'task', 'configHash', 'revision', 'buildHash
 const DIAGNOSTIC_VERSION = 1;
 const REASON_CODES = new Set([
   'dispatch_policy', 'core_write',
+  'project_request', 'review_mismatch', 'answer', 'initialAnswer', 'git_changed',
   'format', 'invalid_json', 'ambiguous', 'entry', 'chain', 'signatureFunction',
   'cause.file', 'cause.symbol', 'cause.detail', 'scope', 'regression', 'hidden',
   'stable', 'approval', 'task_changed', 'early_finish', 'archive_missing',

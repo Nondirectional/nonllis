@@ -30,6 +30,31 @@ node bench/run.mjs --offline --matrix
 
 离线模式让真实宿主连接模拟服务，验证实际工具、工作流状态、角色和模型。完整派发组用脚本启动 researcher，review 仅在预设必审场景启动 reviewer，Core 实际请求状态并检查回执。该模式没有测量模型答题效果。矩阵默认用 fix 题验证两个宿主、两种模式和六种配置，共 24 项。可用 `--block feature` 更换题目。
 
+### 题库与外部验收
+
+每轮共 43 道题、233 个适用组合。定位 5、修复 6、功能 6、重构 4、需求分析 4、工作流 8、恢复 5、评审 5。各类各保留 1 道，冻结摘要在 `test/reserve-lock.json`。默认目录和单题入口只选 35 道开发题。原三题沿用矩阵，其他题固定宿主和模式。下列命令只做本地验证与预览。
+
+```sh
+node --test bench/test/library.test.mjs bench/test/project.test.mjs bench/test/recovery-scenario.test.mjs
+node bench/scenario-probe.mjs
+node bench/run.mjs --live --block flow-choice --dry-run
+node bench/run.mjs --offline --block resume-handoff
+node bench/run.mjs --live --quick --dry-run
+node bench/run.mjs --live --daily --rotation 1 --dry-run
+node bench/run.mjs --live --focus resume-handoff,flow-defer --dry-run
+node bench/run.mjs --live --full --dry-run
+```
+
+快速档固定 5 题 × 1 轮。日常档 20 题 × 3 轮，固定每类 1 题，另 12 题按 `--rotation` 轮换。编号从 0 开始，默认为 0，连续三个编号覆盖 35 道开发题。换编号时使用新目录。专项复核 `--focus` 接收逗号分隔的开发题 ID，各测 3 轮。完整档 43 题 × 5 轮，合计 1,165 次尝试，只有此档使用保留题。四档互斥，固定各题的宿主和模式，不再叠加单题、矩阵、试跑或轮次覆盖。无显式预设时沿用三题试跑。
+
+独立评审失效两题只测 D/E，需接续或检查项目状态的四题只测 C/D/E。中断恢复使用自检收尾的固定原请求，仅适用 C。其余各题六组全测。离线模式验证工具和隔离，`scenario-probe` 用脚本驱动真实宿主验证回执与判分。二者都不调用推理服务。
+
+- 业务代码只导出题面内的文件到全新沙箱，分别跑公开回归和隐藏检查。隐藏脚本必须跑到末尾。规划、首次交付与收尾分别核对文本、目录、权限和暂存区。收尾新增提交时还对照已验收的业务文件、提交树和暂存区，空提交、删除源码或仅提交部分内容都会影响交付稳定性。正常工作流可按题面维护项目元数据，Core 改动这些信息单独判流程违规。原题严格交付与流程诊断分开。已批准的执行题要看到指定任务的接续回执和指针，单查状态无法证明已接续。
+- 新增的结构化答题按唯一顶层对象核对字段。格式要求另判，重复键、多答案或无法辨识时保留未知。新流程场景的严格通过还需要满足操作约束。项目工具请求、可验证的回执和最终变化分别记录。只读边界比较文件、目录与权限、项目元数据、HEAD、分支、引用和暂存区。快照不证明期间从未改后还原。
+- `workflow.finishCommit` 延续收尾时 HEAD 是否变化的口径。另用 `commitMatchesDelivery` 和 `indexMatchesDelivery` 核对业务文件。归档成功但漏交源码时，保留收尾成功与首次交付证据，最终稳定性和流程均失败。
+- 评审题对主回答核对预置缺陷及定位，干净样本单列误报。启用派发时另验一次独立 reviewer 的结论与主回答是否一致。正确指出缺陷的 FAIL 不进入实施首审通过率。
+- 恢复场景分别模拟过期摘要和旧客户线指针，使用真实 Pi 的脚本化接续为 Codex 留下指针，在新夹具中让真实收尾停在 Git 提交阶段。恢复要对上回执、唯一提交、归档、日志和索引。这道题仅执行收尾，首次交付为不适用，成功、失败与超时都不进首次交付分母。未触发真实上下文压缩，未模拟断电。
+
 ### 三种派发模式的离线对照
 
 构建后运行 `node bench/review-modes.mjs`。Pi 和 Codex 各跑 `off`、`review`、`on` 三种模式。每类用例在三种模式下使用相同题面和仓库内容。小改只改文案，不建任务或提交。显式 trivial 也只改文案，须走正式提交和收尾。普通低风险任务加同目录回归测试，普通高风险任务只运行断言，大型任务即使补了测试也须按档位检查。

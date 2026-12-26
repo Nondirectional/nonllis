@@ -10,6 +10,7 @@ import { cumulativeUsage, observeBackend } from './meter.mjs';
 import { agentName, freshReviewer, piRole, reviewObserver, reviewerText } from './review-observer.mjs';
 import { exposure, isolatedChild, matchesGroup, queryOnly } from './groups.mjs';
 import { offlineRole } from './phases.mjs';
+import { projectObserver } from './project-observer.mjs';
 
 const signature = roleNames.map((role) => [
   role,
@@ -231,6 +232,7 @@ export function observeActions(state, calls) {
     ids.add(id);
   }
   state.reviewer?.emitted(state.phase, ordered, ambiguous);
+  state.project?.emitted(state.phase, ordered, ambiguous);
   for (const { id, name, args, itemId, namespace } of ordered) {
     const agent = agentName(name, namespace);
     if (agent === 'spawn_agent' || agent === 'acp_delegate') {
@@ -324,11 +326,13 @@ export async function provider(socket, job, signal, revision) {
   state.pendingClose = new Map();
   state.closeAttempts = [];
   state.reviewer = reviewObserver(job.host, revision);
+  state.project = projectObserver(job.host,revision);
   const observeDispatch = piRuns(dispatch);
   state.onTool = event => {
     observeDispatch(event);
     observePiClose(state, event);
     state.reviewer.observePi(event);
+    state.project.pi(event);
   };
   const abort = new AbortController();
   const active = AbortSignal.any([signal, abort.signal]);
@@ -359,6 +363,7 @@ export async function provider(socket, job, signal, revision) {
       }
       if (!child) observeCloseResults(state, body.messages ?? body.input);
       if (!child && api === 'responses') state.reviewer.observeCodex(body.input);
+      if (!child && api === 'responses') state.project.codex(body.input);
       if (job.debug) console.error(job.host, job.group, { ...obs, effort: obs.effort ?? 'invalid-effort' });
       if (!state.observed) state.observed = obs;
       // Native Codex threads can inherit an enabled MCP namespace. Pi child
@@ -421,6 +426,7 @@ export async function provider(socket, job, signal, revision) {
       const calls = new Map();
       const raw = await collectStream(source, job, event, state, calls);
       if (!child) observeActions(state, calls);
+      else state.project.emitted(event.phase, calls.values(), new Set(), true);
       state.progress?.();
       if (job.debug) console.error('tool count', calls.size);
       res.writeHead(200, { 'content-type': 'text/event-stream' });
