@@ -7,8 +7,8 @@
 ## Current Status
 
 <!-- @@@auto:current-status -->
-- **Active File**: `journal-1.md`
-- **Total Sessions**: 53
+- **Active File**: `journal-2.md`
+- **Total Sessions**: 54
 - **Last Active**: 2026-12-26
 <!-- @@@/auto:current-status -->
 
@@ -19,7 +19,8 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-1.md` | ~1989 | Active |
+| `journal-2.md` | ~24 | Active |
+| `journal-1.md` | ~1989 | Archived |
 <!-- @@@/auto:active-documents -->
 
 ---
@@ -29,6 +30,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 54 | 2026-12-26 | 发布 nonllis 0.4.0 到 npm | `9da693329b1b39a98e08aa6bcb45584d92bd4196` | `main` |
 | 53 | 2026-12-26 | 为 nonllis 添加 omp 原生宿主支持 | `6bdb8c6d555a1fee690c50d153f707c4d4074145` | `main` |
 | 52 | 2026-12-26 | 验证 omp 宿主契约与最低支持版本 | `14c1e212d1ffe608cfe09f40445848b9db510601`, `9ae6a2adab5f48367037a7de3ebce8c98d3097d4` | `main` |
 | 51 | 2026-12-26 | 扩展 omp 五角色派发与模型偏好 | `9c163e01b2eb1f324977cec7a8ead62008bf8b19` | `main` |
