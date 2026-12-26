@@ -40,3 +40,20 @@
 - 记录　多轮反例补齐原生档位、辅助工具、子角色及命名空间隔离。复验后两次独立评审通过。
 - 记录　原始版本中已有 omp profile 干扰，改用隔离 HOME 验证，未改动用户安装。
 - 待办　P0.2 增强批次、成本与中断恢复。真实推理留到 P0.3。
+
+
+## Session 56: P0.2 分批执行、用量核对与中断续跑
+<!-- nonllis:session 56 -->
+
+- **Date**: 2026-12-26 · **Task**: 12-26-bench-batch-budget · **Branch**: `main`
+- 摘要　P0.2 支持分批、并发单写与断点续跑，按尝试记录已知消耗、估算和缺项。
+- 提交　`3a56317b05f44504e4fa5e4eaeca9c9ee1dec79b` feat(bench): 支持分批并发、崩溃恢复和部分用量对账
+- 验证　npm run typecheck、隔离 HOME 和 CODEX_HOME 的 npm test 1098/1098 通过
+- 验证　node --test bench/test/*.test.mjs 162/162 通过，24 份协议 3–5 报告复算通过
+- 验证　node bench/run.mjs --offline --matrix 16/16 通过。--parallel 4 分批新增 3、13、0 项，52 个请求和 1300 个模拟 Token 对账通过
+- 验证　SIGKILL 实际四并发恢复、同目录拒绝双写和 --limit 1 限额断言通过，git diff --check 通过
+- 复核　independent review (acp_reviewer /root/review_p02_final): 独立复审核对清单与恢复、计量、断流、错误重试、规范和兼容报告，验收通过。
+- 记录　dispatch: worker=0 reviewer=8，按 review 模式执行，实施至验收约 24 分钟。
+- 记录　重现重复抢写及串入外来断点，加入目录锁和待写终态。多轮复验补齐分包、总量、畸形事件和旧记录反例。
+- 记录　没有可靠序号时依照达顺序取最终有效累计值，不能区分迟到的旧包与合法更正。
+- 待办　P0.3 按计划跑三题真实网关试验。

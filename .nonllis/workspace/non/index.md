@@ -8,7 +8,7 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-2.md`
-- **Total Sessions**: 55
+- **Total Sessions**: 56
 - **Last Active**: 2026-12-26
 <!-- @@@/auto:current-status -->
 
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-2.md` | ~42 | Active |
+| `journal-2.md` | ~59 | Active |
 | `journal-1.md` | ~1989 | Archived |
 <!-- @@@/auto:active-documents -->
 
@@ -30,6 +30,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 56 | 2026-12-26 | P0.2 分批执行、用量核对与中断续跑 | `3a56317b05f44504e4fa5e4eaeca9c9ee1dec79b` | `main` |
 | 55 | 2026-12-26 | P0.1 统一使用 light-models 并预览评测清单 | `9ea09754bc27f894b23a0081f13d8cb7311314d9` | `main` |
 | 54 | 2026-12-26 | 发布 nonllis 0.4.0 到 npm | `9da693329b1b39a98e08aa6bcb45584d92bd4196` | `main` |
 | 53 | 2026-12-26 | 为 nonllis 添加 omp 原生宿主支持 | `6bdb8c6d555a1fee690c50d153f707c4d4074145` | `main` |
