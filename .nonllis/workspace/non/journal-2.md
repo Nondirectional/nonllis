@@ -22,3 +22,21 @@
 - 记录　已核对 npm 身份和读写权限，经用户浏览器验证后仅发布一次。注册表接受后短暂返回 404，等待标签生效与缓存过期后通过标准地址复验成功。
 - 记录　dist.integrity 为 sha512-pkyiIZfDQlIu14cCK5jvRcob3zuWk5NLu7cq1vLfAs+KksDmcyK9rcTgUBt/J6gQDdT/+T9b0A1nqEnLDjbBEQ==
 - 记录　dispatch: worker=0 reviewer=1（约 30 秒）。无评审修复项。保留两份包文件原有改动及 .openidea/，未推送、创建 Git 标签或升级本机集成。
+
+
+## Session 55: P0.1 统一使用 light-models 并预览评测清单
+<!-- nonllis:session 55 -->
+
+- **Date**: 2026-12-26 · **Task**: 12-26-bench-model-preview · **Branch**: `main`
+- 摘要　P0.1 将真实主子请求统一到 group/light-models 和 high，增加无推理清单预览、响应标识及协议 6 报告。
+- 提交　`9ea09754bc27f894b23a0081f13d8cb7311314d9` feat(bench): 统一轻量路由并提供无推理清单预览
+- 验证　npm run build 与 npm run typecheck 通过
+- 验证　npm test（隔离 HOME、CODEX_HOME）1071/1071 通过，node --test bench/test/*.test.mjs 138/138 通过
+- 验证　node bench/run.mjs --live --pilot --dry-run 预览 12 次、最多 960 个请求，无推理或写入，检查通过
+- 验证　node bench/run.mjs --offline --matrix 16/16，node bench/review-modes.mjs 30/30，context-probe 与 skill-probe 20、9 项通过
+- 验证　24 份协议 3–5 历史报告复算及 git diff --check 通过
+- 复核　independent review (acp_reviewer /root/review_p01_spec): 独立复审核对主子请求、预览、协议兼容、隐私与费用未知及规范，全部通过。
+- 记录　dispatch: worker=0 reviewer=7，按 review 模式执行，实施至验收约 22 分钟。
+- 记录　多轮反例补齐原生档位、辅助工具、子角色及命名空间隔离。复验后两次独立评审通过。
+- 记录　原始版本中已有 omp profile 干扰，改用隔离 HOME 验证，未改动用户安装。
+- 待办　P0.2 增强批次、成本与中断恢复。真实推理留到 P0.3。

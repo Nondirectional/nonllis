@@ -1,9 +1,9 @@
 {
   "name": "12-26-bench-model-preview",
   "title": "P0.1 统一使用 light-models 并预览评测清单",
-  "status": "in_progress",
+  "status": "completed",
   "created_at": "2026-12-26",
-  "completed_at": null,
+  "completed_at": "2026-12-26",
   "branch": "main",
   "parent": "12-26-evaluation-first-roadmap",
   "notes": "",
