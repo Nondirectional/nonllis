@@ -73,6 +73,15 @@ it.each([
   expect(body).toContain(responsibility);
 });
 
+it("执行者在授权内选反例，交接新旧证据和未测风险", () => {
+  const { body } = parseFrontmatter(readFileSync(join("agents", "worker.md"), "utf8"));
+  expect(body).toMatch(/相同输入.*旧错.*正常/);
+  expect(body).toMatch(/接口.*调用方.*状态.*中断.*重放.*并发/);
+  expect(body).toMatch(/权限.*未验证.*主会话/);
+  expect(body).toMatch(/能发现旧错.*改前.*改后.*未覆盖/);
+  expect(body).toContain("禁止通过删测试、弱化断言");
+});
+
 it("Pi 与 Codex 从同一文件生成相同角色正文，各自保留交付规则", async ({ onTestFinished }) => {
   const { builtinAgentTemplates } = await import("../../extensions/delegate/agents.ts");
   const { spawnSync } = await import("node:child_process");

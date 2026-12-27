@@ -50,6 +50,7 @@ export function recoveryWarning(ws: Workspace): string {
 export function coreNotice({ host, workflow }: Capabilities): string {
   if (workflow === "on") return "";
   const reason = typeof workflow === "object" ? "[nonllis-warning] " + workflow.warning + " 修复设置后重启。" : "";
-  if (host === "omp") return `Workflow: off. ${reason}nonllis 只读，仅可查询状态。保留项目规则和审批评审，冲突时停止改动。检查当前 omp profile 的工作流设置并重启。`;
-  return `Workflow: off. ${reason}nonllis 只读，可用 nonllis_task status 加 name 定位。跳过内置流程，不加载写入章节。保留项目规则与审批评审，冲突或已有任务时停止相关改动，禁止代写。恢复用 nonllis workflow on ${host} 并新开会话。`;
+  const boundary = "即使获准提交，仍禁止代写 .nonllis/ 任务、归档和日志。";
+  if (host === "omp") return `Workflow: off. ${reason}nonllis 只读，仅可查询状态。保留项目规则和审批评审，冲突时停止改动。${boundary}检查当前 omp profile 的工作流设置并重启。`;
+  return `Workflow: off. ${reason}nonllis 只读，可用 nonllis_task status 加 name 定位。跳过内置流程，不加载写入章节。保留项目规则与审批评审，冲突或已有任务时停止相关改动。${boundary}恢复用 nonllis workflow on ${host} 并新开会话。`;
 }

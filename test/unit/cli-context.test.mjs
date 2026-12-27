@@ -131,6 +131,35 @@ it.each(hosts)('%s 九个入口均只读取对应资源，兼容章节与开关�
   }
 });
 
+it.each(hosts)('%s 只在检查和 prepare 兼容入口提供反例选择，保留模式边界', async host => {
+  active('normal');
+  const prefix = join(home, host === 'omp' ? '.omp/agent/nonllis-omp-'
+    : host === 'pi' ? '.pi/agent/nonllis-' : '.codex/nonllis-');
+  for (const solo of [false, true]) {
+    if (solo) save(prefix + 'delegate.disabled', disabledMarker);
+    const view = async entry => {
+      const v = await preview(host, { session, entry });
+      return [...Object.values(v.sections), v.entry?.body].join('\n');
+    };
+    const prepare = await view('before-dev');
+    const check = await view('check');
+    for (const text of [prepare, check]) {
+      expect(text).toContain('按风险选反例');
+      expect(text).toMatch(/修复.*旧错.*接口.*调用方.*状态.*中断.*重放.*并发/);
+    }
+    expect(check).toMatch(/能发现旧错.*改前.*改后.*未验证/);
+    expect(prepare).not.toContain('能发现旧错');
+    expect(await view('update-spec')).not.toContain('按风险选反例');
+    expect(await view(undefined)).not.toContain('按风险选反例');
+  }
+  save(prefix + 'workflow.disabled', workflowMarker);
+  for (const entry of ['before-dev', 'check']) {
+    const off = await preview(host, { session, entry });
+    expect(off.entry).toBeUndefined();
+    expect(Object.values(off.sections).join('')).not.toContain('按风险选反例');
+  }
+});
+
 it('Codex 复用真正的压缩、启动和普通轮次文本，预算不足不谎报兼容章节', async () => {
   active('normal');
   const host = { packageRoot: packageFor(root, 'codex'), dataDir: join(home, 'turns'), env: process.env };
@@ -147,6 +176,29 @@ it('Codex 复用真正的压缩、启动和普通轮次文本，预算不足不�
   expect(result.sections.UserPromptSubmit).toContain('Long snapshot');
   expect(result.sources.map(s => s.kind)).not.toContain('alias');
   expect(result.warnings.join()).toContain('未附带兼容章节');
+});
+
+it.each(hosts)('%s 只读时在无任务、已有任务和收尾时都说明不能代写元数据', async host => {
+  const marker = join(home, host === 'omp' ? '.omp/agent/nonllis-omp-workflow.disabled'
+    : host === 'pi' ? '.pi/agent/nonllis-workflow.disabled' : '.codex/nonllis-workflow.disabled');
+  const notice = /获准提交.*禁止代写.*\.nonllis\/.*任务.*归档.*日志/;
+  expect(Object.values((await preview(host)).sections).join('')).not.toMatch(notice);
+  save(join(dot, 'workflow.local.md'), '保留项目约束');
+  for (const state of [workflowMarker, 'broken']) {
+    save(marker, state);
+    active('normal');
+    const before = tree(dot);
+    for (const opts of [{}, { session }, { entry: 'finish', session }]) {
+      const result = await preview(host, opts);
+      const text = Object.values(result.sections).join('\n');
+      expect(text).toMatch(notice);
+      expect(text).toContain('保留项目约束');
+      expect(text).toContain('Workflow: off.');
+      if (state !== workflowMarker) expect(text).toContain('[nonllis-warning]');
+      expect(result.entry).toBeUndefined();
+    }
+    expect(tree(dot)).toEqual(before);
+  }
 });
 
 it.each(hosts)('%s 关闭或损坏时不展开写入入口，关闭内置流程仍保留项目约束', async host => {

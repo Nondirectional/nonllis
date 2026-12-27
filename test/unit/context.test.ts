@@ -165,7 +165,7 @@ describe("buildStateSection", () => {
       expect(text.length).toBeLessThan(previousLength);
       expect(text).toContain("Next: No active task.");
       expect(text.split(FORMAT_RULE)).toHaveLength(2);
-      expect(text.split("Verify named task and PRD before handoff start")).toHaveLength(2);
+      expect(text.split("接续先核对任务、PRD 和授权。nonllis_task start 的 name 填完整任务目录名。")).toHaveLength(2);
       expect(text.split("call nonllis_task create first")).toHaveLength(2);
       expect(text.split("限单仓单层、至多两文件，不改契约和核心不变量")).toHaveLength(2);
       expect(text.split("For other edits, call nonllis_task create first")).toHaveLength(2);

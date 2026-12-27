@@ -1,0 +1,16 @@
+diff --git a/extensions/nonllis/tasks.ts b/extensions/nonllis/tasks.ts
+index 66c71a0d14c1d9a7f09e729f260467db5effe765..7a821e920d64e6223a5309148e2bf90e76a910c0 100644
+--- a/extensions/nonllis/tasks.ts
++++ b/extensions/nonllis/tasks.ts
+@@ -998 +998 @@ function startNextLine(
+-    return `${next} per ${skillPrefix}nonllis-check prepare. Verify after edits.\n${review}${commit} ${defer}`;
++    return `${next} per ${skillPrefix}nonllis-check prepare. Verify after edits.\n按风险选反例。修复在改前复现旧错，接口查调用方，状态查中断、重试与并发。\n${review}${commit} ${defer}`;
+diff --git a/test/unit/tasks.test.ts b/test/unit/tasks.test.ts
+index c9abb1709c585fdf3aef8fffe65d128921609e2c..1c2b7db3fec93873985a515ea63c62c244f5cd7f 100644
+--- a/test/unit/tasks.test.ts
++++ b/test/unit/tasks.test.ts
+@@ -2600,2 +2600,2 @@ describe("start 的下一步提示服从项目工作流", () => {
+-        expect(text).toContain("nonllis-check prepare");
+-        expect(text).not.toContain("按风险选反例");
++        expect(text.match(/按风险选反例/g)).toHaveLength(1);
++        expect(text).toMatch(/改前.*旧错.*调用方.*中断.*重试.*并发/);

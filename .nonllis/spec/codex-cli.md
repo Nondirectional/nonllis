@@ -24,6 +24,7 @@ max-lines: 100
 
 - 向上找到 `.nonllis/` 就能读取规范、任务和代码位置。Core 无开关。项目外仍可独立派发，受宿主和项目授权约束。
 - `nonllis workflow <on|off|status> [codex|pi|all]` 默认选择两端当前用户。缺省 on，off 使用宿主用户目录的 `nonllis-workflow.disabled`，内容精确为 `nonllis workflow off\n`。先预检两端，写入中途出错回滚本次已写项。损坏或链接只报告修复路径，禁止覆盖和授权写入。
+- 三宿主的 `coreNotice` 在关闭或设置损坏时均要说明业务提交授权不允许代写 `.nonllis/` 的任务、归档和日志。工具拒写无法拦截任意 shell 操作。用 `cli-context.test.mjs` 同时核对这两种提醒和开启时的正常对照，保留项目覆盖。
 - off 时保留项目规则、审批、独立评审和待恢复的 close。启用后新开会话，核对原 PRD 和客户线再显式接续。切换不改变 Delegate 偏好，不重放旧操作。
 - 两端调用时传入最新 `capabilities`。在 init 和切线分支前按只读 schema 放行 `nonllis_task status`、`nonllis_line list/current` 和 `nonllis_worktree status`，其余拒绝。Pi 原生日志和兼容入口同样受限。
 

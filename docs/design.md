@@ -513,7 +513,7 @@ Answer questions and investigate without a task. Verify explicit handoffs first.
 
 [workflow-state:no_task]
 No active task. Answer directly in requested format. On only: delegate even one lookup to `researcher` when it saves total cost.
-Verify named task and PRD before handoff start. 仅无任务、项目允许的明确低风险小改免任务、审批、归档和日志。限单仓单层、至多两文件，不改契约和核心不变量，不触发大改。先读规范，逐行自检并全量验证，提交须另获授权。存疑或超界先停，保留并说明改动，建任务获批再继续。勿拆单。 For other edits, call nonllis_task create first. Use nonllis-start plan.
+接续先核对任务、PRD 和授权。nonllis_task start 的 name 填完整任务目录名。 仅无任务、项目允许的明确低风险小改免任务、审批、归档和日志。限单仓单层、至多两文件，不改契约和核心不变量，不触发大改。先读规范，逐行自检并全量验证，提交须另获授权。存疑或超界先停，保留并说明改动，建任务获批再继续。勿拆单。 For other edits, call nonllis_task create first. Use nonllis-start plan.
 [/workflow-state:no_task]
 
 [workflow-state:planning]

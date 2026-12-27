@@ -146,7 +146,7 @@ async function check() {
     const other = await turn([]);
     assert.match(other.state, /Status: no_task/);
     assert.equal(other.messages.filter(m => m.includes("主会话调度")).length, 1);
-    assert.match(other.state, /Verify named task and PRD before handoff start/);
+    assert.match(other.state, /接续先核对任务、PRD 和授权。nonllis_task start 的 name 填完整任务目录名/);
     assert.match(other.state, /限单仓单层、至多两文件，不改契约和核心不变量/);
     assert.match(other.state, /提交须另获授权/);
     assert.doesNotMatch(other.state, /^Active task:/m);

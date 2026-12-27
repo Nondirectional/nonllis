@@ -14,7 +14,7 @@ Workflow 关闭时仅查状态和规范，可用 nonllis_task status 加 name �
 ## resume
 
 - 以本轮状态和 `Active task:` 为准，缺失时只读核对 `nonllis_task status`。不凭其他会话、共享镜像或历史消息接管。按真实目录读 task.json、原 PRD、已有设计和规范索引，按需读 worktree.json。报告状态、任务、已有材料、客户线和下一步。
-- `no_task` 时先检查是否要接续已有任务。明确接续时核实名称、客户线、原 PRD 和批准状态。主会话仅对进行中或已获批的任务按名调用 `nonllis_task start`。请求恢复不代表批准。不要重建已有任务。
+- `no_task` 时先检查是否要接续已有任务。明确接续时核实名称、客户线、原 PRD 和批准状态。主会话仅对进行中或已获批的任务按名调用 `nonllis_task start`。`name` 用核实后的完整任务目录名，保留已有日期前缀。不以标题、简称或路径试启动。先消除同名和检出歧义，再核对接续回执。请求恢复不代表批准。不要重建已有任务。
 - 单仓以 `Code root:` 所在检出为准。多仓任务和规范留在纪律根，按 `Line:`、`Customer line:`、`Repo` 核实成员代码根。指定默认线用 `nonllis_line use`，单次建任务传 line，歧义先问。
 - 仅在已获授权的实施阶段用 nonllis-check 准备和验证。工作树由 `nonllis_worktree` 管理。工作提交合入主检出后按 `/nonllis-finish` 一次调用 `nonllis_task` `action: "close"`。用户暂缓时停止提交、归档和日志。
 

@@ -1,0 +1,12 @@
+{
+  "name": "12-26-risk-counterexamples",
+  "title": "P3.1 实现前后按风险验证反例与回归",
+  "status": "in_progress",
+  "created_at": "2026-12-26",
+  "completed_at": null,
+  "branch": "main",
+  "parent": "12-26-evaluation-first-roadmap",
+  "notes": "",
+  "tier": "large",
+  "tier_base": "large"
+}

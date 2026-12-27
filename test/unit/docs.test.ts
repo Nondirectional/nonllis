@@ -411,6 +411,20 @@ describe("自动收尾与小改免任务的双端契约", () => {
     }
   });
 
+  it("按实际风险补充检查，无法复现时不得编造旧错或替换原校验", () => {
+    const check = read("skills/nonllis-check/SKILL.md");
+    const checklist = read("skills/nonllis-check/references/checklist.md");
+    expect(check).toMatch(/已有.*测试.*用户.*范围/);
+    expect(check).toMatch(/未复现.*未运行.*不能.*失败/);
+    expect(check).toContain("不替代原有校验");
+    expect(checklist).toMatch(/修复.*相同输入.*正常/);
+    expect(checklist).toMatch(/接口.*调用方.*旧.*错误/);
+    expect(checklist).toMatch(/状态.*中断.*重放.*并发/);
+    expect(checklist).toMatch(/重试.*上限.*副作用/);
+    expect(checklist).toContain("无缺陷");
+    expect(checklist).toContain("不覆盖用户改动");
+  });
+
   it("start、check 与 README 对齐两条路径", () => {
     const start = read("prompts/nonllis-start.md");
     expect(start).toContain("符合小改边界");

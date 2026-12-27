@@ -398,6 +398,11 @@ describe("Codex skills 构建：宿主适配", () => {
   it("接续已有任务优先于创建新任务", () => {
     const text = read(pluginRoot, skillPath("nonllis-start"));
     expect(text).toMatch(/no_task` 时先检查是否要接续已有任务。/);
+    const resume = text.split("## resume")[1].split("## plan")[0];
+    expect(resume).toMatch(/`name`.*完整任务目录名.*日期前缀/);
+    expect(resume).toContain("不以标题、简称或路径试启动");
+    expect(resume).toContain("请求恢复不代表批准");
+    expect(resume).toContain("不要重建已有任务");
     expect(text).toContain("nonllis_task create");
   });
 
@@ -406,6 +411,7 @@ describe("Codex skills 构建：宿主适配", () => {
     const solo = parseWorkflowBlocks(read(pluginRoot, "workflow-solo.md"));
     for (const [label, blocks] of [["workflow", workflow], ["workflow-solo", solo]] as const) {
       const noTask = blocks.get("no_task") ?? "";
+      expect(noTask).toContain("接续先核对任务、PRD 和授权。nonllis_task start 的 name 填完整任务目录名。");
       expect(noTask, `${label} 缺小改条件`).toContain(
         "限单仓单层、至多两文件，不改契约和核心不变量",
       );

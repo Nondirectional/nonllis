@@ -1,0 +1,35 @@
+diff --git a/README.md b/README.md
+index cf6f640bc5fdd0791ca22932c81276cce7b67e86..ac3340ad0d40a36c909e17909074a455bdb8341e 100644
+--- a/README.md
++++ b/README.md
+@@ -71 +71 @@ nonllis delegate off codex
+-Workflow 关闭时，框架停止要求建任务、写 PRD 和记日志。可用 `nonllis_task status` 查看状态，加 `name` 可定位已有任务的 PRD 和代码根。可查客户线和工作树。旧技能仍可见，流程工具拒绝写入。即使获准提交业务改动，也不能绕过工具代写 `.nonllis/` 下的任务、归档和日志。只读提示不会限制宿主自身的文件权限。终端命令 `nonllis init` 仍会显式创建项目文件。
++Workflow 关闭时，框架停止要求建任务、写 PRD 和记日志。可用 `nonllis_task status` 查看状态，加 `name` 可定位已有任务的 PRD 和代码根。可查客户线和工作树。旧技能仍可见，流程写入会被拒绝。终端命令 `nonllis init` 仍会显式创建项目文件。
+diff --git a/test/unit/cli-context.test.mjs b/test/unit/cli-context.test.mjs
+index 46d087907cdefd55cc5c87b44c0864a16ad2e945..2b998115fd5c46ed7a6c8db89c75f82fdec6714c 100644
+--- a/test/unit/cli-context.test.mjs
++++ b/test/unit/cli-context.test.mjs
+@@ -181,23 +180,0 @@ it('Codex 复用真正的压缩、启动和普通轮次文本，预算不足不
+-it.each(hosts)('%s 只读时在无任务、已有任务和收尾时都说明不能代写元数据', async host => {
+-  const marker = join(home, host === 'omp' ? '.omp/agent/nonllis-omp-workflow.disabled'
+-    : host === 'pi' ? '.pi/agent/nonllis-workflow.disabled' : '.codex/nonllis-workflow.disabled');
+-  const notice = /获准提交.*禁止代写.*\.nonllis\/.*任务.*归档.*日志/;
+-  expect(Object.values((await preview(host)).sections).join('')).not.toMatch(notice);
+-  save(join(dot, 'workflow.local.md'), '保留项目约束');
+-  for (const state of [workflowMarker, 'broken']) {
+-    save(marker, state);
+-    active('normal');
+-    const before = tree(dot);
+-    for (const opts of [{}, { session }, { entry: 'finish', session }]) {
+-      const result = await preview(host, opts);
+-      const text = Object.values(result.sections).join('\n');
+-      expect(text).toMatch(notice);
+-      expect(text).toContain('保留项目约束');
+-      expect(text).toContain('Workflow: off.');
+-      if (state !== workflowMarker) expect(text).toContain('[nonllis-warning]');
+-      expect(result.entry).toBeUndefined();
+-    }
+-    expect(tree(dot)).toEqual(before);
+-  }
+-});
+-

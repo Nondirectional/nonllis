@@ -2594,9 +2594,11 @@ describe("start 的下一步提示服从项目工作流", () => {
         expect(text).toContain("defer commit or archive");
         if (typeof delegation === "object") {
           expect(text).toContain("Keep required reviews pending");
-          expect(text).not.toMatch(/DONE PASS|self|self-check/i);
+          expect(text).not.toMatch(/DONE PASS|self|self-check|按风险选反例/i);
           continue;
         }
+        expect(text).toContain("nonllis-check prepare");
+        expect(text).not.toContain("按风险选反例");
         if (host === "omp") expect(text).toContain("选择性提交");
         if (delegation === "off" || tier === "trivial") {
           expect(text).toContain("every diff line");
@@ -2641,7 +2643,7 @@ describe("start 的下一步提示服从项目工作流", () => {
       if (kind === "missing" || kind === "empty") expect(text).toContain("[nonllis-warning] Resolve the missing in_progress");
       expect(text).toContain("Do not bypass its approval gates");
       expect(text).toContain("defer commit or archive");
-      expect(text).not.toMatch(/nonllis-check|DONE PASS|no added test coverage/);
+      expect(text).not.toMatch(/nonllis-check|DONE PASS|no added test coverage|按风险选反例/);
     }
   });
 

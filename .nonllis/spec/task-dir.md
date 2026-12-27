@@ -82,6 +82,10 @@ nonllis 的工具是给模型调用的，**凡是代码会自动补全/包装的
 
 - `nonllis_worktree` 的 `slug`（`up`）：`slugForTask` 对显式值**不剥**前缀，会原样渲染进 `../x-wt/12-12-foo` 与 `feat/12-12-foo`。它与 `create` 不对称是 worktree 契约（`worktree.md`「显式参数 → 否则任务名去前缀」）的既定行为；但 create 修好后模型更可能把 `12-12-foo` 传给它。改它之前先确认是否要保留「显式即字面量」。
 
+## 既有任务的接续
+
+`start` 的 `name` 引用已核实的完整目录名。已有 `12-12-foo-2` 时，照录前缀和后缀。把创建时的 `slug` 规则用于接续，可能指向另一任务。先核实客户线、检出、原 PRD 和授权，遇歧义停止，禁止用 `foo`、标题或路径试启动。用 `codex-skills.test.ts` 和 `context.test.ts` 同时检查接续入口和无任务指引。
+
 ## 相关文件
 
 - 实现：`extensions/nonllis/tasks.ts`（`slugify` / `stripDatePrefix` / `buildDirName`）、`extensions/nonllis/tools.ts`（`nonllis_task` 参数 schema）
