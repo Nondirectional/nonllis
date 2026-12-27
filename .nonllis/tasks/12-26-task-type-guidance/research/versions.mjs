@@ -1,6 +1,7 @@
-// 从本任务最终源码复建早期候选，上一版正文按修改顺序逆向恢复。指纹不符即停止。
+// 使用实测时的接口和文案。后续修复改变了状态传递，不能让它混入历史复算。
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -18,6 +19,12 @@ const history = [
 
 export function source(root, variant) {
   let text = readFileSync(join(root, 'delegate/guides.mjs'), 'utf8');
+  if (createHash('sha256').update(text).digest('hex') !== history.at(-1).sha) {
+    text = execFileSync('git', ['--no-optional-locks', 'cat-file', 'blob',
+      '9af7fcecbfd98c108e17c8534fef8433670cb1e6:delegate/guides.mjs'], {
+      cwd: root, encoding: 'utf8', env: { ...process.env, GIT_NO_LAZY_FETCH: '1', GIT_NO_REPLACE_OBJECTS: '1' },
+    });
+  }
   const selected = history.find(item => item.id === variant) ?? history[0];
   for (const item of [...history].reverse()) {
     if (item === selected) break;

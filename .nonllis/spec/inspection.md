@@ -2,6 +2,8 @@
 applies-to:
   - cli/inspect.mjs
   - cli/context.mjs
+  - delegate/guides.mjs
+  - extensions/nonllis/context.ts
   - test/unit/cli-context.test.mjs
   - extensions/nonllis/runtime.ts
   - codex/hooks.ts
@@ -17,6 +19,19 @@ max-lines: 80
 `nonllis context` 只展示本包对主会话新增的指引。启动、普通输入和压缩恢复分别由宿主生成。Pi 复用 `renderPiSections`，Codex 复用 `codexContext`，omp 复用 `ompContext`。不要调用写轮次、修指针或注册工具的入口。Codex 的轮次凭据与选线见 [codex-cli.md](./codex-cli.md)。
 
 内置工作流经 `hostWorkflow` 与 `workflowTier` 处理。项目工作流和本地追加保留原文，缺块时显示缺口。只给实际展开的入口及兼容章节标来源。入口正文与宿主注入分开计算 UTF-8 字节。
+
+## 显式指引和状态诊断
+
+普通请求不会自动加载类型建议。只有主会话中独占第一行的单个白名单标记和非空请求才有资格。例子如下。
+
+```text
+[nonllis:research]
+只读追踪配置，从哪一处开始生效？
+```
+
+- 每轮新建 `taskGuide`，只传固定建议给宿主。不能把用户正文拼入系统消息，也不能用指引赋予审批或评审权限。`context --guide` 只在 turn 阶段可用，不能叠加入口。Codex 的快照优先，未追加的建议不得计来源。
+- 状态构造确认当前绑定、有效指针或无任务状态和非空规则块后才通知 `onReady`。保留关闭、无效设置、失效指针和真实告警的反例。启动段只检查宿主生成的诊断前缀。
+- 曾经对整个快照搜索 `[nonllis-warning]`，项目仅在标题或本地规则中引用它，也会让三个宿主跳过建议。回归时要同时验证规则中写“看到 `[nonllis-warning]` 时暂停”仍可加载、真实告警仍阻止加载，并核对后续普通输入。区分宿主保留的历史消息和本轮新增内容。
 
 ## 先验证数据归属
 

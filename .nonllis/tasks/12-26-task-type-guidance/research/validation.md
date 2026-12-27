@@ -117,3 +117,26 @@ await runSuite(options(flags), Number(round))
 `trial.mjs` 类型参数为 `featurev3`。补入本次独立通过和失效后复验复审的三端断言，旧版均失败，修订后均通过。干净产品 `ed364bdfdab246b8`，开发检出 `c7e48a3bfedc1748`，预选 `fa100dfdecee615c`。普通请求 12、显式与负例 18、预选 12、同会话 10 均符合预期。两包各 127 件，核对 MCP、版本、CLI 与三端预览通过。复建 5 个显式产品及 11 个预选选择器逐字匹配，评测器未改。
 
 最终这次修订按相同命令复验，1,314 项单测、295 项评测器测试、类型和空白检查通过。干净构建通过 Pi、Codex、委派、安装和独立运行的 omp，Node 22 补验 126 项。普通指引和旧入口的对照为 48/48、60/60、36/36、36/36、45/45。离线题库 233、矩阵 72、评审 30、行为 17、场景 36、探针 48 与 47 份历史记录均通过。
+
+## 评审后的告警引用修正
+
+首次独立评审通过并提出一个可复现的非阻断问题。实测选择器在整段文本中搜索告警关键字，项目规则仅仅解释 `[nonllis-warning]` 的含义，或任务标题举例时也会停止追加。三端增加本地规则和标题两组正例，原代码 6 个测试均失败。保留任务失效、工作流缺块、空块、配置损坏等反例。修正后只有状态构造在绑定可用、当前工作流块非空、没有失效指针和选线警告时才发出就绪信号。启动段仍检查宿主自己生成的告警前缀。
+
+通过 `9af7fcecbfd98c108e17c8534fef8433670cb1e6` 保留真实实验源码。要还原原实验的检出版本及构建，在该提交的独立检出里按以下方式另外建立 A 和 B。`SCRATCH` 指向独立临时目录，下面只对临时检出写入。先配置类型为本文首版名称或相应复测参数。B 若用于显式标记检查，跳过最后一行用实测的最终显式版本，或指定 `initial` 复建首版显式版本。
+
+```sh
+base=4e5ce842c8440f7ecb57c1ff3575b0c9036f8efd
+trial=9af7fcecbfd98c108e17c8534fef8433670cb1e6
+git clone --local --no-hardlinks . "$SCRATCH/side-a"
+git clone --local --no-hardlinks . "$SCRATCH/side-b"
+git -C "$SCRATCH/side-a" checkout --detach "$base"
+git -C "$SCRATCH/side-b" checkout --detach "$base"
+git -C "$SCRATCH/side-b" restore --source="$trial" --worktree -- README.md cli codex delegate extensions omp test
+node .nonllis/tasks/12-26-task-type-guidance/research/trial.mjs . "$GUIDE" > "$SCRATCH/side-b/delegate/guides.mjs"
+```
+
+随后按前述命令安装、构建、核对预览指纹。原始 Pi 路径差另见前文。现有明细仍可用同目录 `audit.mjs` 在包含上述提交的仓库复算。若当前选择器已不同，`versions.mjs` 读取该固定提交的本地 blob，并核对对应源码摘要。修正告警识别后未把旧模型数据记到新构建，另用离线主请求验证选择边界。
+
+在新路径用上述还原命令重建 `featurev3` 两侧，原预览清单逐字相同。再次复算所有实测明细，JSON 与原版逐字相同。修复后的开发检出 `3a9dfed11b7c50c6`，干净包 `b8cc17d4d9b1372d`，两种包 127 件，MCP 实际版本与三宿主预览一致。`node probe.mjs <构建根> quoted` 在原版 Pi 捕获中复现建议缺失，修复后 Pi、Codex 均保留引用内容和一条预期建议。修复前后正常情况下普通、显式及连续输入的 12 / 18 / 10 条捕获逐字相同。重跑 typecheck、1,317 项测试、295 项评测器测试、Node 22 子集 129 项，隔离 Pi、Codex、omp、委派及安装回归通过，48 个普通探针与原基点一致。临时检出 60 / 36 / 36 / 45 组对照通过。
+
+告警修复后离线题库 233、矩阵 72、评审 30、行为 17、场景 36、探针 48 与旧协议 47 份均复验通过。

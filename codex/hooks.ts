@@ -39,10 +39,17 @@ export async function codexContext(
     // 压缩和普通多仓输入还会生成状态段，届时只记录一次实际规则。
     parts.push(await renderStartup(ws, exec, packageRoot, caps, event.source === "compact" ? undefined : trace.source));
   }
+  const guide = taskGuide(event.prompt, caps, trace.onGuide);
+  let startup: string | undefined;
   if (name === "UserPromptSubmit" || event.source === "compact") {
     parts.push(latest);
-    if (name === "UserPromptSubmit" && ws.repos) parts.push(await renderStartup(ws, exec, packageRoot, caps));
-    parts.push(await renderState(ws, exec, packageRoot, { capabilities: caps, source: trace.source }));
+    if (name === "UserPromptSubmit" && ws.repos) {
+      startup = await renderStartup(ws, exec, packageRoot, caps);
+      parts.push(startup);
+    }
+    parts.push(await renderState(ws, exec, packageRoot, {
+      capabilities: caps, source: trace.source, onReady: guide.onReady,
+    }));
     if (!coreOnly) parts.push(delegation === "on" ? mapping : skillMapping);
   }
   const snapshot = parts.join("\n");
@@ -53,9 +60,9 @@ export async function codexContext(
     ? aliasContext("codex", packageRoot, event.prompt, value => { alias = value; }) : "";
   const include = !!operation && snapshot.length + operation.length < 10000;
   if (include && alias) trace.onAlias?.(alias);
-  const guide = !include && name === "UserPromptSubmit"
-    ? taskGuide(event.prompt, caps, snapshot, trace.onGuide, 9999 - snapshot.length) : "";
-  const additionalContext = include ? operation + "\n" + state : guide ? guide + "\n" + state : state;
+  const suggestion = !include && name === "UserPromptSubmit" ? guide.render(startup, 9999 - snapshot.length) : "";
+  const extra = include ? operation : suggestion;
+  const additionalContext = extra ? extra + "\n" + state : state;
   return { hookSpecificOutput: { hookEventName: name, additionalContext } };
 }
 

@@ -193,6 +193,8 @@ export interface WorktreeEnvInput {
 }
 
 export interface StateInput {
+  /** 只在当前绑定和工作流状态块均可用于本轮操作时通知，诊断分支不会触发。 */
+  onReady?: () => void;
   /** 会话任务的已核实路径，与项目追加规则分开。 */
   taskPaths?: string;
   /** 一次会话的工作区视图（checkout 根 + 主 checkout 根 + sessionKey）。 */
@@ -408,6 +410,7 @@ export function buildStateSection(input: StateInput): string {
     }
   } else {
     lines.push(`Next: ${nextLine}`);
+    if (staleName === null && ws.lineWarning === undefined && first?.trim()) input.onReady?.();
   }
   lines.push("");
 

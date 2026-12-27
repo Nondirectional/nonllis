@@ -56,11 +56,12 @@ export async function ompContext(binding, ctx, root, { source, onRule, prompt, o
     text = [text, binding.repair, await diagnostics(ctx, exec, onRule)].filter(Boolean).join('\n');
   } else if (ws) {
     const startup = await renderStartup(ws, exec, root, caps);
-    const state = await renderState(ws, exec, root, { capabilities: caps, source });
+    const guide = taskGuide(prompt, caps, onGuide);
+    const state = await renderState(ws, exec, root, { capabilities: caps, source, onReady: guide.onReady });
     text = ['Current omp nonllis state. Supersedes prior snapshots.', startup, state,
       text || (caps.delegation === 'on' ? guidance : modeNotice(caps.delegation, 'nonllis_reviewer')), caps.workflow === 'on' ? pending : ''].filter(Boolean).join('\n');
-    const guide = ctx.agent?.kind === 'main' ? taskGuide(prompt, caps, text, onGuide) : '';
-    if (guide) text += '\n' + guide;
+    const suggestion = ctx.agent?.kind === 'main' ? guide.render(startup) : '';
+    if (suggestion) text += '\n' + suggestion;
   }
   return text;
 }

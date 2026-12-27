@@ -19,15 +19,22 @@ function selected(prompt) {
   return guideNames.includes(first[1]) ? first[1] : null;
 }
 
-/** 给当前状态和项目覆盖留足预算。只有真正进入提示的建议才能出现在来源列表。 */
-export function taskGuide(prompt, caps, state, onGuide, budget = Infinity) {
-  if (typeof prompt !== "string" || !prompt.trim() || caps.workflow !== "on" ||
-      !["off", "review", "on"].includes(caps.delegation) ||
-      /\[nonllis-warning\]|\[missing workflow-state:|\(empty workflow-state block\)|Stale pointer ignored:/.test(state)) return "";
-  const name = selected(prompt);
-  if (!name) return "";
-  const text = "本轮建议（" + name + "），遵守用户指定格式和项目约束，不改变权限或审批评审要求。" + advice[name];
-  if (text.length > budget) return "";
-  onGuide?.(name);
-  return text;
+/** 状态构造成功后才启用本轮建议。项目规则和标题也可能引用警告文案，不能扫描整个提示。 */
+export function taskGuide(prompt, caps, onGuide) {
+  let ready = false;
+  return {
+    onReady() { ready = true; },
+    render(startup = "", budget = Infinity) {
+      // 启动段可能因跨检出绑定变化而直接返回警告。只检查宿主生成的段首。
+      if (!ready || startup.startsWith("[nonllis-warning]") ||
+          typeof prompt !== "string" || !prompt.trim() || caps.workflow !== "on" ||
+          !["off", "review", "on"].includes(caps.delegation)) return "";
+      const name = selected(prompt);
+      if (!name) return "";
+      const text = "本轮建议（" + name + "），遵守用户指定格式和项目约束，不改变权限或审批评审要求。" + advice[name];
+      if (text.length > budget) return "";
+      onGuide?.(name);
+      return text;
+    },
+  };
 }

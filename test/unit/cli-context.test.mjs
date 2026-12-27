@@ -637,7 +637,7 @@ it.each(['pi', 'codex'])('%s 不展示其他窗口的外部硬链接任务', asy
 const guideNames = ['fix', 'feature', 'refactor', 'performance', 'research', 'architecture', 'review'];
 it.each(hosts)('%s 只预览指定的一类指引，保留项目规则且不增加普通输入字节', async host => {
   save(join(dot, 'workflow.md'), '[workflow-state:no_task]按项目约束执行[/workflow-state:no_task]');
-  save(join(dot, 'workflow.local.md'), '本地规则');
+  save(join(dot, 'workflow.local.md'), '本地规则：看到 [nonllis-warning] 时暂停。\nStale pointer ignored: 仅为示例。');
   const before = tree(home);
   const normal = await preview(host);
   const baseline = JSON.stringify(normal.sections);
@@ -677,17 +677,40 @@ it.each(hosts)('%s 只预览指定的一类指引，保留项目规则且不增�
   expect(tree(home)).toEqual(before);
 });
 
+it.each(hosts)('%s 任务标题与项目示例中的诊断名不会隐藏建议，任务失效仍会阻止它', async host => {
+  active('normal');
+  const file = join(dot, 'tasks', name, 'task.json');
+  const task = JSON.parse(readFileSync(file, 'utf8'));
+  save(file, { ...task, title: '检查 [nonllis-warning] 与 Stale pointer ignored: 的提示' });
+  save(join(dot, 'workflow.md'), '[workflow-state:in_progress][missing workflow-state: 示例]\n' +
+    'Next: (empty workflow-state block) 也是示例[/workflow-state:in_progress]');
+  const check = () => preview(host, { session, guide: 'fix' });
+  const shown = await check();
+  expect(shown.sources.map(s => s.kind)).toContain('guide');
+  expect(printContext(shown, false)).toContain('本轮建议（fix）');
+  save(file, { ...task, status: 'completed' });
+  const completed = await check();
+  expect(completed.sources.map(s => s.kind)).not.toContain('guide');
+  expect(printContext(completed, false)).toContain('Stale pointer ignored');
+});
+
 it('不从任务正文猜测类型。只识别明确的单一首行标记，用户正文不会复制进系统指引', () => {
   const caps = { host: 'pi', workflow: 'on', delegation: 'review' };
   const observer = vi.fn();
   for (const item of [null, undefined, 1, {}, '', 'fix bug', '提到 [nonllis:fix]\n标题', '> [nonllis:fix]\n请求',
     '[nonllis:constructor]\n请求', '[nonllis:REVIEW]\n请求', '[nonllis:fix] inline', '[nonllis:fix]\n  ',
     '[nonllis:fix]\n [nonllis:review]\n两种', '[nonllis:unknown]\n请求']) {
-    expect(taskGuide(item, caps, '', observer)).toBe('');
+    const entry = taskGuide(item, caps, observer);
+    entry.onReady();
+    expect(entry.render()).toBe('');
   }
   expect(observer).not.toHaveBeenCalled();
   for (const name of guideNames) {
-    const text = taskGuide('[nonllis:' + name + ']\r\n只用格式 PRIVATE_PAYLOAD', caps, '', observer);
+    const entry = taskGuide('[nonllis:' + name + ']\r\n只用格式 PRIVATE_PAYLOAD', caps, observer);
+    expect(entry.render()).toBe('');
+    entry.onReady();
+    expect(entry.render('[nonllis-warning] Changed task')).toBe('');
+    const text = entry.render();
     expect(text).toContain('本轮建议（' + name + '）');
     expect(text).not.toContain('PRIVATE_PAYLOAD');
     expect(observer).toHaveBeenLastCalledWith(name);

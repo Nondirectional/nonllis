@@ -139,7 +139,7 @@ export async function renderState(
   ws: Workspace,
   exec: ExecFn,
   packageRoot: string,
-  options: { delegation?: DelegateMode; capabilities?: Capabilities; source?: WorkflowSourceObserver } = {},
+  options: { delegation?: DelegateMode; capabilities?: Capabilities; source?: WorkflowSourceObserver; onReady?: () => void } = {},
 ): Promise<string> {
   const coreOnly = !!options.capabilities && options.capabilities.workflow !== "on";
   const view = sessionView(ws, undefined, coreOnly);
@@ -171,7 +171,7 @@ export async function renderState(
   const taskPaths = current ? renderDelegateContext(current, dispatch) : undefined;
   const unchanged = before && "task" in before && before.dir === current?.dir &&
     before.worktreePath === current.worktreePath && before.line === current.line;
-  const state = buildStateSection({ ws, workflow, coreOnly, ...(unchanged ? extras : {}), taskPaths });
+  const state = buildStateSection({ ws, workflow, coreOnly, ...(unchanged ? extras : {}), taskPaths, onReady: options.onReady });
   if (managed && current?.task.status === "in_progress") return state.trimEnd() + "\n" + ompCommitRule(delegation) + "\n";
   if (!coreOnly) return state;
   return [recoveryWarning(ws), state].filter(Boolean).join("\n");
@@ -272,7 +272,10 @@ export async function renderPiSections(
   if (!ws) return sections;
 
   if (caps.delegation !== "on") sections.nonllis_delegation = modeNotice(caps.delegation);
-  sections.nonllis_state = await renderState(ws, exec, packageRoot, { capabilities: caps, source: options.source });
+  const guide = taskGuide(options.prompt, caps, options.onGuide);
+  sections.nonllis_state = await renderState(ws, exec, packageRoot, {
+    capabilities: caps, source: options.source, onReady: guide.onReady,
+  });
   if (caps.workflow === "on" && options.prompt) {
     // Pi 展开模板时不带来源。相对链接必须从包内解析。
     if (options.prompt.startsWith("<!-- nonllis:start -->")) {
@@ -284,7 +287,7 @@ export async function renderPiSections(
   if (options.firstTurn || ws.repos) {
     sections.nonllis_startup = await renderStartup(ws, exec, packageRoot, caps);
   }
-  const guide = taskGuide(options.prompt, caps, [sections.nonllis_state, sections.nonllis_startup].join("\n"), options.onGuide);
-  if (guide) sections.nonllis_guide = guide;
+  const suggestion = guide.render(sections.nonllis_startup);
+  if (suggestion) sections.nonllis_guide = suggestion;
   return sections;
 }
