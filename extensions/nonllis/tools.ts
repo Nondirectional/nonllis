@@ -16,14 +16,15 @@
 
 import { Value } from "typebox/value";
 import { Type, type TUnsafe } from "typebox";
-import { inspectTask } from "../../delegate/context.ts";
+import { inspectionGuard, inspectTask, readDelegateContext } from "../../delegate/context.ts";
+import { routingWorkspace, startSpecNotes } from "./spec-advice.ts";
 import { capabilitySummary, coreNotice, memberPaths, recoveryWarning, type Capabilities } from "./capabilities.ts";
 import { runClose, type SelectiveClose } from "./close.ts";
-import { describeLine, runLineAction, sessionView, toolWorkspace } from "./session-line.ts";
+import { describeLine, runLineAction, sameSessionView, sessionView, toolWorkspace } from "./session-line.ts";
 import type { ExecFn } from "./git.ts";
 import { runInit, type InitOptions, type ReposManifestInput } from "./init.ts";
 import { runJournal, type JournalParams } from "./journal.ts";
-import { runTaskAction, type StartView, type TaskActionParams } from "./tasks.ts";
+import { readActiveTask, runTaskAction, type StartCheck, type StartView, type TaskActionParams } from "./tasks.ts";
 import { runWorktreeAction, type WorktreeParams } from "./worktree.ts";
 import type { Workspace } from "./workspace.ts";
 
@@ -222,17 +223,48 @@ export async function executeTool(
     return { ok: false, error: "Only nonllis_task create accepts line." };
   }
   const view = sessionView(ctx.ws, undefined, coreOnly);
-  if (!view) {
-    if (params.line !== undefined) return { ok: false, error: "Customer lines require a lines configuration in .nonllis/repos.json." };
-    return executeBoundTool(name, params, ctx);
+  if (!view && params.line !== undefined) {
+    return { ok: false, error: "Customer lines require a lines configuration in .nonllis/repos.json." };
   }
-  if (!view.ok) return view;
-  const ws = toolWorkspace(ctx.ws, view, name, params);
+  if (view && !view.ok) return view;
+  const ws = view ? toolWorkspace(ctx.ws, view, name, params) : ctx.ws;
   if ("error" in ws) return ws;
-  const result = await executeBoundTool(name, params, { ...ctx, ws }, view.available);
+  const start = name === "nonllis_task" && params.action === "start";
+  const expected = start ? params.name ?? readActiveTask(ws, { readOnly: true })?.name : undefined;
+  let checkoutChanged: StartCheck | undefined;
+  const bound = { ...ctx, ws };
+  if (start) bound.startView = { ...ctx.startView, onCheckout: changed => { checkoutChanged = changed; } };
+  const result = await executeBoundTool(name, params, bound, view?.available);
   if (!result.ok || name === "nonllis_journal" || ["list", "status"].includes(String(params.action))) return result;
-  const after = sessionView(ctx.ws);
-  return after ? { ok: true, text: result.text + "\n" + (after.ok ? describeLine(after) : after.error) } : result;
+  if (!view && !start) return result;
+  const host = start ? await routingWorkspace(ctx.ws, ctx.exec) : ctx.ws;
+  const after = sessionView(host);
+  let text = result.text;
+  if (start) {
+    // 启动会写指针，还会异步获取各仓分支。必须在更新后的宿主视图中核对实际启动的任务。
+    const current = after?.ok ? after.ws : host;
+    const active = readDelegateContext(current);
+    if ((after && !after.ok) || !!after !== !!view || current.line !== ws.line ||
+        JSON.stringify(current.repos) !== JSON.stringify(ws.repos) ||
+        !active || !("task" in active) || expected !== active.task.name || active.task.status !== "in_progress" ||
+        !checkoutChanged || checkoutChanged(active.dir, active.task)) {
+      // 原回执可能带上已失效的分支或工作树，不能把它和新检出的规范放在一起。
+      return { ok: true, text: "[nonllis-warning] Start succeeded but the task or checkout changed. Verify current task and paths before editing." };
+    }
+    const guard = await inspectionGuard(current, active, ctx.exec);
+    if (!guard.warning) {
+      try {
+        text = [text, ...await startSpecNotes(active)].join("\n");
+      } catch {
+        text += "\nVerify planned paths and spec index before editing.";
+      }
+    }
+    if (await guard.changed() || checkoutChanged(active.dir, active.task) || !sameSessionView(host, after) ||
+        JSON.stringify(active) !== JSON.stringify(readDelegateContext(current))) {
+      return { ok: true, text: "[nonllis-warning] Start succeeded. Verify task worktree ownership and customer line before editing." };
+    }
+  }
+  return after ? { ok: true, text: text + "\n" + (after.ok ? describeLine(after) : after.error) } : { ok: true, text };
 }
 
 async function executeBoundTool(name: string, params: Record<string, unknown>, ctx: ToolContext, availableLines: readonly string[] = []): Promise<ToolExecuteResult> {

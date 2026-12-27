@@ -68,3 +68,16 @@ it("按需指引严格选择一种类型，仅预览普通用户输入", () => {
     expect(() => parseCommand(["context", "codex", "--guide", ...args])).toThrow();
   }
 });
+
+it("规范查询仅允许路径或明确会话，重复路径由匹配器归并", () => {
+  expect(parseCommand(["spec", "match", "pi", "--path", "one", "--path", "two", "--json"])).toEqual({
+    kind: "match", host: "pi", profile: undefined, session: undefined, paths: ["one", "two"], json: true,
+  });
+  expect(parseCommand(["spec", "match", "omp", "--profile", "work", "--session", "s"])).toMatchObject({
+    kind: "match", host: "omp", profile: "work", session: "s", paths: [],
+  });
+  for (const cmd of ["spec match", "spec match pi", "spec match all --path a", "spec match codex --path=",
+    "spec match pi --path a --profile work", "spec match omp --path a --entry fix", "spec match pi --session s --phase turn",
+    "spec match pi --path x --json --json", "spec match pi --session a --session b", "spec match pi --path a --dry-run",
+    "context pi --path a", "init --path a"]) expect(() => parseCommand(cmd.split(" ")), cmd).toThrow();
+});

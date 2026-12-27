@@ -1,12 +1,13 @@
 /** 在真实 Git 与隔离的宿主目录中验证预览。源码测试不要求事先生成 dist。 */
 import { execFileSync, spawnSync } from 'node:child_process';
-import { cpSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { DEFAULT_REPOS_JSON, makePolyrepo } from '../fixtures/polyrepo.ts';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { previewContext, printContext } from '../../cli/context.mjs';
+import { matchSpecs, printMatches } from '../../cli/spec.mjs';
 import { inspectionExec, packageFor } from '../../cli/inspect.mjs';
 import { buildSkills } from '../../codex/skills.mjs';
 import { sessionKey } from '../../codex/session.ts';
@@ -22,6 +23,7 @@ const src = fileURLToPath(new URL('../../', import.meta.url));
 const hosts = ['pi', 'codex', 'omp'];
 const name = '12-01-example';
 const session = 'my-own-session';
+const isBranch = args => args.join(' ') === 'rev-parse --symbolic-full-name HEAD';
 let home, root, cwd, dot, keys;
 const save = (path, data) => {
   mkdirSync(dirname(path), { recursive: true });
@@ -413,11 +415,17 @@ it('允许已登记的关联检出继续读取自己的任务', async () => {
   const checkout = join(home, 'topic');
   git('worktree', 'add', '--quiet', '-b', 'topic', checkout);
   save(join(checkout, '.nonllis/tasks', name, 'task.json'), { name, status: 'in_progress', title: '关联任务' });
+  save(join(checkout, '.nonllis/tasks', name, 'prd.md'), plan('next.ts'));
+  save(join(checkout, '.nonllis/spec/linked.md'), rule('next.ts'));
+  save(join(dot, 'spec/main.md'), rule('next.ts'));
   for (const host of hosts) {
     save(pointer(host), { task: name, checkout: '../topic' });
     const text = printContext(await preview(host, { session }), false);
     expect(text).toContain('关联任务');
     expect(text).toContain(checkout);
+    const routed = await matchSpecs(root, { host, session }, cwd);
+    expect(routed.root).toBe(checkout);
+    expect(routed.matches.map(m => m.file)).toEqual(['.nonllis/spec/linked.md']);
   }
 });
 
@@ -474,8 +482,18 @@ it.each(hosts)('%s 完成态的旧指针不再解析成员任务树，合法进�
   const current = join(fx.platform, 'trees/current/backend');
   git('-C', fx.backend, 'worktree', 'add', '-q', '-b', 'work', current);
   save(file, { ...task, status: 'in_progress', worktree_path: 'trees/current', branch: 'work' });
+  save(join(dirname(file), 'prd.md'), plan('backend/new.ts', 'frontend/new.ts'));
+  save(join(fx.platform, '.nonllis/spec/shared/only.md'), rule('backend/new.ts'));
+  save(join(fx.platform, '.nonllis/spec/shared/other.md'), rule('frontend/new.ts'));
+  save(join(current, 'new.ts'), 'a');
   const live = tree(fx.platform);
   expect(await inspect()).toContain('Code root: backend=' + current);
+  const report = await matchSpecs(root, { host, session }, fx.platform);
+  expect(report.planned).toEqual(['backend/new.ts']);
+  expect(report.warnings.join()).toContain('部分计划路径');
+  expect(report.matches).toEqual([{ file: '.nonllis/spec/shared/only.md', hits: [
+    { path: 'backend/new.ts', rule: 'backend/new.ts', source: 'both', kind: 'exact' },
+  ] }]);
   expect(tree(fx.platform)).toEqual(live);
 });
 
@@ -769,3 +787,924 @@ it('Codex 只给当前主线程追加，长项目约束优先且不虚标建议�
   expect(limited.sources.map(s => s.kind)).not.toContain('guide');
   expect(limited.sections.UserPromptSubmit).toContain('Long snapshot');
 });
+
+it.each(hosts)('%s 空差异也在首轮读取明确的计划范围，正文和非法路径不进入指引', async host => {
+  active('normal');
+  save(join(dot, 'spec/first.md'), '---\napplies-to:\n  - src/**/*.ts\nread-when: 只用于本地确认\n---\n');
+  save(join(dot, 'spec/wrong.md'), '---\napplies-to:\n  - other\nread-when: 测试\n---\n');
+  save(join(dot, 'tasks', name, 'prd.md'), [
+    '## Requirements', '- `other/x`', '## Planned Paths', '- `src/新 文件.ts`', '- `../other/x`',
+    '```md', '- `other/x`', '```', '## Acceptance Criteria', '- `other/y`',
+  ].join('\n'));
+  const before = tree(home);
+  const view = async () => Object.values((await preview(host, { session })).sections).join('\n');
+  const first = await view();
+  expect(first).toContain('Specs to read: .nonllis/spec/first.md');
+  expect(first).toContain('Spec reasons: planned/glob');
+  expect(first).not.toMatch(/wrong\.md|只用于本地确认|新 文件\.ts|other\/x/);
+  expect(await view()).toBe(first);
+  expect(tree(home)).toEqual(before);
+  save(join(dot, 'tasks', name, 'prd.md'), '## 计划路径\n- `other/y`\n');
+  expect(await view()).toContain('Specs to read: .nonllis/spec/wrong.md');
+  expect(await view()).not.toContain('first.md');
+  save(pointer(host), { task: null });
+  expect(await view()).not.toContain('Specs to read:');
+});
+
+const rule = pattern => '---\napplies-to:\n  - ' + pattern + '\nread-when: 需要检查\n---\n';
+const plan = (...paths) => '## Planned Paths\n' + paths.map(p => '- `' + p + '`\n').join('');
+
+it.each(hosts)('%s 路径预查不采用共享镜像，现有会话合并两种来源，命中理由与字节可复查', async host => {
+  git('init', '-q', '-b', 'main');
+  active('normal');
+  const prd = join(dot, 'tasks', name, 'prd.md');
+  save(prd, plan('src/main.ts', 'src/new.ts', 'src/main.ts', '../escape'));
+  save(join(dot, 'spec/code.md'), rule('src/**/*.ts'));
+  save(join(dot, 'spec/dir.md'), rule('src'));
+  save(join(dot, 'spec/docs.md'), rule('docs'));
+  git('add', '.');
+  git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'initial');
+  save(join(cwd, 'src/main.ts'), '1');
+  save(join(cwd, 'src/local.ts'), '2');
+  const match = opts => matchSpecs(root, { host, ...opts }, cwd);
+  const before = tree(home);
+  const fresh = await match({ paths: ['docs/', './docs'] });
+  expect(fresh.task).toBeNull();
+  expect(fresh.planned).toEqual(['docs']);
+  expect(fresh.matches).toEqual([{ file: '.nonllis/spec/docs.md',
+    hits: [{ path: 'docs', rule: 'docs', kind: 'exact', source: 'planned' }] }]);
+  const result = await match({ session, paths: ['docs/x', 'src/new.ts'] });
+  expect(result.task).toBe(name);
+  expect(result.warnings.join()).toContain('部分计划路径');
+  expect(result.planned).toEqual(['docs/x', 'src/main.ts', 'src/new.ts']);
+  expect(result.matches.map(m => m.file)).toEqual(['code', 'dir', 'docs'].map(n => '.nonllis/spec/' + n + '.md'));
+  for (const [i, kind] of ['glob', 'directory'].entries()) {
+    expect(result.matches[i].hits.map(h => [h.source, h.path, h.kind])).toEqual([
+      ['both', 'src/main.ts', kind], ['planned', 'src/new.ts', kind], ['changed', 'src/local.ts', kind],
+    ]);
+  }
+  expect(printMatches(result, false)).toContain('计划及改动 "src/main.ts" → 通配 "src/**/*.ts"');
+  expect((await match({ session, paths: ['src/new.ts', 'docs/x'] }))).toEqual(result);
+  await expect(match({ session: 'wrong', paths: ['docs'] })).rejects.toThrow('未找到');
+  expect(tree(home)).toEqual(before);
+});
+
+it.each(hosts)('%s 计划与差异只选当前客户线，成员内同名文件仍区分来源', async host => {
+  const fx = makePolyrepo(join(home, 'routes'));
+  const project = fx.platform;
+  const dot = join(project, '.nonllis');
+  const dir = join(dot, 'tasks/lines/hy', name);
+  save(join(dir, 'task.json'), { name, title: 'plan', status: 'in_progress', line: 'hy' });
+  save(join(dot, 'RUNTIME/sessions', keys[host] + '.json'), { task: name, checkout: '.', line: 'hy' });
+  save(join(dir, 'prd.md'), plan('backend/src/api.ts', 'frontend/src/api.ts', 'lines/yt/backend/src/api.ts'));
+  for (const layer of ['lines/hy', 'lines/yt', 'shared']) {
+    save(join(dot, 'spec', layer, 'api.md'), rule('src/api.ts'));
+    save(join(dot, 'spec', layer, 'back.md'), rule('backend/src/api.ts'));
+  }
+  const backend = fx.lineRepo('hy', 'backend');
+  save(join(backend, 'src/api.ts'), 'one');
+  save(join(fx.lineRepo('yt', 'frontend'), 'src/api.ts'), 'two');
+  save(join(fx.lineRepo('hy', 'frontend'), 'backend/src/api.ts'), 'three');
+  const match = opts => matchSpecs(root, { host, ...opts }, project);
+  const before = tree(project);
+  const result = await match({ session });
+  expect(result.line).toBe('hy');
+  expect(result.warnings.join()).toContain('部分计划路径');
+  expect(result.planned).toEqual(['backend/src/api.ts', 'frontend/src/api.ts']);
+  expect(result.matches.map(m => m.file)).toEqual(['lines/hy', 'shared'].flatMap(layer =>
+    ['api', 'back'].map(n => '.nonllis/spec/' + layer + '/' + n + '.md')));
+  for (const { file, hits } of result.matches) {
+    if (file.endsWith('back.md')) {
+      expect(hits).toEqual([{ path: 'backend/src/api.ts', rule: 'backend/src/api.ts', source: 'both', kind: 'exact' }]);
+    } else {
+      expect(hits.map(h => [h.path, h.memberPath, h.source])).toEqual([
+        ['backend/src/api.ts', 'src/api.ts', 'both'], ['frontend/src/api.ts', 'src/api.ts', 'planned'],
+      ]);
+    }
+  }
+  const unbound = await match({ paths: ['backend/src/api.ts'] });
+  expect(unbound.line).toBeNull();
+  expect(unbound.matches.map(m => m.file)).toEqual(['api', 'back'].map(n => '.nonllis/spec/shared/' + n + '.md'));
+  await expect(match({ session, paths: ['lines/yt/backend/src/api.ts'] })).rejects.toThrow('相对路径');
+  expect(tree(project)).toEqual(before);
+});
+
+it('路径只用于比对，不跟随链接、读取硬链接或展开代码示例', async () => {
+  const file = join(home, 'outside.md');
+  save(file, rule('link'));
+  mkdirSync(join(dot, 'spec'));
+  symlinkSync(file, join(dot, 'spec/linked.md'));
+  linkSync(file, join(dot, 'spec/hard.md'));
+  symlinkSync(home, join(cwd, 'link'));
+  save(join(dot, 'spec/visible.md'), rule('link'));
+  const match = (path, opts = {}) => matchSpecs(root, { host: 'pi', paths: [path], ...opts }, cwd);
+  const first = await match('link/new.md');
+  expect(first.matches.map(m => m.file)).toEqual(['.nonllis/spec/visible.md']);
+  for (const path of ['/', '../other', 'a//b', 'a/./b', 'a/..', 'x/../y', './..', '.git/config', 'C:\\foo', '~/.x',
+    '/outside', 'x\\y', 'file://outside', 'x\tb', 'x\u2028y', 'foo*', '?.md', '']) {
+    await expect(match(path), path).rejects.toThrow('相对路径');
+  }
+  const miss = await match('zero');
+  expect(miss.matches).toEqual([]);
+  expect(printMatches(miss, false)).toContain('未命中规范');
+  active('large');
+  const path = join(dot, 'tasks', name, 'prd.md');
+  rmSync(path);
+  symlinkSync(file, path);
+  await expect(match('link', { session })).rejects.toThrow(/document paths/);
+  rmSync(join(dot, 'spec'), { recursive: true });
+  symlinkSync(home, join(dot, 'spec'));
+  await expect(match('link')).rejects.toThrow(/symbolic link/);
+});
+
+it('路由不将其他客户的规范文件或任务文件作为本线改动，不向链接成员发起查询', async () => {
+  const fx = makePolyrepo(join(home, 'other-line'));
+  const project = fx.platform;
+  const dot = join(project, '.nonllis');
+  save(join(dot, 'RUNTIME/sessions', keys.pi + '.json'), { task: name, checkout: '.', line: 'hy' });
+  save(join(dot, 'tasks/lines/hy', name, 'task.json'), { name, status: 'in_progress', line: 'hy', title: 'example' });
+  save(join(dot, 'spec/shared/all.md'), rule('**/*.md'));
+  save(join(dot, 'spec/lines/yt/private.md'), rule('x'));
+  save(join(dot, 'tasks/lines/yt/other/prd.md'), 'other task');
+  const lookup = () => matchSpecs(root, { host: 'pi', session }, project);
+  expect(JSON.stringify(await lookup())).not.toContain('lines/yt/');
+  const outside = join(home, 'outside');
+  git('init', '-q', '-b', 'main', outside);
+  save(join(outside, 'private.md'), 'outside');
+  const line = fx.lineRepo('hy', 'backend');
+  renameSync(line, line + '-previous');
+  symlinkSync(outside, line);
+  await expect(lookup()).rejects.toThrow(/Missing checkout for task.*hy/);
+  // 未选线时同样核对清单中的路径，不能将成员主检出经链接替换为另一个仓。
+  renameSync(fx.backend, fx.backend + '-previous');
+  symlinkSync(outside, fx.backend);
+  await expect(matchSpecs(root, { host: 'pi', paths: ['backend/private.md'] }, project)).rejects.toThrow(/member|link/i);
+});
+
+function bindPlan(project, path) {
+  const meta = join(project, '.nonllis');
+  save(join(meta, 'RUNTIME/sessions', keys.pi + '.json'), { task: name, checkout: '.' });
+  save(join(meta, 'tasks', name, 'task.json'), { name, title: 'paths', status: 'in_progress' });
+  save(join(meta, 'tasks', name, 'prd.md'), plan(path));
+  save(join(meta, 'spec/shared/path.md'), rule('**/*.ts'));
+  return (opts = { session }) => matchSpecs(root, { host: 'pi', ...opts }, project);
+}
+
+it('嵌套项目没有独立 Git 时保留计划并跳过外层仓库', async () => {
+  git('init', '-q', '-b', 'main', home);
+  save(join(home, 'outside.ts'), 'outside');
+  save(join(cwd, 'src/main.ts'), 'nested');
+  const result = await bindPlan(cwd, 'src/main.ts')();
+  expect(result.matches[0].hits.map(h => [h.path, h.source])).toEqual([['src/main.ts', 'planned']]);
+  expect(result.warnings.join()).toContain('Git 改动不可用');
+});
+
+it('清单成员只是外仓的普通目录时不把外仓文件归为成员改动', async () => {
+  const fx = makePolyrepo(join(home, 'plain-member'), { lines: [] });
+  fx.writeReposJson({ root: '.', repos: [{ id: 'plain', path: 'plain' }] });
+  save(join(fx.platform, 'local.ts'), 'platform');
+  save(join(fx.platform, 'plain/src/main.ts'), 'nested');
+  const result = await bindPlan(fx.platform, 'plain/src/main.ts')();
+  expect(result.matches[0].hits.map(h => [h.path, h.source])).toEqual([
+    ['plain/src/main.ts', 'planned'], ['local.ts', 'changed'],
+  ]);
+  expect(result.warnings.join()).toContain('Git 改动不可用');
+});
+
+it('根目录成员只采集一次，计划和改动共用逻辑路径', async () => {
+  const fx = makePolyrepo(join(home, 'root-member'), { lines: [] });
+  fx.writeReposJson({ root: '.', repos: [{ id: 'root-repo', path: '.' }] });
+  const path = 'src/main.ts';
+  save(join(fx.platform, path), 'member');
+  const match = bindPlan(fx.platform, path);
+  expect((await match()).matches[0].hits).toEqual([{ path, source: 'both', rule: '**/*.ts', kind: 'glob' }]);
+  expect((await match({ paths: [path] })).matches[0].hits.map(h => h.source)).toEqual(['planned']);
+});
+
+it.each(['lines', '.'])('主检出和客户线共用 %s，不把其他线物理路径当作计划', async container => {
+  const fx = makePolyrepo(join(home, 'shared-container'));
+  const repos = [{ id: 'backend', path: 'backend' }];
+  fx.writeReposJson({ root: container, repos, lines: { dir: container, repos } });
+  const prefix = container === '.' ? '' : container + '/';
+  const path = prefix + 'backend/src/main.ts';
+  if (container === '.') {
+    for (const line of ['hy', 'yt']) {
+      await fx.git(['worktree', 'add', join(fx.platform, line, 'backend'), '-b', 'root-' + line, 'main'], fx.backend);
+    }
+  } else {
+    await fx.git(['worktree', 'add', join(fx.platform, container, 'backend'), '-b', 'shared-main', 'main'], fx.backend);
+  }
+  const match = bindPlan(fx.platform, path);
+  save(join(fx.platform, '.nonllis/RUNTIME/lines', keys.pi + '.json'), { line: 'hy' });
+  save(join(fx.platform, container, 'hy/backend/src/main.ts'), 'hy');
+  const result = await match();
+  expect(result.line).toBe('hy');
+  expect(result.matches[0]?.hits.map(h => [h.path, h.source])).toEqual([[path, 'both']]);
+  await expect(match({ session, paths: [prefix + 'yt/backend/src/main.ts'] })).rejects.toThrow('相对路径');
+});
+
+it.each(['yt', null])('查询会话规范期间选线改成 %s 时拒绝返回上一条线的依据', async line => {
+  const fx = makePolyrepo(join(home, 'spec-session'));
+  const meta = join(fx.platform, '.nonllis');
+  const selection = join(meta, 'RUNTIME/lines', keys.pi + '.json');
+  const match = bindPlan(fx.platform, 'backend/src/main.ts');
+  save(selection, { line: 'hy' });
+  const advice = await import('../../extensions/nonllis/spec-advice.ts');
+  const original = advice.specAdvice;
+  const spy = vi.spyOn(advice, 'specAdvice').mockImplementationOnce((scope, exec, ...rest) =>
+    original(scope, (...args) => {
+      if (line) save(selection, { line });
+      else rmSync(selection, { force: true });
+      return exec(...args);
+    }, ...rest));
+  try {
+    await expect(match()).rejects.toThrow('任务或检出已切换');
+  } finally { spy.mockRestore(); }
+});
+
+it('只读查询以绑定项目为准，不能沿用调用者的其他仓目录和索引', async () => {
+  const outside = join(home, 'foreign');
+  git('init', '-q', '-b', 'main', outside);
+  git('init', '-q', '-b', 'main');
+  save(join(outside, 'private.ts'), 'outside');
+  save(join(cwd, 'src/main.ts'), 'local');
+  const match = bindPlan(cwd, 'src/main.ts');
+  vi.stubEnv('GIT_DIR', join(outside, '.git'));
+  vi.stubEnv('GIT_WORK_TREE', outside);
+  vi.stubEnv('GIT_INDEX_FILE', join(outside, '.git/index'));
+  const before = tree(home);
+  const result = await match();
+  expect(result.matches[0].hits.map(h => [h.path, h.source])).toEqual([['src/main.ts', 'both']]);
+  expect(tree(home)).toEqual(before);
+});
+
+it.each(['.', 'same'])('两个不同成员有相同逻辑路径 %s 时不把一个成员的改动并入无归属的计划', async path => {
+  const fx = makePolyrepo(join(home, 'ambiguous'));
+  fx.writeReposJson({ root: '.', repos: [{ id: 'backend', path }, { id: 'frontend', path }],
+    lines: DEFAULT_REPOS_JSON.lines });
+  const target = path === '.' ? 'src/main.ts' : 'same/src/main.ts';
+  const match = bindPlan(fx.platform, target);
+  save(join(fx.platform, '.nonllis/RUNTIME/lines', keys.pi + '.json'), { line: 'hy' });
+  save(join(fx.lineRepo('hy', 'frontend'), 'src/main.ts'), 'frontend');
+  await expect(match()).rejects.toThrow('成员路径重复');
+});
+
+it('根成员按线异地检出时保留纪律根元数据，主检出的同名代码不参与归并', async () => {
+  const fx = makePolyrepo(join(home, 'root-and-line'));
+  fx.writeReposJson({ root: '.', repos: [{ id: 'backend', path: '.' }],
+    lines: { dir: 'lines', repos: [{ id: 'backend', path: 'backend' }] } });
+  const dot = join(fx.platform, '.nonllis');
+  const match = bindPlan(fx.platform, 'src/main.ts');
+  save(join(dot, 'RUNTIME/lines', keys.pi + '.json'), { line: 'hy' });
+  save(join(dot, 'spec/shared/meta.md'), rule('.nonllis/spec/shared'));
+  save(join(fx.platform, 'src/main.ts'), 'platform');
+  save(join(fx.lineRepo('hy', 'backend'), 'src/other.ts'), 'hy');
+  const result = await match();
+  expect(result.matches.find(m => m.file.endsWith('path.md')).hits.map(h => [h.path, h.source]))
+    .toEqual([['src/main.ts', 'planned'], ['src/other.ts', 'changed']]);
+  expect(result.matches.find(m => m.file.endsWith('meta.md'))?.hits.map(h => h.path))
+    .toContain('.nonllis/spec/shared/meta.md');
+});
+
+it('线容器和成员都在根时，只过滤实际线前缀，保留单文件与本仓已有目录', async () => {
+  const fx = makePolyrepo(join(home, 'root-container'), { lines: [] });
+  const repos = [{ id: 'backend', path: '.' }];
+  fx.writeReposJson({ root: '.', repos, lines: { dir: '.', repos } });
+  for (const line of ['hy', 'yt']) {
+    await fx.git(['worktree', 'add', join(fx.platform, line), '-b', 'root-' + line, 'main'], fx.platform);
+  }
+  const target = 'src/x.ts';
+  const match = bindPlan(fx.platform, target);
+  save(join(fx.platform, '.nonllis/RUNTIME/lines', keys.pi + '.json'), { line: 'hy' });
+  save(join(fx.platform, 'src/root.ts'), 'main');
+  save(join(fx.platform, 'hy', target), 'hy');
+  save(join(fx.platform, 'yt', target), 'yt');
+  const result = await match({ session, paths: ['new.ts'] });
+  expect(result.matches[0].hits.map(h => [h.path, h.source])).toEqual([
+    ['new.ts', 'planned'], [target, 'both'],
+  ]);
+  await expect(match({ session, paths: ['yt/' + target] })).rejects.toThrow('相对路径');
+  await expect(match({ paths: ['hy/' + target] })).rejects.toThrow('相对路径');
+});
+
+it.each(['pi', 'codex', 'codex-compact', 'omp'])('%s 组合消息的两个阶段之间改选，不能留下旧线摘要或规范', async phase => {
+  const host = phase.split('-')[0];
+  const fx = makePolyrepo(join(home, 'late-line'));
+  const project = fx.platform;
+  const meta = join(project, '.nonllis');
+  bindPlan(project, 'backend/src/main.ts');
+  const selection = join(meta, 'RUNTIME/lines', keys.pi + '.json');
+  save(selection, { line: 'hy' });
+  save(join(meta, 'spec/lines/hy/obsolete.md'), rule('backend/src'));
+  const ws = await resolvePolyWorkspace(fx.exec, project, project, keys.pi, {});
+  let switched = false;
+  const exec = (cmd, args, opts) => {
+    if (args.includes('--symbolic-full-name') && args.some(s => s.startsWith('--glob='))) {
+      save(selection, { line: 'yt' });
+      switched = true;
+    }
+    return fx.exec(cmd, args, opts);
+  };
+  const capabilities = { host, workflow: 'on', delegation: 'review' };
+  const binding = { ws, exec, capabilities, ...capabilities };
+  const pkg = packageFor(root, host);
+  const compact = phase === 'codex-compact';
+  let text;
+  if (host === 'pi') {
+    text = Object.values(await renderPiSections(ws, exec, pkg, capabilities, { firstTurn: true })).join('\n');
+  } else if (host === 'codex') {
+    const { codexContext } = await import('../../codex/hooks.ts');
+    const result = await codexContext(compact ? 'SessionStart' : 'UserPromptSubmit',
+      { source: compact ? 'compact' : 'turn' }, binding, pkg);
+    text = result.hookSpecificOutput.additionalContext;
+  } else {
+    const { ompContext } = await import('../../omp/host.mjs');
+    text = await ompContext(binding, { agent: { kind: 'main' } }, pkg);
+  }
+  expect(switched).toBe(true);
+  expect(text).toContain('[nonllis-warning]');
+  expect(text).toContain('Delegation: review.');
+  expect(text).not.toMatch(/lines\/hy|DMS\/HY|obsolete\.md|Customer line: hy/);
+});
+
+it.each(hosts)('%s 工作流开启也不能把未登记的相邻仓作为任务树，回执和后续状态一致', async host => {
+  const { executeTool } = await import('../../extensions/nonllis/tools.ts');
+  const { collectInjectionExtras, renderStartup, renderState } = await import('../../extensions/nonllis/runtime.ts');
+  const fx = makePolyrepo(join(home, 'reuse'));
+  const dot = join(fx.platform, '.nonllis');
+  const path = 'trees/old';
+  const checkout = join(fx.platform, path, 'backend');
+  git('init', '-q', '-b', 'main', checkout);
+  bindPlan(fx.platform, 'backend/src/new.ts');
+  save(join(dot, 'tasks', name, 'task.json'), { name, status: 'in_progress', title: 'wrong tree', worktree_path: path,
+    worktree_bases: { backend: 'main' } });
+  save(join(checkout, 'src/new.ts'), 'other');
+  const ws = await resolvePolyWorkspace(fx.exec, fx.platform, fx.platform, keys.pi, {});
+  const capabilities = { host, workflow: 'on', delegation: 'review' };
+  const packageRoot = packageFor(root, host);
+  const response = await executeTool('nonllis_task', { action: 'start', name },
+    { ws, cwd: fx.platform, exec: fx.exec, capabilities, packageRoot });
+  expect(response.ok).toBe(true);
+  for (const text of [response.text, await renderState(ws, fx.exec, packageRoot, { capabilities }),
+    await renderStartup(ws, fx.exec, packageRoot, capabilities)]) {
+    expect(text).toContain('[nonllis-warning]');
+    expect(text).not.toContain(checkout);
+    expect(text).not.toContain('Specs to read:');
+  }
+  expect(await collectInjectionExtras(ws, fx.exec)).toEqual({});
+});
+
+it('根成员作为最后的兜底，单字母成员也按较具体的逻辑路径归属', async () => {
+  const fx = makePolyrepo(join(home, 'short-member'), { lines: [] });
+  fx.writeReposJson({ root: '.', repos: [{ id: 'platform', path: '.' }, { id: 'other', path: 'a' }] });
+  await fx.git(['worktree', 'add', join(fx.platform, 'a'), '-b', 'short', 'main'], fx.backend);
+  save(join(fx.platform, 'a/src/main.ts'), 'member');
+  const match = bindPlan(fx.platform, 'a/src/main.ts');
+  save(join(fx.platform, '.nonllis/spec/shared/code.md'), rule('src/main.ts'));
+  const result = await match();
+  expect(result.matches.find(m => m.file.endsWith('code.md'))?.hits).toEqual([
+    { path: 'a/src/main.ts', memberPath: 'src/main.ts', rule: 'src/main.ts', kind: 'exact', source: 'both' },
+  ]);
+});
+
+it.each([
+  ['实际检出', [{ id: 'backend', path: 'backend' }, { id: 'frontend', path: './backend/' }]],
+  ['线成员标识', [{ id: 'backend', path: 'backend' }, { id: 'backend', path: 'frontend' }]],
+])('拒绝重复的%s，不在两个逻辑成员间猜测来源', async (reason, repos) => {
+  const fx = makePolyrepo(join(home, 'physical-collision'));
+  fx.writeReposJson({ ...DEFAULT_REPOS_JSON, lines: { dir: 'lines', repos } });
+  const match = bindPlan(fx.platform, 'frontend/src/new.ts');
+  save(join(fx.platform, '.nonllis/RUNTIME/lines', keys.pi + '.json'), { line: 'hy' });
+  save(join(fx.lineRepo('hy', 'backend'), 'src/new.ts'), 'hy');
+  await expect(match()).rejects.toThrow(reason + '重复');
+});
+
+it.each(['startup', 'resume', 'fork', 'compact'])('Codex %s 单独启动或恢复中撤销平铺任务，不留旧任务树', async source => {
+  const { codexContext } = await import('../../codex/hooks.ts');
+  const fx = makePolyrepo(join(home, 'revoked'));
+  const project = fx.platform;
+  const dot = join(project, '.nonllis');
+  const file = join(dot, 'RUNTIME/sessions', keys.codex + '.json');
+  const code = join(project, 'trees/current/backend');
+  await fx.git(['worktree', 'add', '-q', '-b', 'active-revoked', code], fx.backend);
+  save(file, { task: name, checkout: '.' });
+  save(join(dot, 'tasks', name, 'task.json'), {
+    name, title: 'test', status: 'in_progress', worktree_path: 'trees/current',
+    branch: 'active-revoked', worktree_bases: { backend: 'main' },
+  });
+  const ws = await resolvePolyWorkspace(fx.exec, project, project, keys.codex, {});
+  const run = exec => codexContext('SessionStart', { source },
+    { ws, exec, workflow: 'on', delegation: 'review' }, packageFor(root, 'codex'));
+  expect((await run(fx.exec)).hookSpecificOutput.additionalContext).toContain(code);
+  let changed = false;
+  const result = await run((cmd, args, opts) => {
+    if (isBranch(args) && opts?.cwd === code) {
+      save(file, { task: null, checkout: '.' });
+      changed = true;
+    }
+    return fx.exec(cmd, args, opts);
+  });
+  expect(changed).toBe(true);
+  const text = result.hookSpecificOutput.additionalContext;
+  expect(text).toContain('[nonllis-warning]');
+  expect(text).toContain('Delegation: review.');
+  expect(text).not.toMatch(/active-revoked|trees\/current/);
+});
+
+it('Git 返回时使用最新规范，对查询期间改变的成员布局要求重查', async () => {
+  const fx = makePolyrepo(join(home, 'metadata-change'), { lines: [] });
+  const meta = join(fx.platform, '.nonllis');
+  fx.writeReposJson({ root: '.', repos: DEFAULT_REPOS_JSON.repos });
+  const match = bindPlan(fx.platform, 'backend/src/main.ts');
+  const file = join(meta, 'spec/shared/path.md');
+  save(file, rule('old.ts'));
+  const advice = await import('../../extensions/nonllis/spec-advice.ts');
+  const original = advice.specAdvice;
+  function change(update) {
+    return vi.spyOn(advice, 'specAdvice').mockImplementationOnce((scope, exec, ...rest) =>
+      original(scope, (...args) => {
+        update();
+        return exec(...args);
+      }, ...rest));
+  }
+  const ruleChange = change(() => save(file, rule('src/main.ts')));
+  try {
+    expect((await match()).matches[0]?.hits[0].rule).toBe('src/main.ts');
+  } finally { ruleChange.mockRestore(); }
+  const move = change(() => fx.writeReposJson({ root: 'other', repos: DEFAULT_REPOS_JSON.repos }));
+  try {
+    await expect(match()).rejects.toThrow(/成员|manifest|检出/);
+  } finally { move.mockRestore(); }
+});
+
+async function movingTree() {
+  const fx = makePolyrepo(join(home, 'moving-tree'), { lines: [] });
+  const project = fx.platform;
+  const match = bindPlan(project, 'backend/new.ts');
+  const code = join(project, 'trees/current/backend');
+  await fx.git(['worktree', 'add', '-q', '-b', 'work', code], fx.backend);
+  save(join(project, '.nonllis/tasks', name, 'task.json'), {
+    name, title: 'move', status: 'in_progress', worktree_path: 'trees/current',
+    branch: 'work', worktree_bases: { backend: 'main' },
+  });
+  const ws = await resolvePolyWorkspace(fx.exec, project, project, keys.pi, {});
+  let changed = false;
+  function switchDuring(exec, startup = false) {
+    return (cmd, args, opts) => {
+      if (!changed && opts?.cwd === code &&
+          (startup ? isBranch(args) : args.some(s => s.startsWith('--glob=')))) {
+        git('-C', code, 'switch', '-qc', 'other');
+        save(join(code, 'new.ts'), 'other');
+        changed = true;
+      }
+      return exec(cmd, args, opts);
+    };
+  }
+  return { fx, match, code, ws, switchDuring, changed: () => changed };
+}
+
+it.each(['换分支', '移除后原址另建'])('CLI 采集期间任务树%s，当轮撤回匹配', async mutation => {
+  const { code, fx, match, switchDuring, changed } = await movingTree();
+  expect((await match()).matches[0].hits[0].source).toBe('planned');
+  const advice = await import('../../extensions/nonllis/spec-advice.ts');
+  const original = advice.specAdvice;
+  const spy = vi.spyOn(advice, 'specAdvice').mockImplementationOnce(async (scope, exec, ...rest) => {
+    if (mutation === '换分支') return original(scope, switchDuring(exec), ...rest);
+    await fx.git(['worktree', 'remove', code], fx.backend);
+    git('init', '-q', '-b', 'work', code);
+    save(join(code, 'foreign.ts'), 'other');
+    return original(scope, exec, ...rest);
+  });
+  try {
+    await expect(match()).rejects.toThrow(/检出|worktree|checkout/);
+    expect(spy).toHaveBeenCalledOnce();
+    if (mutation === '换分支') expect(changed()).toBe(true);
+  } finally { spy.mockRestore(); }
+});
+
+it.each(['extras', 'state', 'startup', 'pi', 'codex', 'omp'])('%s 任务树采集期间换分支，撤回旧摘要和推荐', async phase => {
+  const { collectInjectionExtras, renderSnapshot, renderStartup, renderState } = await import('../../extensions/nonllis/runtime.ts');
+  const { code, fx, ws, switchDuring, changed } = await movingTree();
+  const host = hosts.includes(phase) ? phase : 'pi';
+  const caps = { host, workflow: 'on', delegation: 'review' };
+  const pkg = packageFor(root, host);
+  const exec = switchDuring(fx.exec, phase === 'startup');
+  expect(await renderState(ws, fx.exec, pkg, { capabilities: caps })).toContain('path.md');
+  if (phase === 'extras') {
+    expect(await collectInjectionExtras(ws, exec)).toEqual({});
+  } else {
+    const text = phase === 'state' ? await renderState(ws, exec, pkg, { capabilities: caps })
+      : phase === 'startup' ? await renderStartup(ws, exec, pkg, caps)
+      : Object.values(await renderSnapshot(ws, exec, pkg, caps, { startup: true, state: true })).join('\n');
+    expect(text).toContain('[nonllis-warning]');
+    expect(text).not.toContain(code);
+    expect(text).not.toMatch(/trees\/current|path\.md|branch: (work|other)/i);
+  }
+  expect(changed()).toBe(true);
+});
+
+it.each([true, false])('旧任务树未记录分支，区分分支切换和普通新增文件，切换=%s', async switchBranch => {
+  const { code, fx, match, switchDuring, changed } = await movingTree();
+  const file = join(fx.platform, '.nonllis/tasks', name, 'task.json');
+  const task = JSON.parse(readFileSync(file, 'utf8'));
+  delete task.branch;
+  save(file, task);
+  const advice = await import('../../extensions/nonllis/spec-advice.ts');
+  const original = advice.specAdvice;
+  const spy = vi.spyOn(advice, 'specAdvice').mockImplementationOnce((scope, exec, ...rest) => {
+    if (switchBranch) return original(scope, switchDuring(exec), ...rest);
+    save(join(code, 'new.ts'), 'work');
+    return original(scope, exec, ...rest);
+  });
+  try {
+    if (switchBranch) await expect(match()).rejects.toThrow(/检出/);
+    else expect((await match()).matches[0].hits[0]).toMatchObject({ path: 'backend/new.ts', source: 'both' });
+    expect(changed()).toBe(switchBranch);
+  } finally { spy.mockRestore(); }
+});
+
+it('两个阶段间任务树换分支，不能拼接已过时的启动摘要', async () => {
+  const { renderSnapshot } = await import('../../extensions/nonllis/runtime.ts');
+  const { code, fx, ws } = await movingTree();
+  let switched = false;
+  const snapshot = await renderSnapshot(ws, fx.exec, root, { host: 'pi', workflow: 'on', delegation: 'review' }, {
+    startup: true, state: true,
+    source() {
+      git('-C', code, 'switch', '-qc', 'other');
+      switched = true;
+    },
+  });
+  expect(switched).toBe(true);
+  expect(snapshot.state).toContain('[nonllis-warning]');
+  expect(snapshot.startup).toBeUndefined();
+});
+
+it.each(['match', 'startup', 'snapshot', 'extras', 'state'])('单仓关联检出从本目录采集期间换分支，%s 当轮撤回旧内容', async phase => {
+  const { renderStartup, renderSnapshot, renderState, collectInjectionExtras } = await import('../../extensions/nonllis/runtime.ts');
+  git('init', '-q', '-b', 'main');
+  save(join(dot, 'spec/index.md'), '# Index');
+  git('add', '.');
+  git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'initial');
+  const code = join(home, 'topic');
+  git('worktree', 'add', '--quiet', '-b', 'topic', code);
+  save(pointer('pi'), { task: name, checkout: '../topic' });
+  save(join(code, '.nonllis/tasks', name, 'task.json'), { name, title: 'topic', status: 'in_progress' });
+  save(join(code, '.nonllis/tasks', name, 'prd.md'), plan('next.ts'));
+  save(join(code, '.nonllis/spec/linked.md'), rule('next.ts'));
+  const match = () => matchSpecs(root, { host: 'pi', session }, code);
+  expect((await match()).matches[0].hits[0].source).toBe('planned');
+  const exec = inspectionExec(code);
+  const ws = await resolvePolyWorkspace(exec, code, code, keys.pi, {});
+  expect(ws.isWorktree).toBe(true);
+  const caps = { host: 'pi', workflow: 'on', delegation: 'review' };
+  let changed = false;
+  function change() {
+    if (changed) return;
+    git('-C', code, 'switch', '-qc', 'other');
+    save(join(code, 'next.ts'), 'other');
+    changed = true;
+  }
+  const during = run => (cmd, args, opts) => {
+    if (opts?.cwd === code && (phase === 'startup' ? isBranch(args) : args.some(s => s.startsWith('--glob=')))) change();
+    return run(cmd, args, opts);
+  };
+  if (phase === 'match') {
+    const advice = await import('../../extensions/nonllis/spec-advice.ts');
+    const original = advice.specAdvice;
+    const spy = vi.spyOn(advice, 'specAdvice').mockImplementationOnce((scope, run, ...rest) =>
+      original(scope, during(run), ...rest));
+    try { await expect(match()).rejects.toThrow(/检出|checkout/); }
+    finally { spy.mockRestore(); }
+  } else if (phase === 'extras') {
+    expect(await collectInjectionExtras(ws, during(exec))).toEqual({});
+  } else {
+    const text = phase === 'startup' ? await renderStartup(ws, during(exec), root, caps)
+      : phase === 'state' ? await renderState(ws, during(exec), root, { capabilities: caps })
+      : Object.values(await renderSnapshot(ws, exec, root, caps, {
+        startup: true, state: true, source: change,
+      })).join('\n');
+    expect(text).toContain('[nonllis-warning]');
+    expect(text).not.toMatch(/linked\.md|Branch: |topic/);
+  }
+  expect(changed).toBe(true);
+});
+
+it.each(['single', 'main-member', 'line-member'])('普通检出也不能在 %s 分支切换后拼接旧摘要', async which => {
+  const { renderSnapshot } = await import('../../extensions/nonllis/runtime.ts');
+  const fx = makePolyrepo(join(home, 'shift'));
+  const single = which === 'single';
+  const project = single ? fx.backend : fx.platform;
+  const code = which === 'line-member' ? fx.lineRepo('hy', 'backend') : fx.backend;
+  bindPlan(project, single ? 'new.ts' : 'backend/new.ts');
+  if (which === 'line-member') save(join(project, '.nonllis/RUNTIME/lines', keys.pi + '.json'), { line: 'hy' });
+  const ws = await resolvePolyWorkspace(fx.exec, project, project, keys.pi, {});
+  const source = () => git('-C', code, 'switch', '-qc', 'other');
+  const snapshot = await renderSnapshot(ws, fx.exec, root, { host: 'pi', workflow: 'on', delegation: 'review' }, {
+    startup: true, state: true, source,
+  });
+  expect(snapshot.state).toContain('[nonllis-warning]');
+  expect(snapshot.startup).toBeUndefined();
+});
+
+it.each(['single', 'linked', 'remote', 'discover', 'adopt', 'main-member', 'line-member', 'after', 'remote-after'])(
+  '首次启动或接续时切换分支 %s，写前暂停，写后撤回旧提示', async phase => {
+    const { executeTool } = await import('../../extensions/nonllis/tools.ts');
+    const fx = makePolyrepo(join(home, 'start-switch'));
+    const multi = ['main-member', 'line-member', 'after'].includes(phase);
+    const linked = ['linked', 'remote', 'discover', 'remote-after'].includes(phase);
+    const checkout = linked ? join(home, 'topic') : multi ? fx.platform : fx.backend;
+    if (linked) await fx.git(['worktree', 'add', '-q', '-b', 'topic', checkout], fx.backend);
+    const project = linked && phase !== 'linked' ? fx.backend : checkout;
+    const code = !multi ? checkout : phase === 'line-member' ? fx.lineRepo('hy', 'backend') : fx.backend;
+    const dot = join(checkout, '.nonllis');
+    const target = multi ? 'backend/next.ts' : 'next.ts';
+    const task = join(dot, 'tasks', name, 'task.json');
+    const status = phase === 'adopt' ? 'in_progress' : 'planning';
+    save(task, { name, status, title: 'move' });
+    const prd = '## Requirements\n- Add the route\n## Acceptance Criteria\n- [ ] New source matched\n';
+    save(join(dirname(task), 'prd.md'), prd + plan(target));
+    save(join(dot, 'spec/shared/before.md'), rule(target));
+    if (phase === 'line-member') save(join(dot, 'RUNTIME/lines', keys.pi + '.json'), { line: 'hy' });
+    const ws = await resolvePolyWorkspace(fx.exec, project, project, keys.pi, {});
+    const file = join(ws.repoRoot, '.nonllis/RUNTIME/sessions', keys.pi + '.json');
+    const after = phase.endsWith('after');
+    let switched = false;
+    const exec = async (cmd, args, opts) => {
+      const answer = await fx.exec(cmd, args, opts);
+      const hit = phase === 'discover' ? args[0] === 'worktree' :
+        after ? existsSync(file) : isBranch(args);
+      if (hit && !switched) {
+        git('-C', code, 'switch', '-qc', 'other');
+        save(join(dot, 'spec/shared/other.md'), rule(target));
+        switched = true;
+      }
+      return answer;
+    };
+    const result = await executeTool('nonllis_task', { action: 'start', name },
+      { ws, cwd: project, exec, packageRoot: root, capabilities: { host: 'pi', workflow: 'on', delegation: 'review' } });
+    expect(switched).toBe(true);
+    expect(result.ok).toBe(after);
+    expect(result.ok ? result.text : result.error).toMatch(after ? /\[nonllis-warning\]/ : /checkout changed/i);
+    expect(JSON.stringify(result)).not.toMatch(/Branch: |Repo backend:|Specs to read:|before\.md|other\.md/);
+    expect(existsSync(file)).toBe(after);
+    expect(JSON.parse(readFileSync(task, 'utf8')).status).toBe(after ? 'in_progress' : status);
+  },
+);
+
+it.each(['legacy', 'branch', 'planning', 'deleted', 'steady'])('接续时复核实际任务树成员 %s，常驻成员未变也不能用错分支', async phase => {
+  const { executeTool } = await import('../../extensions/nonllis/tools.ts');
+  const { code, fx, ws } = await movingTree();
+  const meta = join(fx.platform, '.nonllis');
+  const file = join(meta, 'tasks', name, 'task.json');
+  const own = join(meta, 'RUNTIME/sessions', keys.pi + '.json');
+  rmSync(own);
+  const task = JSON.parse(readFileSync(file, 'utf8'));
+  if (phase === 'planning') {
+    task.status = 'planning';
+    save(join(dirname(file), 'prd.md'), '## Requirements\n- verify\n## Acceptance Criteria\n- [ ] visible\n' + plan('backend/new.ts'));
+  }
+  if (phase === 'legacy') delete task.branch;
+  save(file, task);
+  let observed = false;
+  const exec = async (cmd, args, opts) => {
+    const answer = await fx.exec(cmd, args, opts);
+    if (!observed && isBranch(args)) {
+      observed = true;
+      if (phase === 'steady') save(join(code, 'new.ts'), 'ok');
+      else if (phase === 'deleted') await fx.git(['worktree', 'remove', code], fx.backend);
+      else git('-C', code, 'switch', '-qc', 'other');
+    }
+    return answer;
+  };
+  const result = await executeTool('nonllis_task', { action: 'start', name }, { ws, cwd: fx.platform, exec, packageRoot: root });
+  expect(observed).toBe(true);
+  expect(result.ok).toBe(phase === 'steady');
+  expect(existsSync(own)).toBe(phase === 'steady');
+  if (phase === 'steady') expect(result.text).toContain('path.md');
+  else {
+    expect(result.error).toMatch(/checkout changed/i);
+    expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual(task);
+  }
+});
+
+it.each(['held', 'changed', 'unbound'])('关联检出有同名任务 %s，回执、档位和规范必须来自同一目录', async phase => {
+  const { executeTool } = await import('../../extensions/nonllis/tools.ts');
+  git('init', '-q', '-b', 'main');
+  save(join(dot, 'spec/index.md'), '# Index');
+  git('add', '.');
+  git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'initial');
+  const dir = id => join(home, id, '.nonllis/tasks', name);
+  const file = id => join(dir(id), 'task.json');
+  for (const id of ['first', 'second']) {
+    git('worktree', 'add', '--quiet', '-b', id, join(home, id));
+    save(file(id), { name, status: phase === 'changed' && id === 'first' ? 'planning' : 'in_progress', title: id });
+    save(join(dir(id), 'prd.md'), '## Requirements\n- verify\n## Acceptance Criteria\n- [ ] visible\n' + plan(id + '.ts'));
+    save(join(home, id, '.nonllis/spec', id + '.md'), rule(id + '.ts'));
+  }
+  const own = pointer('pi');
+  const select = id => save(own, { task: name, checkout: '../' + id });
+  if (phase === 'held') select('second');
+  if (phase === 'changed') select('first');
+  const raw = inspectionExec(cwd);
+  const ws = await resolvePolyWorkspace(raw, cwd, cwd, keys.pi, {});
+  let changed = false;
+  const exec = async (cmd, args, opts) => {
+    const answer = await raw(cmd, args, opts);
+    if (phase === 'changed' && !changed && JSON.parse(readFileSync(file('first'), 'utf8')).status === 'in_progress') {
+      select('second');
+      changed = true;
+    }
+    return answer;
+  };
+  const result = await executeTool('nonllis_task', { action: 'start', name, tier: 'normal' }, { ws, cwd, exec, packageRoot: root });
+  if (phase === 'changed') {
+    expect(changed).toBe(true);
+    expect(result.ok).toBe(true);
+    expect(result.text).toContain('[nonllis-warning]');
+    expect(result.text).not.toMatch(/first|second|Specs to read:|Code root:/);
+  } else if (phase === 'held') {
+    expect(result.ok).toBe(true);
+    expect(result.text).toContain(join(home, 'second'));
+    expect(result.text).toContain('second.md');
+    expect(result.text).not.toContain('first');
+    expect(JSON.parse(readFileSync(file('second'), 'utf8')).tier).toBe('normal');
+    expect(JSON.parse(readFileSync(file('first'), 'utf8')).tier).toBeUndefined();
+  } else {
+    expect(result.ok).toBe(false);
+    expect(existsSync(own)).toBe(false);
+    for (const id of ['first', 'second']) expect(JSON.parse(readFileSync(file(id), 'utf8')).tier).toBeUndefined();
+  }
+});
+
+it.each(['task', 'prd', 'link', 'owner', 'after'])('启动读分支时 %s 改变，保护新的任务记录与选择', async phase => {
+  const { executeTool } = await import('../../extensions/nonllis/tools.ts');
+  const fx = makePolyrepo(join(home, 'updated-state'), { lines: [] });
+  const project = fx.platform;
+  const own = join(project, '.nonllis/RUNTIME/sessions', keys.pi + '.json');
+  const dir = join(project, '.nonllis/tasks', name);
+  const file = join(dir, 'task.json');
+  const prd = join(dir, 'prd.md');
+  const initial = { name, status: 'planning', title: 'initial' };
+  save(file, initial);
+  save(prd, '## Requirements\n- change\n## Acceptance Criteria\n- [ ] done\n' + plan('backend/new.ts'));
+  save(join(project, '.nonllis/spec/shared/path.md'), rule('backend/new.ts'));
+  const ws = await resolvePolyWorkspace(fx.exec, project, project, keys.pi, {});
+  let changed = false;
+  const exec = async (cmd, args, opts) => {
+    const answer = await fx.exec(cmd, args, opts);
+    if (!changed && isBranch(args) && (phase !== 'after' || existsSync(own))) {
+      changed = true;
+      if (phase === 'owner') save(own, { task: null, checkout: '.' });
+      if (phase === 'task') save(file, { ...initial, title: 'replacement' });
+      if (phase === 'prd' || phase === 'after') save(prd, plan('another.md'));
+      if (phase === 'link') {
+        const outside = join(home, 'replacement');
+        renameSync(prd, outside);
+        symlinkSync(outside, prd);
+      }
+    }
+    return answer;
+  };
+  const result = await executeTool('nonllis_task', { action: 'start', name }, { ws, cwd: project, exec, packageRoot: root });
+  expect(changed).toBe(true);
+  expect(result.ok).toBe(phase === 'after');
+  if (phase === 'after') {
+    expect(result.text).toContain('[nonllis-warning]');
+    expect(result.text).not.toMatch(/Specs to read:|Branch: /);
+  } else {
+    expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual(phase === 'task' ? { ...initial, title: 'replacement' } : initial);
+    if (phase === 'owner') expect(JSON.parse(readFileSync(own, 'utf8')).task).toBe(null);
+    else expect(existsSync(own)).toBe(false);
+  }
+});
+
+async function duplicateCheckouts(side) {
+  git('init', '-q', '-b', 'main');
+  save(join(dot, 'spec/index.md'), '# Index');
+  git('add', '.');
+  git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'initial');
+  const topic = join(home, 'topic');
+  git('worktree', 'add', '--quiet', '-b', 'topic', topic);
+  const project = side === 'main' ? cwd : topic;
+  const owner = side === 'main' ? topic : cwd;
+  const file = dir => join(dir, '.nonllis/tasks', name, 'task.json');
+  for (const dir of [cwd, topic]) {
+    save(file(dir), { name, title: dir === owner ? 'owner' : 'duplicate', status: 'in_progress' });
+    save(join(dirname(file(dir)), 'prd.md'), plan('new.ts'));
+    save(join(dir, '.nonllis/spec/task.md'), rule('new.ts'));
+  }
+  save(pointer('pi'), { task: name, checkout: side === 'main' ? '../topic' : '.' });
+  const match = () => matchSpecs(root, { host: 'pi', session }, project);
+  const exec = inspectionExec(project);
+  const ws = await resolvePolyWorkspace(exec, project, project, keys.pi, {});
+  return { project, owner, topic, file, match, exec, ws };
+}
+
+it.each(['main', 'linked'])('指针和当前 %s 检出各有同名任务，拒绝在另一副本上升档和推荐', async side => {
+  const { executeTool } = await import('../../extensions/nonllis/tools.ts');
+  const { project, owner, topic, file, match, exec, ws } = await duplicateCheckouts(side);
+  const run = () => executeTool('nonllis_task', { action: 'start', name, tier: 'normal' }, { ws, cwd: project, exec, packageRoot: root });
+  expect((await run()).ok).toBe(false);
+  for (const dir of [cwd, topic]) expect(JSON.parse(readFileSync(file(dir), 'utf8')).tier).toBeUndefined();
+  await expect(match()).rejects.toThrow(/checkout/i);
+  rmSync(dirname(file(project)), { recursive: true });
+  expect((await match()).root).toBe(owner);
+  expect((await run()).text).toContain('task.md');
+  expect(JSON.parse(readFileSync(file(owner), 'utf8')).tier).toBe('normal');
+});
+
+it.each(['list', 'timeout', 'here', 'there', 'switched', 'last-check', 'restored', 'merged', 'link', 'changed'])(
+  '检出登记或同名副本状态为 %s，只有核实原任务目录已不存在才能在新目录接续', async fault => {
+    const { executeTool } = await import('../../extensions/nonllis/tools.ts');
+    const { project, owner, file, exec: raw, ws } = await duplicateCheckouts('main');
+    const target = file(project);
+    const origin = dirname(file(owner));
+    const own = pointer('pi');
+    const before = path => readFileSync(path, 'utf8');
+    if (['last-check', 'restored', 'merged', 'link', 'changed'].includes(fault)) rmSync(origin, { recursive: true });
+    if (fault === 'link') symlinkSync(join(home, 'absent'), origin);
+    if (fault === 'restored' || fault === 'changed') {
+      save(target, { name, title: 'planning', status: 'planning' });
+      save(join(dirname(target), 'prd.md'), '## Requirements\n- check\n## Acceptance Criteria\n- [ ] ok\n' + plan('new.ts'));
+    }
+    const initial = before(target), pointerText = before(own);
+    let failed = false;
+    const exec = async (cmd, args, opts) => {
+      const answer = await raw(cmd, args, opts);
+      const list = args[0] === 'worktree' && args[1] === 'list';
+      const identity = args.includes('--git-common-dir');
+      if (!failed && ((list && ['list', 'timeout'].includes(fault)) ||
+        (identity && opts.cwd === (fault === 'here' ? project : owner) && ['here', 'there'].includes(fault)))) {
+        failed = true;
+        if (fault === 'timeout') throw Error('test timeout');
+        return { code: 1, stdout: '', stderr: 'unverified' };
+      }
+      if (!failed && ((fault === 'switched' && list) || (fault === 'last-check' && identity && opts.cwd === owner) ||
+        (['restored', 'changed'].includes(fault) && isBranch(args)))) {
+        failed = true;
+        if (fault === 'restored') save(file(owner), { name, title: 'recreated', status: 'in_progress' });
+        else git('-C', owner, 'switch', '-qc', 'another');
+      }
+      return answer;
+    };
+    const result = await executeTool('nonllis_task', { action: 'start', name, tier: 'normal' },
+      { ws, cwd: project, exec, packageRoot: root });
+    expect(failed).toBe(!['merged', 'link'].includes(fault));
+    if (fault === 'merged') {
+      expect(result.ok).toBe(true);
+      expect(result.text).toContain('task.md');
+      expect(JSON.parse(before(target)).tier).toBe('normal');
+    } else {
+      expect(before(target)).toBe(initial);
+      expect(before(own)).toBe(pointerText);
+      expect(result.ok).toBe(false);
+      if (existsSync(file(owner))) expect(JSON.parse(before(file(owner))).tier).toBeUndefined();
+    }
+  },
+);
+
+it.each(['discover', 'held-discover', 'held', 'steady', 'detached', 'adopt', 'fail', 'copied', 'tag', 'tag-adopt', 'prefix', 'tag-prefix'])(
+  '关联目录发起主检出任务 %s，发现、登记、落盘和回执采用同一目标分支', async phase => {
+    const { executeTool } = await import('../../extensions/nonllis/tools.ts');
+    const { project, owner, file, exec: raw, ws } = await duplicateCheckouts('linked');
+    rmSync(dirname(file(project)), { recursive: true });
+    const held = phase.startsWith('held');
+    const own = pointer('pi');
+    if (!held) rmSync(own);
+    if (phase === 'detached') git('-C', owner, 'switch', '--detach', '-q');
+    const branch = phase === 'detached' ? 'HEAD' : phase.endsWith('prefix') ? 'heads/main' : 'main';
+    if (phase.endsWith('prefix')) git('-C', owner, 'switch', '-qc', branch);
+    if (phase.startsWith('tag')) git('-C', owner, 'tag', branch);
+    const task = { name, title: 'active', status: phase.endsWith('adopt') ? 'in_progress' : 'planning' };
+    save(file(owner), task);
+    save(join(dirname(file(owner)), 'prd.md'), '## Requirements\n- check\n## Acceptance Criteria\n- [ ] ok\n' + plan('new.ts'));
+    let switched = false;
+    const exec = async (cmd, args, opts) => {
+      const answer = await raw(cmd, args, opts);
+      if (!switched && phase.endsWith('discover') && args[0] === 'worktree') {
+        git('-C', owner, 'switch', '-qc', 'another');
+        switched = true;
+      }
+      if (phase === 'copied' && isBranch(args)) save(file(project), { ...task, title: 'copy' });
+      if (phase === 'fail' && isBranch(args)) return { code: 1, stdout: '', stderr: 'failure' };
+      return answer;
+    };
+    const result = await executeTool('nonllis_task', { action: 'start', name }, { ws, cwd: project, exec, packageRoot: root });
+    expect(switched).toBe(phase.endsWith('discover'));
+    const stored = JSON.parse(readFileSync(file(owner), 'utf8'));
+    if (switched || phase === 'fail' || phase === 'copied') {
+      if (phase === 'copied') expect(JSON.parse(readFileSync(file(project), 'utf8')).title).toBe('copy');
+      expect(result.ok).toBe(false);
+      expect(stored).toEqual(task);
+      expect(existsSync(own)).toBe(held);
+    } else {
+      expect(result.ok).toBe(true);
+      expect(result.text).toContain('task.md');
+      if (!phase.endsWith('adopt')) {
+        expect(result.text).toContain('Branch: ' + branch);
+        expect(stored.branch).toBe(branch);
+      }
+      expect(JSON.parse(readFileSync(own, 'utf8'))).toMatchObject({ task: name, checkout: '.', branch });
+    }
+  },
+);

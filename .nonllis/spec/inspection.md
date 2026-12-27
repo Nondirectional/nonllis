@@ -2,6 +2,9 @@
 applies-to:
   - cli/inspect.mjs
   - cli/context.mjs
+  - cli/spec.mjs
+  - extensions/nonllis/spec-advice.ts
+  - delegate/context.ts
   - delegate/guides.mjs
   - extensions/nonllis/context.ts
   - test/unit/cli-context.test.mjs
@@ -40,6 +43,13 @@ max-lines: 80
 - 在首次读取处校验类型。先于绑定的文件同样要覆盖。`readMetadataText` 以非阻塞方式复查普通文件，避免没有写端的管道挂起。候选任务、客户线、最新日志要核对各级目录和文件链接，避免读取外部数据后才拒绝。
 
 选线、状态显示、派发的依据不同。曾经只在状态段屏蔽完成态，启动摘要仍会采纳原客户线。直接把缺少派发信息判为任务失效又会拒绝有效的旧镜像。修改这条链路时，要对照自有会话、无主镜像、他人持有和完成态，分别检查真实宿主启动、状态段、压缩恢复与 CLI。
+
+## 规范命中与同轮变化
+
+- `nonllis spec match pi --path src/file.ts` 是当前检出的显式预查，只看传入的逻辑相对路径。带 `--session` 时须验证指定的活动任务，才合并该任务计划与 Git 改动。可多次传 `--path`，用 `--json` 输出结构化结果。命中显示来源、完整路径、实际匹配的成员内路径（如有）、规则与匹配类别。路径解释见 [worktree-provision.md](./worktree-provision.md)。
+- `renderSnapshot` 供三个宿主复用。在读取异步数据前保留原会话视图、任务与检出状态，返回前复核。用 `sameSessionView` 检查原工作区，避免只验证一次刷新后的对象。只读命令也要复查最初的绑定。
+- `inspectionGuard` 对关联检出检查登记和分支。`checkoutStamp` 用于识别同一轮内可观察的 Git 目录与 HEAD 变化。它没有锁定工作区，不能代替下一轮重新绑定。遇到切换时丢弃混合结果，保留重新核对提示。
+- 反例包括 Git 查询中切换任务、客户线或检出，任务记录不变但实际成员已变，以及当前检出和绑定检出都有同名副本。逐项检查启动、常规输入、恢复、查询和最终回执，不能把旧计划与新检出拼在一起。
 
 ## Git 也可能写文件
 

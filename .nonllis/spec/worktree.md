@@ -64,6 +64,13 @@ pi 的会话 cwd 在构造时定死、没有 setter（`newSession` / `fork` 也�
 - `start`（幂等 / 收养路径）在任务根 ≠ 会话 checkout 时返回文本同样带 `Code root:` 与一句绝对路径纪律说明（文件工具用绝对路径、git 用 `git -C <Code root>`）；不拦（pi 无法机器拦截内置工具落点）。
 - spec 是分支作用域：单仓下任务在 worktree 时 spec 的权威副本在任务根 checkout，读/写用 `<Code root>/.nonllis/spec/...`；polyrepo 的 spec 恒在纪律根，不随任务树移动。
 
+### 启动与重入的归属检查
+
+- `start` 定位任务前记录原检出，定位后核对目标目录和实际任务树成员。即使旧任务没有分支信息，也要观察任务树的检出，不能只检查常驻成员。跨检出发现任务时从目标取分支，在主检出与关联检出之间双向核实。
+- `branch` 只从完整引用去掉 `refs/heads/`，保留分离头 `HEAD`。分支与标签都叫 `main` 时，Git 的缩写可为 `heads/main`，而 `heads/main` 本身也可以是真实分支名。
+- 两棵关联工作树都有同名任务时，按会话已持有的任务目录重入。缺少唯一依据，或当前检出与指针目标各有同名副本时，先消除歧义。合流后的接续要核实原检出登记和原任务目录的缺失。查询超时或读到悬空链接都不能当作已清理。不能按枚举顺序任选其一，否则可能在甲仓升档却推荐乙仓规范。
+- 写任务或指针前复核记录、计划、成员和原会话。返回工具回执前再次核对。写入后才观察到切换时，保留已完成操作的事实，撤回旧指引并提示重新核实。无锁检查不能保证任意瞬时变化都可见。
+
 ## 错误矩阵
 
 | 场景 | 结果 |
@@ -113,7 +120,7 @@ pi 的会话 cwd 在构造时定死、没有 setter（`newSession` / `fork` 也�
 
 ## 性能代价
 
-`list` 的 `Worktrees:` 段与 `status` 的 tasks 段会对每个 checkout 的每个任务跑一次 `git ls-files`（3s 超时上限/次）。worktree × 任务数多时会变慢，但只在显式调用时发生。每轮注入在有活动任务时会跑 `Specs to read:` 的采集（每代码根 3 次 git，见 `worktree-provision.md`）。
+`list` 的 `Worktrees:` 段与 `status` 的 tasks 段会对每个 checkout 的每个任务跑一次 `git ls-files`（3s 超时上限/次）。worktree × 任务数多时会变慢，但只在显式调用时发生。每轮注入在有活动任务时会跑 `Specs to read:` 的采集（改动采集每根最多 3 次 Git 查询，登记与检出检查另计，见 `worktree-provision.md`）。
 
 ## Why
 

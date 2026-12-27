@@ -13,6 +13,7 @@
 
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
   readFileSync,
   readdirSync,
@@ -21,7 +22,7 @@ import {
 } from "node:fs";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { readMetadataText, writeFileAtomic } from "./atomic.ts";
-import { withCloseLock } from "./close-files.ts";
+import { checkedPath, withCloseLock } from "./close-files.ts";
 import { branch, classifyTaskCommits, dirtyCount, taskCommitsFor, taskCommitsForAll, type TaskCommit } from "./git.ts";
 import type { ExecFn } from "./git.ts";
 import {
@@ -45,6 +46,7 @@ import {
   type Tier,
 } from "./tier.ts";
 import { loadReposConfig } from "./repos-config.ts";
+import { safeRelativePath } from "./provision.ts";
 import { hostWorkflow, workflowTier } from "./workflow.ts";
 import { ompCommitRule } from "../../delegate/skills.mjs";
 import type { Capabilities } from "./capabilities.ts";
@@ -52,11 +54,13 @@ import type { DelegateMode } from "../../delegate/toggle.ts";
 import {
   canonicalPath,
   checkoutRelPath,
+  checkoutStamp,
   isValidLineName,
   listWorktrees,
   projectWorktrees,
   relativeCheckout,
   repoLevelActionError,
+  taskTreeRepos,
   worktreeListOf,
   type Workspace,
 } from "./workspace.ts";
@@ -697,11 +701,16 @@ export interface TaskActionParams {
   tier?: string;
 }
 
-/** 来自宿主的当前设置。仅用于展示下一步，不接受模型传参。 */
+/** 只对一次启动有效，避免跨任务重用上次的目录或分支判断。 */
+export type StartCheck = (dir: string, task: TaskJson) => boolean;
+
+/** 来自宿主的当前设置和回执观察器，不接受模型传参。 */
 export interface StartView {
   host?: Capabilities["host"];
   delegation?: DelegateMode;
   skillPrefix?: string;
+  /** 启动回执沿用写入前的检出身份，防止重新取快照时漏掉刚发生的切换。 */
+  onCheckout?: (changed: StartCheck) => void;
 }
 
 /**
@@ -761,6 +770,7 @@ export async function locateTaskDir(
   ws: Workspace,
   exec: ExecFn,
   name: string,
+  start?: { held: string | null },
 ): Promise<{ dir: string; checkout: string; branch: string | null; conflict?: string[] } | null> {
   // here 候选改用 findTaskDir：按线 → 平铺探，双份或任一份目录存在时都可能拿 conflict，
   // 由调用方（start / archive）决定是否拒绝；readActiveTask 那边的双份口径是取第一个不报错。
@@ -780,19 +790,25 @@ export async function locateTaskDir(
     return { dir: here.dir, checkout: checkoutRelPath(ws), branch: null };
   }
   const mainDir = taskDir(ws.repoRoot, name);
-  if (ws.isWorktree && existsSync(mainDir)) {
+  // 启动必须拿到目标自己的分支。主检出也是远端目标，不能用当前关联检出的分支代替。
+  if (!start && ws.isWorktree && existsSync(mainDir)) {
     return { dir: mainDir, checkout: ".", branch: null };
   }
+  const matches = [];
   for (const entry of await listWorktrees(exec, ws)) {
     if (resolve(entry.path) === resolve(ws.checkoutRoot)) {
       continue;
     }
     const dir = taskDir(entry.path, name);
     if (existsSync(dir)) {
-      return { dir, checkout: relativeCheckout(ws.repoRoot, entry.path), branch: entry.branch };
+      const match = { dir, checkout: relativeCheckout(ws.repoRoot, entry.path), branch: entry.branch };
+      // 同名任务可能存在于不同的关联检出。幂等启动只认本会话持有的目录，不依赖 Git 输出顺序。
+      if (!start || start.held === dir) return match;
+      matches.push(match);
     }
   }
-  return null;
+  if (matches.length > 1) return { ...matches[0], conflict: matches.map(item => item.dir) };
+  return matches[0] ?? null;
 }
 
 /** `params.tier` 的校验：缺省 / 空串视为未传；非法值报错并列出合法值（不猜）。 */
@@ -809,10 +825,31 @@ function requestedTier(
   return { ok: true, tier: value };
 }
 
+/** 启动和只读查询共用同一目录边界。Git 等待期间可能发生文件替换，内容相同不代表归属相同。 */
+export function taskPathWarning(root: string, path: string): string | undefined {
+  const dir = relative(root, path).split(sep).join("/");
+  try {
+    for (const file of ["task.json", "prd.md", "design.md"]) {
+      const name = checkedPath(root, dir + "/" + file);
+      const stat = lstatSync(name, { throwIfNoEntry: false });
+      if (stat && stat.nlink !== 1) return "Verify task directory and document paths before inspection.";
+    }
+  } catch {
+    return "Verify task directory and document paths before inspection.";
+  }
+}
+
+/** 合流后任务可能只在新检出。必须明确观察到另一目录不存在，悬空链接和无权访问不算。 */
+export function taskDirectoryAbsent(root: string, name: string): boolean {
+  try {
+    return !lstatSync(checkedPath(root, TASKS_DIR + "/" + name, true), { throwIfNoEntry: false });
+  } catch { return false; }
+}
+
 /** 读文本文件；不存在 / 不可读 → null（档位推断只需要「有没声明」）。 */
 function readTextOrNull(file: string): string | null {
   try {
-    return readFileSync(file, "utf8");
+    return readMetadataText(file);
   } catch {
     return null;
   }
@@ -997,7 +1034,11 @@ async function actionStart(
         "No active task. Pass `name`, or create one first with nonllis_task action create.",
     };
   }
-  const located = await locateTaskDir(ws, exec, name);
+  const before = checkoutStamp(ws.checkoutRoot, ws.repos);
+  const own = readOwnPointer(ws);
+  const pointer = JSON.stringify(own);
+  const held = active?.source === "session" && active.name === name && !active.stale ? active.dir : null;
+  const located = await locateTaskDir(ws, exec, name, { held });
   if (located === null) {
     return {
       ok: false,
@@ -1008,7 +1049,39 @@ async function actionStart(
   if (located.conflict !== undefined) {
     return { ok: false, error: duplicateTaskError(name, located.conflict) };
   }
+  const target = resolve(ws.repoRoot, located.checkout);
+  const remote = target !== ws.checkoutRoot;
+  const stamp = remote && checkoutStamp(target);
+  const movedRoot = () => before !== checkoutStamp(ws.checkoutRoot, ws.repos) || (remote && stamp !== checkoutStamp(target));
+  const movedPointer = () => pointer !== JSON.stringify(readOwnPointer(ws));
+  const moved = { ok: false as const, error: "Checkout changed during start. Verify the task and branch before retrying." };
+  if (held && located.dir !== held) return moved;
+  let otherChanged = () => false;
+  if (!ws.repos && own?.source === "session" && own.task === name && own.checkout) {
+    // 合流后旧目录可能已经消失。两份都存在时不能按当前目录的优先级给另一份任务升档。
+    const owner = resolve(ws.repoRoot, own.checkout);
+    if (owner !== target) {
+      const registered = await projectWorktrees(exec, ws, undefined, owner);
+      if (!registered.length) return moved;
+      const state = checkoutStamp(owner);
+      if (!taskDirectoryAbsent(owner, name)) {
+        return { ok: false, error: duplicateTaskError(name, [located.dir, taskDir(owner, name)]) };
+      }
+      otherChanged = () => state !== checkoutStamp(owner) || !taskDirectoryAbsent(owner, name);
+    }
+  }
+  if (remote) {
+    // 定位任务所用的 worktree list 可能在返回前已过时。读写另一检出前再确认登记与分支。
+    const trees = await projectWorktrees(exec, ws, undefined, target);
+    const entry = trees.find(tree => tree.path === target);
+    if (!entry || entry.branch !== located.branch || (!entry.branch && !entry.detached)) return moved;
+  }
+  const changedCheckout = () => movedRoot() || otherChanged() ||
+    (remote && !ws.repos && !taskDirectoryAbsent(ws.checkoutRoot, name));
+  if (changedCheckout() || movedPointer()) return moved;
   const dir = located.dir;
+  const warning = taskPathWarning(target, dir);
+  if (warning) return { ok: false, error: warning };
   const read = readTaskJson(join(dir, "task.json"));
   if (!read.ok) {
     return { ok: false, error: `Cannot start ${name}: ${read.problem}.` };
@@ -1025,6 +1098,27 @@ async function actionStart(
   const prdFile = join(dir, "prd.md");
   // prd 可能不存在（收养路径不要求 prd）——读不到就当作无档位声明。
   const prdText = readTextOrNull(prdFile);
+  // 多仓的启动分支来自常驻成员，代码却可能在任务树。两套检出都必须延续到最终回执。
+  const tree = ws.repos && safeRelativePath(read.task.extra?.worktree_path);
+  const memberStamp = () => {
+    if (!tree) return;
+    const members = taskTreeRepos(ws, tree, read.task.extra?.worktree_bases, taskDirectoryLine(ws, dir) ?? read.task.line ?? ws.line);
+    return "warning" in members ? members.warning : checkoutStamp(ws.repoRoot, members);
+  };
+  const members = memberStamp();
+  const original = serializeTask(read.task);
+  const changed = () => changedCheckout() || members !== memberStamp() ||
+    !!taskPathWarning(target, dir) || prdText !== readTextOrNull(prdFile);
+  const unsafeWrite = () => {
+    if (movedPointer() || changed()) return true;
+    const now = readTaskJson(join(dir, "task.json"));
+    return !now.ok || original !== serializeTask(now.task);
+  };
+  // 从关联检出启动主检出任务、反向操作和 detached HEAD 共用相同的分支核验。
+  const readBranch = () => branch(exec, ws.repos ? ws.repos[0].root : target);
+  const wrongBranch = (actual: string | null) => remote && !ws.repos && actual !== (located.branch ?? "HEAD");
+  view.onCheckout?.((currentDir, task) =>
+    currentDir !== dir || serializeTask(task) !== serializeTask(read.task) || changed());
   let tierChanged = false;
   if (read.task.status === "planning" || tierRequest.tier !== undefined) {
     const resolution = resolveTier({
@@ -1055,6 +1149,7 @@ async function actionStart(
     active.name === name
   ) {
     // 显式升档要在幂等路径上落盘（否则参数被静默忽略）。
+    if (unsafeWrite()) return moved;
     if (tierChanged) {
       writeTaskJson(join(dir, "task.json"), read.task);
     }
@@ -1077,10 +1172,8 @@ async function actionStart(
   // 收养：任务已 in_progress 但本会话没有指针（典型场景：主仓 start 过，worktree 里首次进入）
   // ——不再报 already in_progress，否则 worktree 侧的指针永远建不起来（non-erp 的 worktree 指针死锁）。
   if (read.task.status === "in_progress") {
-    // polyrepo 分支取第一个成员仓（与 twt.sh 口径一致）；单仓沿用 checkout 根
-    const branchName = ws.repos !== undefined
-      ? await branch(exec, ws.repos[0].root)
-      : await branch(exec, ws.checkoutRoot);
+    const branchName = await readBranch();
+    if (wrongBranch(branchName) || unsafeWrite()) return moved;
     if (ws.line !== undefined) {
       writeOwnPointer(ws, name, branchName, located.checkout, { line: pointerLineOf(ws, read.task, dir), cwd: relCwd(ws) });
     } else {
@@ -1118,16 +1211,13 @@ async function actionStart(
   }
 
   // start 门禁：prd.md 必须存在且非模板空壳（design.md §2）
-  let prd: string;
-  try {
-    prd = readFileSync(prdFile, "utf8");
-  } catch {
+  if (prdText === null) {
     return {
       ok: false,
       error: `prd.md not found in .nonllis/tasks/${name}/. Write it before start.`,
     };
   }
-  const validation = validatePrd(prd);
+  const validation = validatePrd(prdText);
   if (!validation.ok) {
     return {
       ok: false,
@@ -1139,16 +1229,9 @@ async function actionStart(
     };
   }
 
-  // branch 记录：polyrepo 取第一个成员仓的分支；单仓沿用 checkout 根。
-  // 非 git 仓库为 null（错误矩阵最后一行），不阻塞 start。
-  const ownBranch = ws.repos !== undefined
-    ? await branch(exec, ws.repos[0].root)
-    : await branch(exec, ws.checkoutRoot);
-  // 任务根在别的 checkout（worktree）时用 worktree 自己的分支（locateTaskDir 从 git worktree list 拿到）：
-  // 不能拿本会话 checkout（通常 main）的分支覆盖 task.json.branch——up 已写好，覆盖会让 status/merge 报不一致。
-  const branchName = located.checkout !== checkoutRelPath(ws)
-    ? located.branch ?? read.task.branch ?? ownBranch
-    : ownBranch;
+  // 本地无 Git 的项目允许空分支。跨检出时必须与登记一致。
+  const branchName = await readBranch();
+  if (wrongBranch(branchName) || unsafeWrite()) return moved;
   read.task.status = "in_progress";
   read.task.branch = branchName;
   writeTaskJson(join(dir, "task.json"), read.task);

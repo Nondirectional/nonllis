@@ -149,18 +149,20 @@ async function trees(fx) {
   const rpc = await open(fx);
   await fx.turn(rpc, 'init', steps(action('nonllis_init')));
   const root = join(fx.work, '.nonllis');
+  writeFileSync(join(root, 'spec/planned.md'), '---\napplies-to:\n  - future/**/*.ts\nread-when: fixture\n---\n');
   writeFileSync(join(root, 'worktree.json'), JSON.stringify({ root: '../repo-wt/{slug}', branch: 'feat/{slug}' }));
   fx.git(['add', '.nonllis', 'AGENTS.md']);
   fx.git(['commit', '-qm', 'fixture']);
   await fx.turn(rpc, 'create', steps(action('nonllis_task', { action: 'create', title: 'tree', slug: 'tree' })));
   const name = readdirSync(join(root, 'tasks')).find(n => n.endsWith('-tree'));
   writeFileSync(join(root, 'tasks', name, 'prd.md'),
-    '# tree\n## Goal\nBuild the tree\n## Requirements\n- Check branch\n## Acceptance Criteria\n- [ ] tests pass\n');
+    '# tree\n## Goal\nBuild the tree\n## Requirements\n- Check branch\n## 计划路径\n- `future/api.ts`\n## Acceptance Criteria\n- [ ] tests pass\n');
   const [, start] = await fx.turn(rpc, 'approved', steps(action('nonllis_task', { action: 'start', name })));
   assert(JSON.stringify(start.messages.at(-1)).includes('/nonllis-finish'));
   assert(JSON.stringify(start.messages.at(-1)).includes('selective eval commits'));
   assert(JSON.stringify(start.messages.at(-1)).includes('每笔正式工作提交'));
   assert(contains(start, 'Started ' + name), JSON.stringify(start.messages.at(-1)));
+  assert(JSON.stringify(start.messages.at(-1)).includes('Spec reasons: planned/glob'));
   const sessions = join(root, 'RUNTIME/sessions');
   const pointer = join(sessions, readdirSync(sessions)[0]);
   const before = readFileSync(pointer, 'utf8');
@@ -182,6 +184,7 @@ async function trees(fx) {
   const tree = join(fx.root, 'repo-wt/tree');
   const [state] = await fx.turn(rpc, 'where');
   assert(system(state).includes('Code root: ' + tree), system(state).slice(-800));
+  assert(system(state).includes('Specs to read: .nonllis/spec/planned.md'));
   await fx.turn(rpc, '/move ' + tree);
   assert(system((await fx.turn(rpc, 'where now'))[0]).includes('Active task: .nonllis/tasks/' + name));
   await rpc.close();

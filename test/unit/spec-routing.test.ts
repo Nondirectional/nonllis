@@ -12,6 +12,7 @@ import { join } from "node:path";
 import {
   appliesToMatches,
   collectChangedFiles,
+  explainSpecs,
   inSpecLayer,
   formatSpecList,
   loadSpecMetas,
@@ -22,6 +23,7 @@ import {
   type SpecMeta,
 } from "../../extensions/nonllis/spec-routing.ts";
 import type { ExecFn } from "../../extensions/nonllis/git.ts";
+import { plannedPaths, specReasons } from "../../extensions/nonllis/spec-advice.ts";
 
 const GIT_AVAILABLE = spawnSync("git", ["--version"]).status === 0;
 
@@ -182,6 +184,17 @@ describe.skipIf(!GIT_AVAILABLE)("collectChangedFiles（真 git）", () => {
     expect(noBase.roots[0]).toMatchObject({ base: null, diff: 0 });
     expect(noBase.paths).not.toContain("committed.ts");
     expect(await resolveBase(exec, root, ["nope", "master", "main"])).toBe("main");
+    run(["branch", "master-extra"]);
+    run(["update-ref", "refs/remotes/origin/main", "refs/heads/main"]);
+    run(["tag", "main"]);
+    expect(await resolveBase(exec, root, ["master", "m*", "origin/main", "main"])).toBe("origin/main");
+    const queries: string[] = [];
+    const checked = await collectChangedFiles(async (command, args, opts) => {
+      queries.push(args[0]);
+      return exec(command, args, opts);
+    }, [{ root, bases: ["master", "main"] }]);
+    expect(checked.paths).toContain("committed.ts");
+    expect(queries).toEqual(["rev-parse", "status", "diff"]);
   });
 
   it("非 git 目录降级为空", async () => {
@@ -190,4 +203,52 @@ describe.skipIf(!GIT_AVAILABLE)("collectChangedFiles（真 git）", () => {
     expect(result.paths).toEqual([]);
     expect(result.roots[0]).toMatchObject({ base: null, status: 0, diff: 0 });
   });
+});
+
+it("零分隔的改名记录只取目标，箭头、换行和实际 Unicode 路径不再拆分", () => {
+  expect(parsePorcelainPaths("R  目标 -> 文件.ts\0原文件.ts\0?? x\ny\0 M 中文.ts\0"))
+    .toEqual(["目标 -> 文件.ts", "x\ny", "中文.ts"]);
+});
+
+it.skipIf(!GIT_AVAILABLE)("未跟踪、已暂存和分支差异保留相同的非 ASCII 文件名", async () => {
+  const root = tmp();
+  const git = (...args: string[]) => execFileSync("git", args, { cwd: root, stdio: "pipe" });
+  git("init", "-qb", "main");
+  const commit = () => git("-c", "user.name=fixture", "-c", "user.email=t@example.invalid", "commit", "-qm", "test", "--allow-empty");
+  commit();
+  git("switch", "-qc", "topic");
+  const name = "新 -> 文件.ts";
+  writeFileSync(join(root, name), "test");
+  const read = () => collectChangedFiles(exec, [{ root, bases: ["main"] }]);
+  expect((await read()).paths).toEqual([name]);
+  git("add", "--", name);
+  expect((await read()).paths).toEqual([name]);
+  commit();
+  expect((await read()).paths).toEqual([name]);
+});
+
+it("只认 PRD 的显式路径小节，跳过代码块、正文和非法项，支持目录与换行格式", () => {
+  const prd = [
+    "# title", "~~~text", "## Planned Paths", "- `wrong`", "~~~", "## Requirements", "- `other`",
+    "## 计划路径", "- `./docs/`", "- `docs`", "- `app/测试.ts`", "- `../bad`", "- `.git/index`", "- `a` plus",
+    "````md", "```", "- `ignore`", "````", "### Scope", "- `other`",
+  ].join("\r\n");
+  expect(plannedPaths(prd)).toEqual({ paths: ["app/测试.ts", "docs"], skipped: 3 });
+  expect(plannedPaths("## Plan\n- `src/x`")).toEqual({ paths: [], skipped: 0 });
+  expect(appliesToMatches("docs/", "docs/x.txt")).toBe(true);
+  expect(appliesToMatches("docs/", "docs2/x.txt")).toBe(false);
+});
+
+it("同一规范只显示一次，明细保留所有不同规则，自动摘要只取六项首条依据", () => {
+  const metas = Array.from({ length: 8 }, (_, n) => ({
+    file: (7 - n) + ".md", appliesTo: ["src", "src", "src/**/*.ts"], readWhen: "x",
+  }));
+  const paths = [{ path: "src/one.ts", source: "both" as const }];
+  const matches = explainSpecs(metas, paths);
+  expect(matches.map(m => m.file)).toEqual(metas.map(m => m.file).sort());
+  expect(specReasons(matches)).toBe(new Array(6).fill("both/directory").join(", "));
+  expect(matches.every(m => m.hits.length === 1)).toBe(true);
+  const all = explainSpecs(metas, paths, true);
+  expect(all[0].hits.map(h => h.rule)).toEqual(["src", "src/**/*.ts"]);
+  expect(specReasons(explainSpecs(metas, [{ ...paths[0], source: "changed" }]))).toBeUndefined();
 });

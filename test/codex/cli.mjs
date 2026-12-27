@@ -152,13 +152,17 @@ async function check() {
     assert.doesNotMatch(other.state, /^Active task:/m);
     assert.notEqual(other.id, a.id);
     assert.equal((await turn([], { trusted: false })).state, undefined);
-    writeFileSync(join(base, "tasks", name, "prd.md"), "## Goal\n\nVerify CLI\n\n## Requirements\n\n- Run the fixture\n\n## Acceptance Criteria\n\n- [ ] Successful plugin invocation\n");
+    writeFileSync(join(base, "spec/planned.md"), "---\napplies-to:\n  - future/**/*.ts\nread-when: fixture\n---\n");
+    writeFileSync(join(base, "tasks", name, "prd.md"), "## Goal\n\nVerify CLI\n\n## Requirements\n\n- Run the fixture\n\n## Planned Paths\n- `future/api.ts`\n## Acceptance Criteria\n\n- [ ] Successful plugin invocation\n");
     const pending = await turn([], { resume: a.id, message: "只展示 PRD，尚未批准" });
     assert.match(pending.state, /Status: planning/);
+    assert(pending.state.includes("Specs to read: .nonllis/spec/planned.md"));
     assert.match(pending.state, /get approval before nonllis_task start/);
     assert.equal(JSON.parse(text(join(base, "tasks", name, "task.json"))).status, "planning");
     const resumed = await turn([task("start", { name })], { resume: a.id, message: "确认按 PRD 开始实施", forceCompact: true });
     assert.equal(resumed.id, a.id);
+    assert(requests.some(r => r.input.some(m => m.type === "function_call_output" &&
+      JSON.stringify(m.output).includes("Spec reasons: planned/glob"))));
     assert.match(resumed.state, /Status: planning/);
     assert(resumed.messages.some(m => m.includes("主会话调度")));
     assert(resumed.messages.some((m) => m.includes("Checkout: main")));
@@ -166,6 +170,7 @@ async function check() {
     const restored = requests.at(-1).input.filter((m) => m.role === "developer").flatMap((m) => m.content.map((c) => c.text));
     assert(restored.some((m) => m.includes("主会话调度") && m.includes("Checkout: main") && m.includes("Status: in_progress")), "compact did not refresh the task state");
     assert(restored.some(m => m.includes("Status: in_progress") && m.includes("Squash `wip:` before merge or archive")));
+    assert(restored.some(m => m.includes("Status: in_progress") && m.includes("Spec reasons: planned/glob")));
     const fork = await turn([], { fork: a.id });
     assert.notEqual(fork.id, a.id);
     assert.match(fork.state, /Status: no_task/);

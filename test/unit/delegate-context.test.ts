@@ -4,16 +4,17 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { sessionKey } from "../../codex/session.ts";
+import { execFileSync } from "node:child_process";
+import { makeExec, sessionKey } from "../../codex/session.ts";
 import { runHook } from "../../codex/hooks.ts";
 import { codexDispatch, enabledNotice } from "../../codex/guidance.ts";
 import { renderDelegateContext, type DelegateContext } from "../../delegate/context.ts";
 import { dispatchPolicy, roleGuidelines } from "../../delegate/guidance.ts";
 import { DELEGATE_SYSTEM_NOTE } from "../../extensions/delegate/notify.ts";
 import type { ExecFn } from "../../extensions/nonllis/git.ts";
-import { renderState } from "../../extensions/nonllis/runtime.ts";
+import { collectInjectionExtras, renderPiSections, renderState } from "../../extensions/nonllis/runtime.ts";
 import { resolvePolyWorkspace, type Workspace } from "../../extensions/nonllis/workspace.ts";
-import { DEFAULT_REPOS_JSON } from "../fixtures/polyrepo.ts";
+import { makePolyrepo } from "../fixtures/polyrepo.ts";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -223,42 +224,51 @@ it.each(["pi", "codex"])("%s 内置摘要可独立恢复，异常不授权自检
 
 it("单仓用任务所在 worktree 的 PRD 和规范，长路径整段降级", async () => {
   const { tmp, ws, task, pointer } = fixture();
+  const exec = makeExec(ws.checkoutRoot);
+  const git = (...args: string[]) => execFileSync("git", args, { cwd: ws.checkoutRoot, stdio: "ignore" });
+  git("init", "-q", "-b", "main");
+  git("-c", "user.name=test", "-c", "user.email=test@example.invalid", "commit", "-qm", "init", "--allow-empty");
   const wt = join(tmp, "other checkout");
+  git("worktree", "add", "-q", "-b", "other", wt);
   const dir = join(wt, ".nonllis/tasks", name);
   pointer("pi", "../other checkout");
   task(dir);
-  const text = await renderState(ws, noGit, process.cwd());
+  put(join(dir, "prd.md"), "## Planned Paths\n- `src/foo`\n");
+  put(join(wt, ".nonllis/spec/verified.md"), "---\napplies-to:\n  - src/foo\nread-when: test\n---\n");
+  const text = await renderState(ws, exec, process.cwd());
+  expect(text).toContain("Specs to read: .nonllis/spec/verified.md");
   expect(text).toContain("PRD: " + join(dir, "prd.md"));
   expect(text).toContain("Spec index: " + join(wt, ".nonllis/spec/index.md"));
   expect(text).toContain("Dispatch paths: " + wt);
   expect(text.match(/^Code root:/gm)).toHaveLength(1);
-  const solo = await renderState(ws, noGit, process.cwd(), { delegation: "off" });
+  const solo = await renderState(ws, exec, process.cwd(), { delegation: "off" });
   expect(solo).toContain("Code paths: " + wt);
   expect(solo).toContain("Spec index: " + join(wt, ".nonllis/spec/index.md"));
   expect(solo).toMatch(/^Code root:/m);
   const deep = "../" + "long-path/".repeat(65) + "wt";
+  git("worktree", "add", "-q", "-b", "long", join(ws.repoRoot, deep));
   pointer("pi", deep);
   task(join(ws.repoRoot, deep, ".nonllis/tasks", name));
-  const long = await renderState(ws, noGit, process.cwd());
+  const long = await renderState(ws, exec, process.cwd());
   expect(long).toContain("too long");
   expect(long).not.toContain("Active task:");
 });
 
 it("未定线接续时按实际线和 manifest 查规范，任务树只改变成员仓代码根", async () => {
-  const { root, dot, pointer, task } = fixture();
+  const { tmp, task } = fixture();
+  const fx = makePolyrepo(join(tmp, "route-tree"));
+  const root = fx.platform, dot = join(root, ".nonllis");
   const dir = join(dot, "tasks/lines/hy", name);
-  put(join(dot, "repos.json"), JSON.stringify(DEFAULT_REPOS_JSON));
-  const backend = join(root, "lines/hy/backend");
-  mkdirSync(backend, { recursive: true });
+  put(join(dot, "RUNTIME/sessions/pi.json"), JSON.stringify({ task: name, checkout: ".", line: "hy" }));
+  const backend = fx.lineRepo("hy", "backend");
+  await fx.git(["worktree", "remove", fx.lineRepo("hy", "frontend")], fx.frontend);
+  put(join(backend, "api.ts"), "updated");
   for (const line of ["hy", "other"]) {
     put(join(dot, "spec/lines", line, "api.md"), "---\napplies-to:\n  - backend/api.ts\nread-when: api\n---\n");
   }
-  pointer("pi", ".", "hy");
   task(dir, { line: "hy" });
-  const ws = await resolvePolyWorkspace(noGit, root, root, "pi", {});
-  const exec: ExecFn = async (_, args, options) => ({
-    code: 0, stderr: "", stdout: args[0] === "status" && options?.cwd === backend ? " M api.ts\n" : "",
-  });
+  const { exec } = fx;
+  const ws = await resolvePolyWorkspace(exec, root, root, "pi", {});
   const state = () => renderState(ws, exec, process.cwd());
   const text = await state();
   expect(text).toContain("Active task: .nonllis/tasks/lines/hy/sample");
@@ -267,7 +277,7 @@ it("未定线接续时按实际线和 manifest 查规范，任务树只改变成
   expect(text).toContain("main checkout fallback");
   expect(text).toContain("Specs to read: .nonllis/spec/lines/hy/api.md");
   expect(text).not.toContain("lines/other");
-  put(join(root, "trees/wt/backend/.git"), "gitdir: ../metadata");
+  await fx.git(["worktree", "add", "-q", "-b", "work", join(root, "trees/wt/backend")], fx.backend);
   mkdirSync(join(root, "trees/wt/frontend"));
   task(dir, { worktree_path: "trees/wt" });
   const tree = await state();
@@ -287,27 +297,30 @@ it("未定线接续时按实际线和 manifest 查规范，任务树只改变成
 });
 
 it("子集任务树只派发和查询参与建树的仓，缺失时不回退到常驻检出", async () => {
-  const { root, dot, pointer, task } = fixture();
+  const { tmp, task } = fixture();
+  const fx = makePolyrepo(join(tmp, "route-tree"));
+  const root = fx.platform, dot = join(root, ".nonllis");
   const dir = join(dot, "tasks/lines/hy", name);
-  put(join(dot, "repos.json"), JSON.stringify(DEFAULT_REPOS_JSON));
-  put(join(dot, "worktree.json"), JSON.stringify({ members: ["backend"] }));
+  put(join(dot, "RUNTIME/sessions/pi.json"), JSON.stringify({ task: name, checkout: ".", line: "hy" }));
+  put(join(dot, "worktree.json"), JSON.stringify({ root: "trees/wt", branch: "wt/{line}/{slug}", members: ["backend"] }));
   put(join(dot, "spec/shared/api.md"), "---\napplies-to:\n  - backend/api.ts\nread-when: api\n---\n");
   const backend = join(root, "trees/wt/backend");
-  for (const id of ["backend", "frontend"]) mkdirSync(join(root, "lines/hy", id), { recursive: true });
-  pointer("pi", ".", "hy");
   task(dir, { worktree_path: "trees/wt", worktree_bases: { backend: "DMS/HY/main" } });
-  const ws = await resolvePolyWorkspace(noGit, root, root, "pi", {});
+  const ws = await resolvePolyWorkspace(fx.exec, root, root, "pi", {});
   const queried = new Set<string>();
-  const state = () => renderState(ws, async (_, args, options) => {
-    queried.add(options!.cwd!);
-    return { code: 0, stderr: "", stdout: args[0] === "status" ? " M api.ts\n" : "" };
+  const identities = new Set<string>();
+  const state = () => renderState(ws, async (command, args, options) => {
+    if (args[0] === "status" || args[0] === "diff") queried.add(options!.cwd!);
+    else identities.add(options!.cwd!);
+    return fx.exec(command, args, options);
   }, process.cwd());
   const missing = await state();
   expect(missing).toContain("Missing task worktree checkout for backend");
   expect(missing).not.toMatch(/^(Dispatch paths|Code root):/m);
   expect(queried.size).toBe(0);
 
-  put(join(backend, ".git"), "gitdir: ../metadata");
+  await fx.git(["worktree", "add", "-q", "-b", "wt/hy/sample", backend], fx.backend);
+  put(join(backend, "api.ts"), "updated");
   const text = await state();
   expect(text).toContain(`Code root: backend=${backend}\n`);
   expect(text).toContain(`Dispatch paths: backend=${backend}\n`);
@@ -316,7 +329,9 @@ it("子集任务树只派发和查询参与建树的仓，缺失时不回退到�
   expect(queried).toEqual(new Set([backend, root]));
 
   // 即使有另一份检出，也必须以绑定成员为准。
-  put(join(root, "trees/wt/frontend/.git"), "gitdir: ../other");
+  await fx.git(["worktree", "add", "-q", "-b", "unused", join(root, "trees/wt/frontend")], fx.frontend);
+  expect(identities).toContain(fx.backend);
+  expect(identities).not.toContain(fx.frontend);
   expect(await state()).toBe(text);
   expect(queried).toEqual(new Set([backend, root]));
 });
@@ -422,4 +437,85 @@ DONE 核证，PARTIAL 补缺，BLOCKED 排障，NEEDS_DECISION 权衡。超时�
       expect(handoff.split(field)).toHaveLength(2);
     }
   }
+});
+
+it("采集 Git 时同一任务的 PRD 已更新，不附带旧计划", async () => {
+  const { dot, ws, pointer, dir, task } = fixture();
+  pointer();
+  task();
+  for (const key of ["old", "new"]) {
+    put(join(dot, "spec", key + ".md"), "---\napplies-to:\n  - " + key + "\nread-when: test\n---\n");
+  }
+  const update = (key: string) => put(join(dir, "prd.md"), "## Planned Paths\n- `" + key + "/x`\n");
+  update("old");
+  const text = await renderState(ws, async () => {
+    update("new");
+    return { code: 0, stdout: "", stderr: "" };
+  }, process.cwd());
+  expect(text).toContain("Specs to read: .nonllis/spec/new.md");
+  expect(text).not.toContain("spec/old.md");
+});
+
+it.each(["yt", null])("采集途中会话选线改为 %s 时丢弃旧检出和规范", async line => {
+  const { tmp } = fixture();
+  const fx = makePolyrepo(join(tmp, "session-view"));
+  const dot = join(fx.platform, ".nonllis");
+  const selection = join(dot, "RUNTIME/lines/pi.json");
+  put(selection, JSON.stringify({ line: "hy" }));
+  put(join(dot, "RUNTIME/sessions/pi.json"), JSON.stringify({ task: name, checkout: "." }));
+  put(join(dot, "tasks", name, "task.json"), JSON.stringify({ name, title: "test", status: "in_progress" }));
+  put(join(dot, "tasks", name, "prd.md"), "## Planned Paths\n- `backend/src/a.ts`\n");
+  put(join(dot, "spec/lines/hy/old.md"), "---\napplies-to:\n  - backend/src\nread-when: test\n---\n");
+  const ws = await resolvePolyWorkspace(fx.exec, fx.platform, fx.platform, "pi", {});
+  expect(await renderState(ws, fx.exec, process.cwd())).toContain("lines/hy/old.md");
+  const state = await renderState(ws, async (...args) => {
+    if (line) put(selection, JSON.stringify({ line }));
+    else rmSync(selection, { force: true });
+    return fx.exec(...args);
+  }, process.cwd());
+  expect(state).toContain("[nonllis-warning]");
+  expect(state).not.toContain("lines/hy/");
+});
+
+it.each([false, true])("工作流开启也不采用未登记的相邻项目，链接=%s", async link => {
+  const { tmp, ws, task, pointer } = fixture();
+  const other = join(tmp, "unrelated");
+  const dir = join(other, ".nonllis/tasks", name);
+  const git = (cwd: string) => execFileSync("git", ["init", "-qb", "main"], { cwd });
+  task(dir);
+  git(ws.checkoutRoot);
+  git(other);
+  if (link) symlinkSync(other, join(tmp, "alias"), "dir");
+  pointer("pi", link ? "../alias" : "../unrelated");
+  put(join(dir, "prd.md"), "## Planned Paths\n- `secret/plan`\n");
+  put(join(other, ".nonllis/spec/foreign.md"), "---\napplies-to:\n  - secret\nread-when: test\n---\n");
+  const exec = makeExec(ws.checkoutRoot);
+  const text = await renderState(ws, exec, process.cwd());
+  expect(text).toContain("[nonllis-warning]");
+  expect(text).not.toMatch(/foreign|Active task:|Dispatch paths:|PRD:|unrelated/);
+  expect(await collectInjectionExtras(ws, exec)).toEqual({});
+});
+
+it("Pi 渲染启动摘要期间切换客户线，最终消息不含旧线规范", async () => {
+  const { tmp } = fixture();
+  const fx = makePolyrepo(join(tmp, "late-change"));
+  const dot = join(fx.platform, ".nonllis");
+  const selection = join(dot, "RUNTIME/lines/pi.json");
+  put(selection, JSON.stringify({ line: "hy" }));
+  put(join(dot, "RUNTIME/sessions/pi.json"), JSON.stringify({ task: name, checkout: "." }));
+  put(join(dot, "tasks", name, "task.json"), JSON.stringify({ name, title: "test", status: "in_progress" }));
+  put(join(dot, "tasks", name, "prd.md"), "## Planned Paths\n- `backend/src/a.ts`\n");
+  put(join(dot, "spec/lines/hy/old.md"), "---\napplies-to:\n  - backend/src\nread-when: test\n---\n");
+  const ws = await resolvePolyWorkspace(fx.exec, fx.platform, fx.platform, "pi", {});
+  let switched = false;
+  const sections = await renderPiSections(ws, async (cmd, args, opts) => {
+    if (args.join(" ") === "rev-parse --symbolic-full-name HEAD") {
+      put(selection, JSON.stringify({ line: "yt" }));
+      switched = true;
+    }
+    return fx.exec(cmd, args, opts);
+  }, process.cwd(), { host: "pi", workflow: "on", delegation: "review" }, { firstTurn: true });
+  expect(switched).toBe(true);
+  expect(Object.values(sections).join("\n")).toContain("[nonllis-warning]");
+  expect(Object.values(sections).join("\n")).not.toMatch(/lines\/hy|DMS\/HY/);
 });

@@ -168,6 +168,15 @@ export function sessionView(
   return { ok: true, ws, config, available, selected, task, active };
 }
 
+/** 异步查询后从原宿主重新选线。用上次的有效视图重算，会在清除选择后错误地回退到旧线。 */
+export function sameSessionView(host: Workspace, before: View | null, coreOnly = false): boolean {
+  const after = sessionView(host, undefined, coreOnly);
+  if (!before || !after) return before === after;
+  return after.ok && before.task === after.task && before.selected === after.selected && before.active === after.active &&
+    before.ws.line === after.ws.line && JSON.stringify(before.config) === JSON.stringify(after.config) &&
+    JSON.stringify(before.ws.repos) === JSON.stringify(after.ws.repos);
+}
+
 export function describeLine(view: View, coreOnly = false, ctx = readDelegateContext(view.ws)): string {
   const { ws, config, selected, task } = view;
   const paths = ctx && "warning" in ctx ? [ctx.warning] :

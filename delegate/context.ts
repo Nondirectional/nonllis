@@ -4,15 +4,13 @@
  */
 import { existsSync } from "node:fs";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
-import { checkedPath } from "../extensions/nonllis/close-files.ts";
-import { taskTreeRepos } from "../extensions/nonllis/context.ts";
 import { readSessionPointer } from "../extensions/nonllis/pointers.ts";
 import { loadWorktreeConfig, renderTemplate, slugForTask } from "../extensions/nonllis/worktree-config.ts";
 import { readWorktreeState, safeRelativePath, worktreeStateFile } from "../extensions/nonllis/provision.ts";
 import { loadReposConfig } from "../extensions/nonllis/repos-config.ts";
-import { readActiveTask, readTaskJson, resolveTaskTarget, type TaskJson } from "../extensions/nonllis/tasks.ts";
+import { readActiveTask, readTaskJson, resolveTaskTarget, taskDir, taskDirectoryAbsent, taskPathWarning, type TaskJson } from "../extensions/nonllis/tasks.ts";
 import type { ExecFn } from "../extensions/nonllis/git.ts";
-import { fallbackWorkspace, projectWorktrees, repoViewsFor, type RepoView, type Workspace } from "../extensions/nonllis/workspace.ts";
+import { checkoutStamp, fallbackWorkspace, projectWorktrees, repoViewsFor, taskTreeRepos, type RepoView, type Workspace } from "../extensions/nonllis/workspace.ts";
 
 export interface DelegateContext {
   task: TaskJson;
@@ -32,6 +30,13 @@ export function readDelegateContext(ws: Workspace): DelegateContext | { warning:
   const active = readActiveTask(ws, { readOnly: true });
   if (!active || active.stale || !active.dir) return null;
   if (active.source !== "session") return null;
+  if (!ws.repos && active.checkout && ws.inspectionRoots) {
+    const owner = resolve(ws.repoRoot, active.checkout);
+    const dir = taskDir(owner, active.name);
+    if (dir !== active.dir && (!ws.inspectionRoots.has(owner) || !taskDirectoryAbsent(owner, active.name))) {
+      return { warning: "Task exists in both the current checkout and the session checkout. Verify the task directory." };
+    }
+  }
   const warning = taskPathWarning(ws.repos ? ws.checkoutRoot : dirname(dirname(dirname(active.dir))), active.dir);
   if (warning) return { warning };
   const read = readTaskJson(join(active.dir, "task.json"));
@@ -40,20 +45,34 @@ export function readDelegateContext(ws: Workspace): DelegateContext | { warning:
   return taskContext(ws, { name: active.name, dir: active.dir }, read.task, line);
 }
 
-/** 按名和会话快照只展示当前检出内的任务文件。 */
-function taskPathWarning(root: string, path: string): string | undefined {
-  const dir = relative(root, path).split(sep).join("/");
-  try {
-    for (const file of ["task.json", "prd.md", "design.md"]) checkedPath(root, dir + "/" + file);
-  } catch {
-    return "Verify task directory and document paths before inspection.";
-  }
+/** 采集前后核对同一份 Git 登记。旧任务可没有 branch，仍不能把两个分支的结果合并。 */
+export async function inspectionGuard(ws: Workspace, ctx: DelegateContext, exec: ExecFn) {
+  const before: string[] = [];
+  const stamp = checkoutStamp(ctx.root, ctx.repos);
+  const warning = await inspectionWarning(ws, ctx, exec, before);
+  return {
+    warning,
+    async changed() {
+      if (warning) return true;
+      const after: string[] = [];
+      if (before.length && await inspectionWarning(ws, ctx, exec, after)) return true;
+      return stamp !== checkoutStamp(ctx.root, ctx.repos) || JSON.stringify(before) !== JSON.stringify(after);
+    },
+  };
 }
 
 /** 物理路径存在仍可能是旧址复用。仅将成员仓当前登记、且 Git 公共目录一致的工作树作为代码根。 */
-export async function inspectionWarning(ws: Workspace, ctx: DelegateContext, exec: ExecFn) {
-  if (ctx.root !== ws.checkoutRoot && !(await projectWorktrees(exec, ws)).some(entry => entry.path === ctx.root)) {
-    return "Verify the active task checkout before inspection.";
+export async function inspectionWarning(ws: Workspace, ctx: DelegateContext, exec: ExecFn, identities?: string[]) {
+  function registered(path: string, entry?: { branch: string | null }) {
+    if (!entry) return false;
+    identities?.push(JSON.stringify([path, entry.branch]));
+    return true;
+  }
+  if (ctx.root !== ws.checkoutRoot || ws.isWorktree) {
+    // 在关联检出本身打开的会话也要由主检出确认登记，不能把当前目录当作自身的证明。
+    const owner = ctx.root === ws.checkoutRoot ? fallbackWorkspace(ws.repoRoot) : ws;
+    const tree = (await projectWorktrees(exec, owner, undefined, ctx.root)).find(entry => entry.path === ctx.root);
+    if (!registered(ctx.root, tree)) return "Verify the active task checkout before inspection.";
   }
   if (!ctx.worktreePath) return;
   const manifest = loadReposConfig(ws.repoRoot);
@@ -83,8 +102,8 @@ export async function inspectionWarning(ws: Workspace, ctx: DelegateContext, exe
     if (root === repo.root || root !== resolve(ws.repoRoot, repo.path)) return warning;
     const memberWs = fallbackWorkspace(root);
     if (memberWs.checkoutRoot !== root) return warning;
-    const registered = await projectWorktrees(exec, memberWs, undefined, repo.root);
-    if (!registered.some(entry => entry.path === repo.root && (!branch || entry.branch === branch))) return warning;
+    const trees = await projectWorktrees(exec, memberWs, undefined, repo.root);
+    if (!registered(repo.root, trees.find(entry => entry.path === repo.root && (!branch || entry.branch === branch)))) return warning;
   }
 }
 

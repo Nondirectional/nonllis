@@ -225,7 +225,8 @@ describe("repoLevelActionError（R4 文案契约）", () => {
         };
       }
       if (args[0] === "rev-parse") {
-        return { stdout: `${options.branch ?? "feat/x"}\n`, stderr: "", code: 0, killed: false };
+        const branch = options.branch ?? "feat/x";
+        return { stdout: branch === "HEAD" ? "HEAD\n" : `refs/heads/${branch}\n`, stderr: "", code: 0, killed: false };
       }
       if (args[0] === "ls-files") {
         return { stdout: "", stderr: "", code: options.committed === true ? 0 : 1, killed: false };

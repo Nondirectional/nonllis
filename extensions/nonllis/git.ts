@@ -35,7 +35,7 @@ async function query(
 ): Promise<string | null> {
   try {
     const result = await exec("git", args, { cwd: dir, timeout: GIT_TIMEOUT_MS });
-    if (result.code !== 0) {
+    if (result.code !== 0 || result.killed) {
       return null;
     }
     return result.stdout;
@@ -47,16 +47,17 @@ async function query(
 }
 
 /**
- * 当前分支名。`git rev-parse --abbrev-ref HEAD`。
- * 非 git 仓库（或 detached HEAD 解析失败）返回 null。
+ * 返回与工作树登记一致的分支名，分离头保留 HEAD。同名标签会令缩写多出 heads/，
+ * 而真实分支本身也能以 heads/ 开头，因此只从完整引用去除 refs/heads/。
  */
 export async function branch(exec: ExecFn, dir: string): Promise<string | null> {
-  const out = await query(exec, dir, ["rev-parse", "--abbrev-ref", "HEAD"]);
+  const out = await query(exec, dir, ["rev-parse", "--symbolic-full-name", "HEAD"]);
   if (out === null) {
     return null;
   }
-  const name = out.trim();
-  return name === "" ? null : name;
+  const ref = out.trim();
+  if (ref === "HEAD") return ref;
+  return /^refs\/heads\/([^\r\n]+)$/.exec(ref)?.[1] ?? null;
 }
 
 /**

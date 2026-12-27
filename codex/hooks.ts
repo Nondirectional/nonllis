@@ -1,5 +1,5 @@
 /** Hook 的返回值作为 developer 消息累积。每轮明确覆盖旧状态，压缩后即使没有新输入也能恢复。 */
-import { renderStartup, renderState, type PromptTrace } from "../extensions/nonllis/runtime.ts";
+import { renderSnapshot, type PromptTrace } from "../extensions/nonllis/runtime.ts";
 import { coreNotice, type Capabilities } from "../extensions/nonllis/capabilities.ts";
 import { aliasContext } from "../delegate/skills.mjs";
 import { taskGuide } from "../delegate/guides.mjs";
@@ -34,22 +34,20 @@ export async function codexContext(
     return { hookSpecificOutput: { hookEventName: name, additionalContext: outside } };
   }
   const parts: string[] = notice ? [notice] : [];
-  if (name === "SessionStart") {
-    if (delegation === "on") parts.push(codexDispatch);
-    // 压缩和普通多仓输入还会生成状态段，届时只记录一次实际规则。
-    parts.push(await renderStartup(ws, exec, packageRoot, caps, event.source === "compact" ? undefined : trace.source));
-  }
   const guide = taskGuide(event.prompt, caps, trace.onGuide);
-  let startup: string | undefined;
-  if (name === "UserPromptSubmit" || event.source === "compact") {
+  const start = name === "SessionStart";
+  const { startup, state: taskState } = await renderSnapshot(ws, exec, packageRoot, caps, {
+    startup: start || !!ws.repos, state: !start || event.source === "compact",
+    source: trace.source, onReady: guide.onReady,
+  });
+  if (start) {
+    if (delegation === "on") parts.push(codexDispatch);
+    if (startup) parts.push(startup);
+  }
+  if (taskState !== undefined) {
     parts.push(latest);
-    if (name === "UserPromptSubmit" && ws.repos) {
-      startup = await renderStartup(ws, exec, packageRoot, caps);
-      parts.push(startup);
-    }
-    parts.push(await renderState(ws, exec, packageRoot, {
-      capabilities: caps, source: trace.source, onReady: guide.onReady,
-    }));
+    if (!start && startup) parts.push(startup);
+    parts.push(taskState);
     if (!coreOnly) parts.push(delegation === "on" ? mapping : skillMapping);
   }
   const snapshot = parts.join("\n");

@@ -116,8 +116,8 @@ const notGitExec: ExecFn = async () => ({
 
 /** 假 git：分支 feat-x，其余查询成功但无输出（planning start / adopt / journal 够用）。 */
 const gitExec: ExecFn = async (_cmd, args) => {
-  if (args.includes("--abbrev-ref")) {
-    return { stdout: "feat-x\n", stderr: "", code: 0, killed: false };
+  if (args.join(" ") === "rev-parse --symbolic-full-name HEAD") {
+    return { stdout: "refs/heads/feat-x\n", stderr: "", code: 0, killed: false };
   }
   return { stdout: "", stderr: "", code: 0, killed: false };
 };

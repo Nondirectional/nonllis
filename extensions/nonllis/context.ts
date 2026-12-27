@@ -13,18 +13,20 @@
  *     state 多 configError / lineWarning 两种可见降级。单仓形态逐字节不变（既有完整快照是护栏）。
  */
 
-import { existsSync, lstatSync, readdirSync, realpathSync, statSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, statSync } from "node:fs";
 import { readMetadataText } from "./atomic.ts";
 import { checkedPath } from "./close-files.ts";
 import { dirname, join, resolve, sep } from "node:path";
-import { loadReposConfig } from "./repos-config.ts";
 import { safeRelativePath } from "./provision.ts";
 import { formatSpecList } from "./spec-routing.ts";
 import { readAllPointers } from "./pointers.ts";
 import { readActiveTask, readTaskJson, TASKS_DIR, taskDir } from "./tasks.ts";
 import type { Tier } from "./tier.ts";
-import { checkoutRelPath, relativeCheckout, repoName, type RepoView, type Workspace } from "./workspace.ts";
+import { checkoutRelPath, relativeCheckout, repoName, taskTreeRepos, type RepoView, type Workspace } from "./workspace.ts";
 import { workflowTier, type ResolvedWorkflow } from "./workflow.ts";
+
+// 启动与渲染共用检出解析，保留早期宿主从 context 导入的入口。
+export { taskTreeRepos };
 
 /** 任务目录里可能出现的产物（design.md §2：prd/design 可选，research/ 可选）。 */
 const ARTIFACT_NAMES = ["prd.md", "design.md", "research"];
@@ -87,69 +89,6 @@ export function buildWarning(lines: string[]): string {
 }
 
 /**
- * 按 manifest 顺序解析已校验的任务树相对路径。up 只记录实际参与建树的成员，
- * 旧任务缺少 worktree_bases 时只认有 .git 标记的检出，避免把普通目录当作仓库。
- * 只读探测，绑定损坏或已登记检出缺失返回警告，不能切回常驻检出代写。
- */
-export function taskTreeRepos(
-  ws: Workspace,
-  worktreePath: string,
-  bases: unknown,
-  line = ws.line,
-): RepoView[] | { warning: string } {
-  // 与 planPoly 一致，任务树相对主检出。两份清单可能来自不同分支，均须核实客户线边界。
-  const manifest = loadReposConfig(ws.checkoutRoot);
-  const main = ws.checkoutRoot === ws.repoRoot ? manifest : loadReposConfig(ws.repoRoot);
-  const tree = resolve(ws.repoRoot, worktreePath);
-  const invalidLine = { warning: "Invalid customer line for task worktree. Verify the task binding." };
-  if (!tree.startsWith(ws.repoRoot + sep)) return { warning: "Invalid task worktree root." };
-  if (ws.checkoutRoot !== ws.repoRoot && (!main.ok || !manifest.ok || (line && !main.config.lines))) {
-    return invalidLine;
-  }
-  // 自定义任务树可以放在客户线容器之外。容器内只接受本线的独立子目录，不能复用常驻检出。
-  const roots = new Map([[ws.repoRoot, main], [ws.checkoutRoot, manifest]]);
-  function validLocation(path: string) {
-    for (const [base, config] of roots) {
-      if (!config.ok || !config.config.lines) continue;
-      const lines = config.config.lines;
-      const container = resolve(base, lines.dir);
-      if (path !== container && !path.startsWith(container + sep)) continue;
-      const own = line && resolve(container, line);
-      if (!own || !path.startsWith(own + sep) || lines.repos.some(member => {
-        const permanent = resolve(own, member.path);
-        return path === permanent || path.startsWith(permanent + sep);
-      })) return false;
-    }
-    return true;
-  }
-  if (!validLocation(tree)) return invalidLine;
-  // 嵌套的独立项目或其他关联检出也可能含有同名客户线。
-  for (let dir = tree; dir !== ws.repoRoot; dir = dirname(dir)) {
-    if (existsSync(join(dir, ".nonllis"))) return invalidLine;
-  }
-  const repos: RepoView[] = [];
-  const invalid = { warning: "Invalid worktree_bases. Verify task tree membership before editing." };
-  if (bases !== undefined && (!bases || typeof bases !== "object" || Array.isArray(bases))) return invalid;
-  for (const repo of ws.repos ?? []) {
-    if (bases !== undefined && !Object.hasOwn(bases, repo.id)) continue;
-    const root = resolve(tree, repo.path);
-    if ((root !== tree && !root.startsWith(tree + sep)) || !validLocation(root)) return invalidLine;
-    if (!existsSync(join(root, ".git"))) {
-      if (bases === undefined) continue;
-      return { warning: `Missing task worktree checkout for ${repo.id}. Check nonllis_worktree status.` };
-    }
-    // 任务树由外部脚本装配，.git 存在并不能排除树根或成员经链接指向另一客户。
-    try {
-      if (realpathSync(root) !== root) return { warning: "Invalid linked task worktree. Verify member paths." };
-    } catch { return { warning: "Cannot verify task worktree member paths." }; }
-    repos.push({ ...repo, root, rel: relativeCheckout(ws.checkoutRoot, root), fallback: false });
-  }
-  // 数量不符也可能是 manifest 删掉了原成员，不能把剩余部分说成完整任务树。
-  if (bases !== undefined && repos.length !== Object.keys(bases).length) return invalid;
-  return repos.length ? repos : { warning: "No task worktree checkouts found. Check nonllis_worktree status." };
-}
-
-/**
  * `Code root:` 行（`spec/worktree.md` §任务根与代码根）：告诉模型代码实际在哪。
  * - 单仓：任务目录不在会话 checkout 之下时，给出任务根所在 checkout 的绝对路径
  *   （主仓会话里的 worktree 任务，或 worktree 会话里的主仓任务）；
@@ -204,8 +143,9 @@ export interface StateInput {
   coreOnly?: boolean;
   /** 活动任务的 worktree 装配状态（状态文件可读时才传；单仓与 polyrepo 任务树都有）。 */
   worktreeEnv?: WorktreeEnvInput;
-  /** 按改动文件路由到的 spec 路径（相对 spec 根）；空 / 未采到不传。 */
+  /** 路径与首条依据按同一顺序排列，空结果不注入。 */
   specsToRead?: string[];
+  specReasons?: string;
 }
 
 /**
@@ -390,9 +330,10 @@ export function buildStateSection(input: StateInput): string {
   if (taskTier !== undefined) {
     lines.push(`Tier: ${taskTier}`);
   }
-  // spec 路由行：改动文件命中 applies-to 的 spec（只给路径）；零命中不出行
+  // 明确列出计划时附上固定类别，避免将 PRD 正文或路径作为指令注入。
   if (input.specsToRead !== undefined && input.specsToRead.length > 0) {
     lines.push(`Specs to read: ${formatSpecList(input.specsToRead)}`);
+    if (input.specReasons) lines.push(`Spec reasons: ${input.specReasons}`);
   }
   const others = buildOthersLine(ws, taskName);
   if (others !== null) {

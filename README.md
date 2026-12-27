@@ -88,6 +88,31 @@ nonllis context omp --profile work --entry status
 
 工作流关闭或设置异常时不展开写入指引，保留项目约束和诊断。Pi 和 Codex 在项目外或关闭时仍可查看只读 `status` 模板。omp 关闭时只显示宿主的只读提示。绑定失败返回非零状态。Git 查询禁用索引刷新、外部过滤器和子模块目录递归，特殊仓库的脏文件数量可能与交互终端不同。检测到分离索引文件时，为保留时间戳，会跳过索引及差异查询并提示规范命中可能不完整。
 
+### 在首次修改前查规范
+
+知道要改哪些文件时，可在 PRD 增加一个可选小节。列表中每行只写一个反引号包裹的项目相对路径。也可用标题 `## 计划路径`。
+
+```md
+## Planned Paths
+- `src/checkout/order.ts`
+- `test/checkout/new case.ts`
+```
+
+文件尚未创建也能匹配。`nonllis_task start` 回执会列出计划命中的规范，下一轮状态会合并 Git 改动。`Specs to read` 最多列六项。包含计划命中时，`Spec reasons` 按相同顺序列出首条依据。`planned`、`changed`、`both` 分别表示计划、实际改动、二者重合。`exact`、`directory`、`glob` 表示精确、目录和通配规则。
+
+需要完整路径和命中规则时，在项目内执行只读查询。
+
+```sh
+nonllis spec match pi --path src/checkout/order.ts --path "test/checkout/new case.ts"
+nonllis spec match codex --session "$THREAD_ID" --json
+nonllis spec match omp --profile work --session "$SESSION_ID" --path backend/src/new.ts
+```
+
+未传会话只查显式路径。指定当前宿主的原始会话 ID 时，需要该会话已绑定有效任务。命令合并该任务 PRD 的计划、命令行补充路径和 Git 改动，JSON 的 `matches[].hits` 列出来源、原路径、命中规则及必要的成员内路径。不会打开待改文件或持久化参数。
+
+- 单仓使用任务所在检出的相对路径。多仓使用纪律根下的逻辑成员前缀（含清单的 `root`），例如 `backend/src/new.ts`。客户线与任务树由会话绑定，不要加物理检出前缀。
+- 路径只能是具体文件或目录，不展开目录。通配符写在规范的 `applies-to` 中。拒绝绝对路径、上级路径和控制字符。无命中或有警告时继续查 `.nonllis/spec/index.md`。规范推荐不会扩大任务批准范围。
+
 ### 按任务选择本轮指引
 
 在项目主会话里，第一行单独写类型，下一行写请求。比如排查一个配置问题时可以输入

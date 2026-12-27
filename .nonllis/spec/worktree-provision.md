@@ -2,6 +2,7 @@
 applies-to:
   - extensions/nonllis/provision.ts
   - extensions/nonllis/spec-routing.ts
+  - extensions/nonllis/spec-advice.ts
   - extensions/nonllis/worktree-config.ts
   - .nonllis/worktree.json
 read-when: 改动 worktree.json 的 schema（members / slots / env / steps）、slot 分配、env 渲染、steps 执行、状态文件、polyrepo 任务树的 up/merge/down、或 `Worktree env:` / `Specs to read:` 注入行
@@ -73,14 +74,21 @@ polyrepo 的状态文件在所有客户线之间共享文件名，读取前须�
 
 ## `Specs to read:` 行
 
-- 采集时机：每轮 `before_agent_start`，**有活动任务才做**。
-- 代码根：单仓 = 任务目录所在 checkout（spec 是分支作用域）；polyrepo = `task.json.worktree_path` 可信时 `<纪律根>/<worktree_path>/<repo.path>` 逐成员仓，否则 `ws.repos` 根；外加纪律根自身。
-- 改动文件：每代码根 `git status --porcelain -uall`（不折叠未跟踪目录，否则 `frontend/` 命中不了 `frontend/src`）∪ `git diff --name-only <base>...HEAD`；base 候选序 `worktree_bases[repoId]` → `base_branch` → `main` → `master`，取第一个存在的（本地分支或远端跟踪分支）。polyrepo 成员仓的路径同时产出带前缀版本（`backend/x.java`）供纪律根的 spec 匹配。
-- spec 来源：`<spec 根>/.nonllis/spec/**/*.md` 的 front matter `applies-to`；**根 `index.md` 跳过**（路由表本身），子目录 `index.md` 照常参与（它们是真实的层路由节点）。
-- 匹配：完全相等 / 目录前缀 / glob（`*` 不跨目录，`**` 跨目录，`a/**/b` 允许零层）。
-- **按线过滤层**（判据见 `polyrepo-spec-layers.md`）：有线会话只收 `shared/**` 与 `lines/<line>/**`；未定线会话只收 `shared/**`；单仓全收。
-- 注入（state 段，`Tier:` 之后、`Others:` 之前）：`Specs to read: <相对 spec 根路径>`，排序去重，上限 6 条 + `+N more`；零命中不出行。
-- 性能：每代码根固定 3 次 git 调用（`status` / `for-each-ref` 一次验全部 base 候选 / `diff`），每次超时 3s；失败降级为空，不阻塞注入。polyrepo 成员仓数 + 纪律根 = 代码根数。
+### 何时读哪些路径
+
+- PRD 可选 `## Planned Paths` 或 `## 计划路径`，每行用一个短横线、空格和反引号包裹的路径，如 `` - `src/file.ts` ``。只取显式的逻辑相对路径，忽略代码围栏里的例子。通配符属于规范规则。路径只参与字符串比较，不探测目标是否存在，不扩大批准范围。
+- `start` 首次成功、收养或重入的回执只匹配计划。每轮有活动任务时，`specAdvice` 再合并实际变更。两者共用成员归属和规范过滤。按会话查询与无任务预查的差别见 [inspection.md](./inspection.md)。
+- 单仓的规范和代码跟随任务检出。多仓的规范留在纪律根，代码用任务实际成员检出。核对清单、选线和登记，分别比较逻辑路径、线成员 ID 与实际检出。拒绝歧义，不在失效时悄悄换到其他仓。
+- 逻辑路径取最长成员前缀。根成员 `.` 也可位于另一检出。纪律根的 `.nonllis` 仍由纪律根采集。只合并同一个实际检出的查询，过滤其他成员、客户线元数据、线检出及任务树的物理前缀。
+- 每个有效代码根先执行一次 `rev-parse` 核对仓顶与精确引用，再取 `status --porcelain --untracked-files=all -z`，有基线才加 `diff --name-only -z <完整引用>...HEAD`。基线依次试 `worktree_bases[repoId]`、`base_branch`、`main`、`master`，同名优先本地分支。注册、会话与只读保护另有核验。Git 失败时标记不完整。
+- 采集后复核布局并重读计划。Git 的 NUL 分隔能保留中文、换行和名字里的箭头。禁止按展示文本分割重命名，也不能直接向缺少 `.git` 的成员发起状态查询，Git 可能向上找到另一仓库。
+
+### 如何判断命中
+
+- `.nonllis/spec/**/*.md` 的 front matter `applies-to` 参与匹配。跳过根 `index.md`，保留子目录索引。多仓的 `lines/**` 中只读取当前线，未定线不进入线目录。`shared/**` 和旧版未分层的规范沿用共享规则。单仓全收。分层依据见 [polyrepo-spec-layers.md](./polyrepo-spec-layers.md)。
+- 支持完全相等、目录前缀、glob（`*` 不跨目录，`**` 跨目录，`a/**/b` 允许零层）。以完整逻辑路径去重，区分 `planned`、`changed` 和 `both`。未限定成员的规则也可对成员内路径匹配，保留来源。
+- 例如 `backend/x.ts` 和 `frontend/backend/x.ts` 都可以命中 `**/*.ts`。规则 `backend/x.ts` 只命中前者，不能把后者去掉 `frontend/` 再匹配。
+- 宿主按规范文件排序去重，`Specs to read:` 最多 6 条，多余显示 `+N more`。零命中省略。有计划命中在展示范围内时，`Spec reasons:` 按同序列出首条依据，计划优先。保持标签固定，不注入规则正文、计划或 Git 文件名。
 
 ## polyrepo 任务树（`members` 非空）
 

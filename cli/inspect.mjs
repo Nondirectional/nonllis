@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { lstatSync, readdirSync, realpathSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { bind as codexBind, makeExec, sessionKey } from '../codex/session.ts';
-import { inspectionWarning, readDelegateContext } from '../delegate/context.ts';
+import { inspectionGuard, readDelegateContext } from '../delegate/context.ts';
 import { delegateMode, ompSetting, workflowMode } from '../delegate/toggle.ts';
 import { readMetadataText } from '../extensions/nonllis/atomic.ts';
 import { checkedPath } from '../extensions/nonllis/close-files.ts';
@@ -21,7 +21,7 @@ import { ompHome } from './home.ts';
 export function inspectionExec(cwd, warnings = []) {
   // GIT_CONFIG 只影响 config 子命令，会让枚举到的过滤器与 status 实际采用的配置不一致。
   // trace2 的文件目标还可能来自系统和全局配置，须用环境值显式关闭。
-  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^GIT_(CONFIG$|TRACE)/i.test(name)));
+  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^GIT_(CONFIG$|TRACE|(?:DIR|WORK_TREE|INDEX_FILE|COMMON_DIR|OBJECT_DIRECTORY|ALTERNATE_OBJECT_DIRECTORIES)$)/i.test(name)));
   const run = makeExec(cwd, {
     ...env, GIT_TRACE2: '0', GIT_TRACE2_PERF: '0', GIT_TRACE2_EVENT: '0',
     // 部分克隆会因 diff 自动取对象。旧 Git 可能忽略 NO_LAZY_FETCH，同时拒绝全部传输协议。
@@ -33,16 +33,19 @@ export function inspectionExec(cwd, warnings = []) {
     if (command !== 'git') throw Error('Unexpected command during inspection');
     if (['status', 'ls-files', 'diff'].includes(name)) {
       // 仅仅读取分离索引也会刷新 sharedindex 的时间戳。不能通过读取索引本身判断是否启用。
-      const location = await run('git', [...flags, 'rev-parse', '--absolute-git-dir'], opts);
+      const location = await run('git', [...flags, 'rev-parse', '--absolute-git-dir', '--show-toplevel'], opts);
       if (location.killed || location.code !== 0) return location;
-      const gitDir = location.stdout.replace(/\r?\n$/, '');
+      const [gitDir, top, extra] = location.stdout.replace(/\r?\n$/, '').split(/\r?\n/);
+      if (!gitDir || !top || extra !== undefined || resolve(top) !== resolve(opts?.cwd ?? cwd)) {
+        return { code: 1, stdout: '', stderr: 'Git checkout changed or unverified.' };
+      }
       if (readdirSync(gitDir).some(file => /^sharedindex\.[0-9a-f]+$/i.test(file))) {
         const reason = '检测到分离索引文件，跳过索引和差异查询。脏文件数不可用，规范命中可能不完整。';
         if (!warnings.includes(reason)) warnings.push(reason);
         return { code: 1, stdout: '', stderr: reason };
       }
     }
-    if (name === 'status' && op === '--porcelain' && args.slice(2).every(a => a === '--untracked-files=all')) {
+    if (name === 'status' && op === '--porcelain' && args.slice(2).every(a => a === '--untracked-files=all' || a === '-z')) {
       const filters = await run('git', [...flags, 'config', '-z', '--name-only', '--list'], opts);
       if (filters.killed || filters.code !== 0) {
         throw Error('Cannot verify Git filters');
@@ -53,8 +56,9 @@ export function inspectionExec(cwd, warnings = []) {
         flags.push('-c', key + (key.endsWith('.required') ? '=false' : '='));
       }
       args = [...args, '--ignore-submodules=dirty'];
-    } else if (name === 'diff' && op === '--name-only' && args.length === 3 && !args[2].startsWith('-')) {
-      args = [name, '--no-ext-diff', '--no-textconv', op, args[2], '--'];
+    } else if (name === 'diff' && op === '--name-only' && !args.at(-1).startsWith('-') &&
+        (args.length === 3 || (args.length === 4 && args[2] === '-z'))) {
+      args = [name, '--no-ext-diff', '--no-textconv', ...args.slice(1), '--'];
     } else if (!(name === 'worktree' && op === 'list' ||
         ['rev-parse', 'for-each-ref', 'ls-files'].includes(name))) {
       throw Error('Unexpected command during inspection');
@@ -166,7 +170,7 @@ export async function inspectWorkspace(pkg, cmd, cwd = process.cwd(), env = proc
   const ctx = { cwd, agent: { kind: 'main' }, sessionManager: { getSessionId: () => id } };
   const key = inspectionKey(host, id, ctx);
   const checked = root ? await preflight(root, key, exec) : null;
-  let binding;
+  let binding, inspected;
   if (host === 'omp') binding = await ompBind(ctx, exec, caps);
   else if (host === 'codex') {
     binding = await codexBind(cwd, key, env, { exec, lineKeys: codexLineKeys(pkg) });
@@ -195,14 +199,16 @@ export async function inspectWorkspace(pkg, cmd, cwd = process.cwd(), env = proc
     } else {
       const effective = view?.ws ?? ws;
       const active = readDelegateContext(effective);
+      inspected = { ws: effective, active, view };
       if (active) {
-        const warning = 'warning' in active ? active.warning : await inspectionWarning(effective, active, exec);
-        if (warning) throw Error(warning);
-        if ('task' in active) checkedPath(active.root, '.nonllis/spec', true);
+        if ('warning' in active) throw Error(active.warning);
+        inspected.guard = await inspectionGuard(effective, active, exec);
+        if (inspected.guard.warning) throw Error(inspected.guard.warning);
+        checkedPath(active.root, '.nonllis/spec', true);
       }
     }
   }
-  return { binding, caps, ctx, warnings };
+  return { binding, caps, ctx, warnings, inspected };
 }
 
 export function packageFor(root, host) {

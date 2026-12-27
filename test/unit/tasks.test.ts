@@ -90,7 +90,7 @@ const notGitExec: ExecFn = async () => ({ stdout: "", stderr: "not a repo", code
 /** 假 exec：假装在分支 feat-x 上、工作区干净。 */
 const gitExec: ExecFn = async (_cmd, args) => {
   if (args[0] === "rev-parse") {
-    return { stdout: "feat-x\n", stderr: "", code: 0, killed: false };
+    return { stdout: "refs/heads/feat-x\n", stderr: "", code: 0, killed: false };
   }
   return { stdout: "", stderr: "", code: 0, killed: false };
 };
@@ -712,7 +712,7 @@ function makeWorktreeRepo(options: {
         return { stdout: [cwd, join(main, ".git"), ref].join("\n"), stderr: "", code: 0 };
       }
       const name = options.branches?.[cwd] ?? (cwd === main ? "main" : "feat/wt");
-      return { stdout: `${name}\n`, stderr: "", code: 0, killed: false };
+      return { stdout: name === "HEAD" ? "HEAD\n" : `refs/heads/${name}\n`, stderr: "", code: 0, killed: false };
     }
     if (args[0] === "status") {
       const dirty = options.dirty?.[cwd] ?? 0;
@@ -2304,7 +2304,7 @@ describe("归档工作提交报告", () => {
   ): ExecFn {
     return async (_cmd, args) => {
       if (args[0] === "rev-parse") {
-        return { stdout: "main\n", stderr: "", code: 0, killed: false };
+        return { stdout: "refs/heads/main\n", stderr: "", code: 0, killed: false };
       }
       if (args[0] === "log") {
         return { stdout: logRecords(records), stderr: "", code: 0, killed: false };
@@ -2440,7 +2440,7 @@ describe("WIP 检查点守卫", () => {
   function subjectExec(work: number, wip: number): ExecFn {
     return async (_cmd, args) => {
       if (args[0] === "rev-parse") {
-        return { stdout: "main\n", stderr: "", code: 0, killed: false };
+        return { stdout: "refs/heads/main\n", stderr: "", code: 0, killed: false };
       }
       if (args[0] === "log") {
         const grep = args.find((arg) => arg.startsWith("--grep=Task: "));

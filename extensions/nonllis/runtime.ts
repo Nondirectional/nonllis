@@ -11,11 +11,11 @@
  * - 所有 git / 盘查询失败都降级，绝不阻塞注入。
  */
 
-import { existsSync, statSync } from "node:fs";
+import { statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { capabilitySummary, coreNotice, memberPaths, recoveryWarning, type Capabilities } from "./capabilities.ts";
 import { modeNotice, type DelegateMode } from "../../delegate/toggle.ts";
-import { inspectionWarning, readDelegateContext, renderDelegateContext, type DelegateContext } from "../../delegate/context.ts";
+import { inspectionGuard, readDelegateContext, renderDelegateContext, type DelegateContext } from "../../delegate/context.ts";
 import {
   buildStartupSection,
   buildStateSection,
@@ -27,18 +27,20 @@ import {
 import { branch, dirtyCount, type ExecFn } from "./git.ts";
 import { readWorktreeState } from "./provision.ts";
 import { loadReposConfig } from "./repos-config.ts";
-import { collectChangedFiles, loadSpecMetas, routeSpecs, type CodeRootInput } from "./spec-routing.ts";
-import { sessionView } from "./session-line.ts";
+import { readOwnPointer } from "./pointers.ts";
+import { routingWorkspace, specAdvice, specReasons } from "./spec-advice.ts";
+import { sameSessionView, sessionView } from "./session-line.ts";
 import { taskGuide, type GuideObserver } from "../../delegate/guides.mjs";
 import { readActiveTask, readTaskJson } from "./tasks.ts";
 import { hostWorkflow, resolveWorkflow, type ResolvedWorkflow } from "./workflow.ts";
 import { aliasContext, ompCommitRule, type AliasObserver } from "../../delegate/skills.mjs";
-import type { Workspace } from "./workspace.ts";
+import { checkoutStamp, type Workspace } from "./workspace.ts";
 
 /** 记录实际读取的来源，避免预览在渲染后重新猜测优先级。 */
 export type WorkflowSourceObserver = (workflow: ResolvedWorkflow) => void;
 export type PromptTrace = { source?: WorkflowSourceObserver; onAlias?: AliasObserver; onGuide?: GuideObserver };
 const WORKFLOW_STATUSES = ["no_task", "planning", "in_progress"] as const;
+const CHANGED = "[nonllis-warning] Active checkout changed. Inspect the task again.";
 
 /**
  * 从 dir 逐级向上查找第一个含 `.nonllis/` 的目录。
@@ -71,23 +73,32 @@ function isDirectory(path: string): boolean {
 }
 
 /**
- * 每轮注入的额外输入（见 context.ts StateInput 的两个可选字段）。
+ * 每轮注入的额外输入（见 context.ts StateInput 的可选字段）。
  * - worktreeEnv：活动任务的状态文件（provision.ts 写，hook 模式可由项目脚本写）；
- * - specsToRead：改动文件命中 applies-to 的 spec 路径。
+ * - specsToRead / specReasons：计划和实际改动命中的规范路径及摘要。
  * 全部只读、带超时、失败降级为空：注入路径不能被一次 git 失败拖垮。
  */
 export async function collectInjectionExtras(
   ws: Workspace,
   exec: ExecFn,
   _options: { readOnly?: boolean } = {},
-): Promise<{ worktreeEnv?: WorktreeEnvInput; specsToRead?: string[] }> {
-  const ctx = readDelegateContext(ws);
-  return ctx && "task" in ctx ? collectExtras(ws, exec, ctx) : {};
+): Promise<{ worktreeEnv?: WorktreeEnvInput; specsToRead?: string[]; specReasons?: string }> {
+  ws = await routingWorkspace(ws, exec);
+  const view = sessionView(ws);
+  if (view && !view.ok) return {};
+  const effective = view?.ws ?? ws;
+  const ctx = readDelegateContext(effective);
+  if (!ctx || !("task" in ctx)) return {};
+  const guard = await inspectionGuard(effective, ctx, exec);
+  if (guard.warning) return {};
+  const extras = await collectExtras(effective, exec, ctx);
+  return !await guard.changed() && sameSessionView(ws, view) &&
+    JSON.stringify(ctx) === JSON.stringify(readDelegateContext(effective)) ? extras : {};
 }
 
 async function collectExtras(ws: Workspace, exec: ExecFn, ctx: DelegateContext) {
-  const { task, root, line, repos, worktreePath } = ctx;
-  const out: { worktreeEnv?: WorktreeEnvInput; specsToRead?: string[] } = {};
+  const { task, worktreePath } = ctx;
+  const out: { worktreeEnv?: WorktreeEnvInput; specsToRead?: string[]; specReasons?: string } = {};
   const state = readWorktreeState(ws.repoRoot, task.name);
   // polyrepo 文件名只含任务名，必须再核对绑定路径，避免串用另一条线的端口或项目。
   if (state !== null && state.task === task.name &&
@@ -100,30 +111,14 @@ async function collectExtras(ws: Workspace, exec: ExecFn, ctx: DelegateContext) 
     };
   }
 
-  const inputs: CodeRootInput[] = [];
-  const bases = (id?: string): string[] => {
-    const extras = task.extra ?? {};
-    const perRepo = extras.worktree_bases;
-    const base = perRepo !== null && typeof perRepo === "object" && id !== undefined
-      ? (perRepo as Record<string, unknown>)[id]
-      : undefined;
-    return [typeof base === "string" ? base : "", typeof extras.base_branch === "string" ? extras.base_branch : "", "main", "master"];
-  };
-  for (const repo of repos ?? []) {
-    if (existsSync(repo.root)) {
-      inputs.push({ root: repo.root, prefix: repo.path, bases: bases(repo.id) });
+  try {
+    const { matches } = await specAdvice(ctx, exec);
+    if (matches.length) {
+      out.specsToRead = matches.map(match => match.file);
+      const reasons = specReasons(matches);
+      if (reasons) out.specReasons = reasons;
     }
-  }
-  inputs.push({ root, bases: bases() });
-  const metas = loadSpecMetas(join(root, ".nonllis", "spec"), line);
-  if (metas.length === 0) {
-    return out;
-  }
-  const changes = await collectChangedFiles(exec, inputs);
-  const routed = routeSpecs(metas, changes.paths);
-  if (routed.length > 0) {
-    out.specsToRead = routed.map((file) => `.nonllis/spec/${file}`);
-  }
+  } catch { /* 不可信的规范路径不参与路由，仍返回当前任务与装配信息。 */ }
   return out;
 }
 
@@ -142,7 +137,9 @@ export async function renderState(
   options: { delegation?: DelegateMode; capabilities?: Capabilities; source?: WorkflowSourceObserver; onReady?: () => void } = {},
 ): Promise<string> {
   const coreOnly = !!options.capabilities && options.capabilities.workflow !== "on";
-  const view = sessionView(ws, undefined, coreOnly);
+  ws = await routingWorkspace(ws, exec);
+  const hostWs = ws;
+  const view = sessionView(hostWs, undefined, coreOnly);
   if (view && !view.ok) return `[nonllis-warning] ${view.error}`;
   if (view) ws = view.ws;
   // 项目覆盖的 workflow.md 优先，回退 package 内置；缺块由 context 可见报错
@@ -153,24 +150,25 @@ export async function renderState(
   options.source?.(workflow);
   // worktree 装配状态与 spec 路由要读盘 / 跑 git，异步采集后交给纯函数构造
   const before = readDelegateContext(ws);
-  if (coreOnly && before && "task" in before) {
-    const warning = await inspectionWarning(ws, before, exec);
-    if (warning) return "[nonllis-warning] " + warning;
-  }
+  const guard = before && "task" in before ? await inspectionGuard(ws, before, exec) : undefined;
+  if (guard?.warning) return "[nonllis-warning] " + guard.warning;
   const extras = before && "task" in before ? await collectExtras(ws, exec, before) : {};
   // git 查询期间可能发生切换或归档。按最新指针渲染，丢弃旧任务的环境与规范。
+  if (guard && (await guard.changed() || !sameSessionView(hostWs, view, coreOnly))) return CHANGED;
   const current = before && "task" in before ? readDelegateContext(ws) : before;
   if (current && "warning" in current) return `[nonllis-warning]\n${current.warning}\n`;
-  if (coreOnly && current && "task" in current && before && "task" in before &&
+  if (current && "task" in current && before && "task" in before && (coreOnly || current.worktreePath || before.worktreePath) &&
       (current.root !== before.root || current.worktreePath !== before.worktreePath ||
        current.dir !== before.dir || JSON.stringify(current.repos) !== JSON.stringify(before.repos))) {
-    return "[nonllis-warning] Active checkout changed. Inspect the task again.";
+    return CHANGED;
   }
   // 路径是恢复任务所需的状态。只在允许派发时附带交接说明。
   const dispatch = !coreOnly && (delegation === "on" || (delegation === "review" && current?.task.status === "in_progress"));
   const taskPaths = current ? renderDelegateContext(current, dispatch) : undefined;
   const unchanged = before && "task" in before && before.dir === current?.dir &&
-    before.worktreePath === current.worktreePath && before.line === current.line;
+    before.worktreePath === current.worktreePath && before.line === current.line &&
+    before.root === current.root && JSON.stringify(before.repos) === JSON.stringify(current.repos) &&
+    JSON.stringify(before.task) === JSON.stringify(current.task);
   const state = buildStateSection({ ws, workflow, coreOnly, ...(unchanged ? extras : {}), taskPaths, onReady: options.onReady });
   if (managed && current?.task.status === "in_progress") return state.trimEnd() + "\n" + ompCommitRule(delegation) + "\n";
   if (!coreOnly) return state;
@@ -201,11 +199,22 @@ export async function renderStartup(
   caps?: Capabilities,
   source?: WorkflowSourceObserver,
 ): Promise<string> {
+  return startupPart(ws, exec, packageRoot, caps, source);
+}
+
+// 组合渲染时把启动段的登记复核推迟到状态段之后，两段之间也可能换分支。
+async function startupPart(
+  ws: Workspace, exec: ExecFn, packageRoot: string, caps?: Capabilities, source?: WorkflowSourceObserver,
+  deferCheck?: (changed: () => Promise<boolean>) => void,
+): Promise<string> {
   const coreOnly = !!caps && caps.workflow !== "on";
-  const view = sessionView(ws, undefined, coreOnly);
+  ws = await routingWorkspace(ws, exec);
+  const hostWs = ws;
+  const view = sessionView(hostWs, undefined, coreOnly);
   if (view && !view.ok) return `[nonllis-warning] ${view.error}`;
   if (view) ws = view.ws;
-  if (view || (coreOnly && ws.repos)) {
+  let guard: Awaited<ReturnType<typeof inspectionGuard>> | undefined;
+  if (view || ws.repos || ws.isWorktree) {
     const active = readDelegateContext(ws);
     if (active && "warning" in active) return `[nonllis-warning] ${active.warning}`;
     // 选线层为中断收尾保留目录归属。启动摘要只有在任务仍有效时才能据此推荐成员代码根。
@@ -214,13 +223,19 @@ export async function renderStartup(
       : !hasLiveMirror(ws, view.task))) {
       return "[nonllis-warning] Stale pointer or changed task. Verify task status and customer line before continuing.";
     }
-    if (coreOnly && active) {
-      const warning = await inspectionWarning(ws, active, exec);
-      if (warning) return "[nonllis-warning] " + warning;
+    if (active && (active.worktreePath || ws.isWorktree)) {
+      guard = await inspectionGuard(ws, active, exec);
+      if (guard.warning) return "[nonllis-warning] " + guard.warning;
+      if (active.worktreePath) ws = { ...ws, repos: active.repos };
     }
-    if (active?.worktreePath) ws = { ...ws, repos: active.repos };
   }
   const root = ws.checkoutRoot;
+  const stamp = checkoutStamp(root, ws.repos);
+  const changed = async () => {
+    if (guard && deferCheck) deferCheck(guard.changed);
+    else if (await guard?.changed()) return true;
+    return stamp !== checkoutStamp(root, ws.repos) || !sameSessionView(hostWs, view, coreOnly);
+  };
   const solo = caps?.delegation === "off" || typeof caps?.delegation === "object";
   const workflow = resolveWorkflow(root, packageRoot, WORKFLOW_STATUSES, solo, coreOnly);
   source?.(workflow);
@@ -242,6 +257,7 @@ export async function renderStartup(
         return { id: r.id, branch: b, dirty: d, ...(b === "HEAD" ? { detached: true } : {}) };
       }),
     );
+    if (await changed()) return CHANGED;
     const lines = configResult.config.lines;
     const opts: StartupOpts | undefined =
       lines === undefined
@@ -257,7 +273,39 @@ export async function renderStartup(
   }
   // 单仓 / manifest 非法：既有逻辑一行不变，查纪律根的 Branch。
   const [branchName, dirty] = await Promise.all([branch(exec, root), dirtyCount(exec, root)]);
+  if (await changed()) return CHANGED;
   return withSource(buildStartupSection(ws, { branch: branchName, dirty }, journalInfo, workflow, undefined, coreOnly));
+}
+
+/** 三端共享最终核对。任一段的异步查询都可能让另一段中的分支、代码路径或规范过时。 */
+export async function renderSnapshot(
+  ws: Workspace, exec: ExecFn, packageRoot: string, caps: Capabilities,
+  options: { startup: boolean; state: boolean; source?: WorkflowSourceObserver; onReady?: () => void },
+) {
+  const host = await routingWorkspace(ws, exec);
+  const binding = () => {
+    const view = sessionView(host, undefined, caps.workflow !== "on");
+    const ws = view?.ok ? view.ws : host;
+    const active = !view || view.ok ? readDelegateContext(ws) : null;
+    const repos = active && "task" in active ? active.repos : ws.repos;
+    return JSON.stringify([readOwnPointer(host), view, host.repos && !view && loadReposConfig(host.checkoutRoot),
+      active, checkoutStamp(ws.checkoutRoot, repos)]);
+  };
+  // 恢复时可能只有启动摘要。任务、清单或检出变化时，任何一段都不能单独沿用旧绑定。
+  const before = binding();
+  let ready = false;
+  let startupChanged: (() => Promise<boolean>) | undefined;
+  const startup = options.startup
+    ? await startupPart(host, exec, packageRoot, caps, options.state ? undefined : options.source,
+      changed => { startupChanged = changed; }) : undefined;
+  const state = options.state ? await renderState(host, exec, packageRoot, {
+    capabilities: caps, source: options.source, onReady: () => { ready = true; },
+  }) : undefined;
+  if (startup === CHANGED || state === CHANGED || await startupChanged?.() || before !== binding()) {
+    return options.state ? { startup: undefined, state: CHANGED } : { startup: CHANGED, state: undefined };
+  }
+  if (ready) options.onReady?.();
+  return { startup, state };
 }
 
 /** Pi 每轮重建 sections。预览与扩展只共享文本构造，不共享工具注册和首轮标记。 */
@@ -273,9 +321,10 @@ export async function renderPiSections(
 
   if (caps.delegation !== "on") sections.nonllis_delegation = modeNotice(caps.delegation);
   const guide = taskGuide(options.prompt, caps, options.onGuide);
-  sections.nonllis_state = await renderState(ws, exec, packageRoot, {
-    capabilities: caps, source: options.source, onReady: guide.onReady,
+  const snapshot = await renderSnapshot(ws, exec, packageRoot, caps, {
+    startup: options.firstTurn || !!ws.repos, state: true, source: options.source, onReady: guide.onReady,
   });
+  sections.nonllis_state = snapshot.state!;
   if (caps.workflow === "on" && options.prompt) {
     // Pi 展开模板时不带来源。相对链接必须从包内解析。
     if (options.prompt.startsWith("<!-- nonllis:start -->")) {
@@ -284,9 +333,8 @@ export async function renderPiSections(
     const section = aliasContext("pi", packageRoot, options.prompt, options.onAlias);
     if (section) sections.nonllis_operation = section;
   }
-  if (options.firstTurn || ws.repos) {
-    sections.nonllis_startup = await renderStartup(ws, exec, packageRoot, caps);
-  }
+  if (snapshot.startup) sections.nonllis_startup = snapshot.startup;
+  else delete sections.nonllis_startup;
   const suggestion = guide.render(sections.nonllis_startup);
   if (suggestion) sections.nonllis_guide = suggestion;
   return sections;

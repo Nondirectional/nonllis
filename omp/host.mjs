@@ -7,7 +7,7 @@ import { Value } from 'typebox/value';
 import { bind, diagnostics, executor, identity, settings, verifyInit, verifyStart } from './session.ts';
 import { coreNotice } from '../extensions/nonllis/capabilities.ts';
 import { coreTools, executeTool, toolDefinitions } from '../extensions/nonllis/tools.ts';
-import { renderStartup, renderState } from '../extensions/nonllis/runtime.ts';
+import { renderSnapshot } from '../extensions/nonllis/runtime.ts';
 import { modeNotice } from '../delegate/toggle.ts';
 import { taskGuide } from '../delegate/guides.mjs';
 
@@ -55,9 +55,10 @@ export async function ompContext(binding, ctx, root, { source, onRule, prompt, o
   if (binding.repair) {
     text = [text, binding.repair, await diagnostics(ctx, exec, onRule)].filter(Boolean).join('\n');
   } else if (ws) {
-    const startup = await renderStartup(ws, exec, root, caps);
     const guide = taskGuide(prompt, caps, onGuide);
-    const state = await renderState(ws, exec, root, { capabilities: caps, source, onReady: guide.onReady });
+    const { startup, state } = await renderSnapshot(ws, exec, root, caps, {
+      startup: true, state: true, source, onReady: guide.onReady,
+    });
     text = ['Current omp nonllis state. Supersedes prior snapshots.', startup, state,
       text || (caps.delegation === 'on' ? guidance : modeNotice(caps.delegation, 'nonllis_reviewer')), caps.workflow === 'on' ? pending : ''].filter(Boolean).join('\n');
     const suggestion = ctx.agent?.kind === 'main' ? guide.render(startup) : '';

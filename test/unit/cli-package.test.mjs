@@ -112,6 +112,15 @@ it.skipIf(!existsSync(archive))("离线全局安装，从项目目录调用，�
     expect(result.warnings).toEqual([]);
     expect(Object.values(result.sections).join("")).toContain("Status: no_task");
   }
+  writeFileSync(join(cwd, ".nonllis/spec/entry.md"), "---\napplies-to:\n  - src/**/*.ts\nread-when: check\n---\n");
+  for (const host of ["pi", "codex", "omp"]) {
+    const result = JSON.parse(run(bin, ["spec", "match", host, "--path", "src/api.ts", "--json"]));
+    expect(result.matches).toEqual([{ file: ".nonllis/spec/entry.md", hits: [
+      { path: "src/api.ts", source: "planned", kind: "glob", rule: "src/**/*.ts" },
+    ] }]);
+    expect(run(bin, ["spec", "match", host, "--path", "src/api.ts"])).toContain("计划");
+  }
+  expect(JSON.parse(run(bin, ["spec", "match", "pi", "--path", "../x", "--json"], 1)).error).toContain("相对路径");
   expect(run(bin, ["context", "pi", "--phase", "start"])).toContain("nonllis_startup");
   const rejected = JSON.parse(run(bin, ["context", "pi", "--session", "a/b", "--json"], 1));
   expect(rejected.error).toMatch(/Invalid Pi session/);

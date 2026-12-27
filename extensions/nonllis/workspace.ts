@@ -16,7 +16,7 @@
 
 import { existsSync, lstatSync, realpathSync, statSync } from "node:fs";
 import { readMetadataText } from "./atomic.ts";
-import { basename, relative, resolve } from "node:path";
+import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { branch, type ExecFn } from "./git.ts";
 import { loadReposConfig, type LinesConfig, type ReposConfig } from "./repos-config.ts";
 
@@ -284,6 +284,69 @@ export function resolveLine(
 }
 
 /**
+ * 按 manifest 顺序解析已校验的任务树相对路径。up 只记录实际参与建树的成员，
+ * 旧任务缺少 worktree_bases 时只认有 .git 标记的检出，避免把普通目录当作仓库。
+ * 只读探测，绑定损坏或已登记检出缺失返回警告，不能切回常驻检出代写。
+ */
+export function taskTreeRepos(
+  ws: Workspace,
+  worktreePath: string,
+  bases: unknown,
+  line = ws.line,
+): RepoView[] | { warning: string } {
+  // 与 planPoly 一致，任务树相对主检出。两份清单可能来自不同分支，均须核实客户线边界。
+  const manifest = loadReposConfig(ws.checkoutRoot);
+  const main = ws.checkoutRoot === ws.repoRoot ? manifest : loadReposConfig(ws.repoRoot);
+  const tree = resolve(ws.repoRoot, worktreePath);
+  const invalidLine = { warning: "Invalid customer line for task worktree. Verify the task binding." };
+  if (!tree.startsWith(ws.repoRoot + sep)) return { warning: "Invalid task worktree root." };
+  if (ws.checkoutRoot !== ws.repoRoot && (!main.ok || !manifest.ok || (line && !main.config.lines))) {
+    return invalidLine;
+  }
+  // 自定义任务树可以放在客户线容器之外。容器内只接受本线的独立子目录，不能复用常驻检出。
+  const roots = new Map([[ws.repoRoot, main], [ws.checkoutRoot, manifest]]);
+  function validLocation(path: string) {
+    for (const [base, config] of roots) {
+      if (!config.ok || !config.config.lines) continue;
+      const lines = config.config.lines;
+      const container = resolve(base, lines.dir);
+      if (path !== container && !path.startsWith(container + sep)) continue;
+      const own = line && resolve(container, line);
+      if (!own || !path.startsWith(own + sep) || lines.repos.some(member => {
+        const permanent = resolve(own, member.path);
+        return path === permanent || path.startsWith(permanent + sep);
+      })) return false;
+    }
+    return true;
+  }
+  if (!validLocation(tree)) return invalidLine;
+  // 嵌套的独立项目或其他关联检出也可能含有同名客户线。
+  for (let dir = tree; dir !== ws.repoRoot; dir = dirname(dir)) {
+    if (existsSync(join(dir, ".nonllis"))) return invalidLine;
+  }
+  const repos: RepoView[] = [];
+  const invalid = { warning: "Invalid worktree_bases. Verify task tree membership before editing." };
+  if (bases !== undefined && (!bases || typeof bases !== "object" || Array.isArray(bases))) return invalid;
+  for (const repo of ws.repos ?? []) {
+    if (bases !== undefined && !Object.hasOwn(bases, repo.id)) continue;
+    const root = resolve(tree, repo.path);
+    if ((root !== tree && !root.startsWith(tree + sep)) || !validLocation(root)) return invalidLine;
+    if (!existsSync(join(root, ".git"))) {
+      if (bases === undefined) continue;
+      return { warning: `Missing task worktree checkout for ${repo.id}. Check nonllis_worktree status.` };
+    }
+    // 任务树由外部脚本装配，.git 存在并不能排除树根或成员经链接指向另一客户。
+    try {
+      if (realpathSync(root) !== root) return { warning: "Invalid linked task worktree. Verify member paths." };
+    } catch { return { warning: "Cannot verify task worktree member paths." }; }
+    repos.push({ ...repo, root, rel: relativeCheckout(ws.checkoutRoot, root), fallback: false });
+  }
+  // 数量不符也可能是 manifest 删掉了原成员，不能把剩余部分说成完整任务树。
+  if (bases !== undefined && repos.length !== Object.keys(bases).length) return invalid;
+  return repos.length ? repos : { warning: "No task worktree checkouts found. Check nonllis_worktree status." };
+}
+
+/**
  * 算出每个成员仓在会话里的视图（纯函数，见 spec/polyrepo.md §成员仓视图）。
  *
  * 无线：都指向主检出。有线：在 lines.repos 里按 id 找线内路径，目录存在就用它；
@@ -474,19 +537,41 @@ export async function listWorktrees(exec: ExecFn, ws: Workspace): Promise<Worktr
 
 /** 关联检出的 .git 和管理目录里的 gitdir 必须互相指向，防止目录搬移后误读旧登记。 */
 export function checkoutLocationMatches(dir: string): boolean {
+  try { return gitDirectory(dir) !== false; }
+  catch { return false; }
+}
+
+// 没有 Git 的普通项目仍可读取本地任务。只有已知损坏或指向其他检出的标记才拒绝。
+function gitDirectory(dir: string): string | null | false {
   const file = resolve(dir, ".git");
-  try {
-    const stat = lstatSync(file, { throwIfNoEntry: false });
-    if (!stat || stat.isDirectory()) return true;
-    if (!stat.isFile()) return false;
-    const link = /^gitdir: (.+)$/.exec(readMetadataText(file).trimEnd());
-    if (!link) return false;
-    const admin = resolve(dir, link[1]);
-    // 子模块与独立 git-dir 也使用文件形式的 .git，但没有 worktree 专用的 commondir。
-    if (!existsSync(resolve(admin, "commondir"))) return true;
-    const back = readMetadataText(resolve(admin, "gitdir")).trimEnd();
-    return realpathSync(resolve(admin, back)) === file;
-  } catch { return false; }
+  const stat = lstatSync(file, { throwIfNoEntry: false });
+  if (!stat) return null;
+  if (stat.isDirectory()) return file;
+  if (!stat.isFile()) return false;
+  const link = /^gitdir: (.+)$/.exec(readMetadataText(file).trimEnd());
+  if (!link) return false;
+  const admin = resolve(dir, link[1]);
+  // 子模块与独立 git-dir 也使用文件形式的 .git，但没有 worktree 专用的 commondir。
+  if (!existsSync(resolve(admin, "commondir"))) return admin;
+  const back = readMetadataText(resolve(admin, "gitdir")).trimEnd();
+  return realpathSync(resolve(admin, back)) === file ? admin : false;
+}
+
+/** 只在本次查询内比较检出。换分支会替换 HEAD，普通文件改动和索引刷新不应使快照失效。 */
+export function checkoutStamp(root: string, repos?: RepoView[]): string {
+  const roots = new Set([root, ...(repos ?? []).map(repo => repo.root)]);
+  function stamp(file: string) {
+    const stat = lstatSync(file, { bigint: true });
+    return [stat.dev, stat.ino, stat.birthtimeNs, stat.isFile() ? stat.ctimeNs : 0n].join("/");
+  }
+  return JSON.stringify([...roots].map(dir => {
+    try {
+      if (realpathSync(dir) !== dir) return false;
+      const admin = gitDirectory(dir);
+      if (!admin) return admin;
+      return [dir, stamp(resolve(dir, ".git")), stamp(resolve(admin, "HEAD"))];
+    } catch { return false; }
+  }));
 }
 
 /** Git 会从独立子项目向上找到外层仓库。只在当前项目本身是该仓检出时才跨工作树读任务。 */
@@ -500,9 +585,12 @@ export async function projectWorktrees(
   const identity = async (cwd: string, entry?: WorktreeEntry) => {
     try {
       if (!checkoutLocationMatches(cwd)) return null;
+      // 查询返回时分支可能已经切换。只观察 Git 列出的候选，不能预先探测指针里的任意目录。
+      const before = checkoutStamp(cwd);
       const args = ["rev-parse", "--show-toplevel", "--path-format=absolute", "--git-common-dir"];
       if (entry) args.push("--symbolic-full-name", "HEAD");
       const result = await exec("git", args, { cwd, timeout: GIT_TIMEOUT_MS });
+      if (before !== checkoutStamp(cwd)) return null;
       const [top, common, ref] = result.stdout.trimEnd().split("\n");
       if (entry && ref !== (entry.detached ? "HEAD" : "refs/heads/" + entry.branch)) return null;
       if (result.code === 0 && top && common && canonicalPath(top) === cwd) return canonicalPath(common);
@@ -550,7 +638,7 @@ export async function repoLevelActionError(
   task?: string,
 ): Promise<string> {
   const branchName = await branch(exec, ws.checkoutRoot);
-  // detached 时 `git rev-parse --abbrev-ref HEAD` 返回 "HEAD"（exit 0），不是 null
+  // 分离头也有有效的 Git 查询结果，仍需与可合流的分支区别显示。
   const where = branchName === null || branchName === "HEAD" ? "detached HEAD" : branchName;
   const head = `${action} is a repo-level action; this checkout is a worktree (${where}).`;
   if (action === "archive") {

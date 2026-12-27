@@ -1,5 +1,5 @@
 import { afterEach, expect, it } from "vitest";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { makePolyrepo, type PolyrepoFixture } from "../fixtures/polyrepo.ts";
@@ -452,4 +452,46 @@ it.each(["pi", "codex"] as const)("%s Core 启动、切线查询与任务树共�
   symlinkSync(fx.lineRepo("sf", "backend"), backend, "dir");
   for (const report of await inspect("reader", "hy")) expect(report).toMatch(/Invalid host line/);
   expect(existsSync(join(fx.platform, ".nonllis/RUNTIME/sessions/reader.json"))).toBe(false);
+});
+
+it.each(["sf", null])("平铺任务启动检查分支时改选 %s，保留成功状态且不返回过时的规范或仓库路径", async line => {
+  const fx = project();
+  const meta = join(fx.platform, ".nonllis");
+  const key = "start-switch";
+  const ws = await resolvePolyWorkspace(fx.exec, fx.platform, fx.platform, key, {});
+  const sessionTools = await session(fx, key);
+  const created = await sessionTools.create();
+  const name = created.match(/tasks\/(\S+)/)![1];
+  const dir = join(meta, "tasks", name);
+  writeFileSync(join(dir, "prd.md"), "## Requirements\n- change\n## Acceptance Criteria\n- [ ] checked\n## Planned Paths\n- `backend/src/x`\n");
+  for (const layer of ["shared", "lines/hy", "lines/sf"]) {
+    const base = join(meta, "spec", layer);
+    mkdirSync(base, { recursive: true });
+    writeFileSync(join(base, "change.md"), "---\napplies-to:\n  - backend/src\nread-when: start\n---\n");
+  }
+  await sessionTools.line("use", "hy");
+  const preference = join(meta, "RUNTIME/lines", key + ".json");
+  let switched = false;
+  const started = await executeTool("nonllis_task", { action: "start" }, {
+    ws, packageRoot: process.cwd(), cwd: fx.platform,
+    exec: async (cmd, args, opts) => {
+      if (!switched && opts?.cwd === fx.lineRepo("hy", "backend")) {
+        switched = true;
+        if (line) writeFileSync(preference, JSON.stringify({ line }));
+        else rmSync(preference);
+      }
+      return fx.exec(cmd, args, opts);
+    },
+  });
+  expect(switched).toBe(true);
+  expect(JSON.parse(readFileSync(join(dir, "task.json"), "utf8")).status).toBe("in_progress");
+  expect(started.ok).toBe(true);
+  if (started.ok) {
+    expect(started.text).toContain("[nonllis-warning]");
+    expect(started.text).not.toMatch(/lines\/hy|DMS\/HY|Specs to read:/);
+  }
+  const fresh = await sessionTools.task("start", name);
+  expect(fresh).toContain("shared/change.md");
+  expect(fresh.includes("lines/sf/change.md")).toBe(line === "sf");
+  expect(fresh).not.toContain("lines/hy/change.md");
 });

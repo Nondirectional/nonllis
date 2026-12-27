@@ -23,6 +23,6 @@ Workflow 关闭时仅查状态和规范，可用 nonllis_task status 加 name �
 仅主会话规划。无任务时问答、调查直接做。符合小改边界（项目允许、明确低风险、单仓单层至多两文件，不改契约或核心不变量，不触发大改）可免任务、审批、归档和日志。先读规范，逐行自检并完整验证，提交须另获授权。存疑或超界先停，保留改动转正式任务，不拆单。其他需要改文件的新工作调用 `nonllis_task create`。已有任务（含显式 `trivial`）遵循原阶段。
 
 1. 只在任务实际目录写 prd.md、design.md 和 research/*.md。先查代码、测试、规范与历史记录。明确 `Delegation: off` 或 `Delegation: review` 时自行调研规划。仅 on 且节约总成本时，即使单项也委派 `researcher`，按需用 `planner`、`oracle`。三者只读，禁止再派发，主会话保存 research/。派发首行复制本轮 Active task 路径，附任务材料、规范索引、代码根绝对路径、客户线及验收边界。
-2. 普通任务填完模板三节就展示 PRD 请求批准。Goal 一句话，Requirements 写范围、排除项与 file:line，Acceptance Criteria 列可验证结果。按需补 Decisions。`large` 必写 Plan，每片 ≤45 分钟且有验证命令。新增接口、数据结构变化或至少三个模块间取舍时补设计，说明契约、兼容影响与理由。
+2. 普通任务填完模板三节就展示 PRD 请求批准。Goal 一句话，Requirements 写范围、排除项与 file:line，Acceptance Criteria 列可验证结果。已知改动路径时可加 `## Planned Paths`，逐行写 `- ` 后接反引号包裹的相对路径，多仓带成员路径前缀。按需补 Decisions。`large` 必写 Plan，每片 ≤45 分钟且有验证命令。新增接口、数据结构变化或至少三个模块间取舍时补设计，说明契约、兼容影响与理由。
 3. 只问未决取舍。按[交互规范](../.nonllis/spec/interaction.md)一次列出独立问题 Q1、Q2 等及其影响，A、B 等选项各写代价，推荐项恒居首并标明 (推荐)。收到 Q1A 或 all A 等答复先复述并更新 PRD。建议不等于授权。批准单独询问，不编号。
 4. 展示最新版 PRD 和设计摘要后等待。只有用户明确批准 PRD 才能 start。批准覆盖范围内必要的本地提交，默认一次工作提交，可按逻辑拆分或追加修复，无需审批笔数。实质变化重新审批。批准前禁止改产品代码。

@@ -642,7 +642,8 @@ async function realRpc(args, requests, model, workspace = cwd) {
       assert.equal(template.trim().split("\n").length, 10);
       assert.doesNotMatch(template, /^## (Plan|Decisions)/m);
       assert.equal(JSON.parse(readFileSync(join(tasks, name, "task.json"), "utf8")).status, "planning");
-      writeFileSync(join(tasks, name, "prd.md"), "## Goal\nVerify Pi\n## Requirements\n- Example requirement\n## Acceptance Criteria\n- [ ] Example criterion\n");
+      writeFileSync(join(workspace, ".nonllis/spec/planned.md"), "---\napplies-to:\n  - future/**/*.ts\nread-when: fixture\n---\n");
+      writeFileSync(join(tasks, name, "prd.md"), "## Goal\nVerify Pi\n## Requirements\n- Example requirement\n## Planned Paths\n- `future/api.ts`\n## Acceptance Criteria\n- [ ] Example criterion\n");
       const turns = [["planning", "只展示 PRD，尚未批准"], ["planning", "确认按 PRD 开始实施"], ["in_progress", "核对开发状态"]];
       for (const [index, [phase, message]] of turns.entries()) {
         const start = requests.length;
@@ -651,6 +652,9 @@ async function realRpc(args, requests, model, workspace = cwd) {
         const prompt = JSON.stringify(requests[start].messages);
         assert(prompt.includes("Status: " + phase));
         assert(prompt.includes("Active task: .nonllis/tasks/" + name));
+        assert(prompt.includes("Specs to read: .nonllis/spec/planned.md"));
+        if (index === 1) assert(requests.slice(start).some(r => r.messages.some(m =>
+          m.role === "tool" && JSON.stringify(m.content).includes("Spec reasons: planned/glob"))));
         assert(prompt.includes(phase === "in_progress" ? "nonllis-check prepare" : "nonllis-start plan"));
         if (index === 0) {
           assert.match(prompt, /get approval before nonllis_task start/);

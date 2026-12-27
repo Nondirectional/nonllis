@@ -7,6 +7,7 @@ Workflow 关闭时只读规范，保留项目约束。仅限已初始化的 nonl
 ## prepare
 
 - 规划期禁止改产品。核对当轮 Active task 和真实代码根，不借用其他会话指针。读原 PRD、已有设计、`.nonllis/spec/index.md` 及改动命中的规范正文，非 trivial 再读 research/。缺失说明，冲突先停。单仓按 Code root 绝对路径读写，多仓任务与规范在纪律根，读 shared 与本线两层。多仓、工作树或纯文档见[路径说明](references/paths.md)。
+- 首次修改前按计划路径核对规范。`nonllis_task start` 和当前快照可列出 `Specs to read`。需要完整依据时用 `nonllis spec match <宿主> --session <会话ID>`，未建任务可改用 `--path <相对路径>`。遗漏或无结果仍查索引。
 - 无活动任务的小改免任务仅限项目允许、明确低风险、单仓单层至多两个文件，不改契约或核心不变量，不触发大改。仍读规范、逐行自检并完整验证，提交另需授权，不归档或记日志。存疑或超界先停并转正式任务，禁止拆单。已有任务（含显式 `trivial`）按原阶段执行。
 - 非 trivial 说明差距、位置、文件、目的与排除项。large 先分片，每片 ≤45 分钟并独立验证。范围变化重新审批。
 - `Delegation: off` 和 `Delegation: review` 自行调研、规划、实现与验证。仅 on 且节约总成本时，即使单项也委派。用 `researcher` 查证、`planner` 拆解、`oracle` 比选，三者只读，主会话保存 research/。获批的明确实现或验证交 `worker`，指定不重叠的可写文件和验证命令。交接首行复制本轮 Active task 路径，附任务材料、规范索引、代码根绝对路径、客户线及验收范围。禁止子代理再派发、管理生命周期或写 Git。
