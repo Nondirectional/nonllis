@@ -88,6 +88,11 @@ it.skipIf(!existsSync(archive))("离线全局安装，从项目目录调用，�
   for (const host of ["pi", "codex", "omp"]) {
     const result = JSON.parse(run(bin, ["context", host, "--entry", "status", "--json"]));
     expect(result.entry.body).toContain("只读");
+    const guided = JSON.parse(run(bin, ["context", host, "--guide", "review", "--json"]));
+    const source = guided.sources.find(s => s.kind === "guide");
+    expect(source.file).toBe(join(pkg, "delegate/guides.mjs"));
+    expect(existsSync(source.file)).toBe(true);
+    expect(Object.values(guided.sections).join("")).toContain("本轮建议（review）");
     expect(result.sources.every(s => s.file.startsWith(pkg + "/") && existsSync(s.file))).toBe(true);
     expect(result.warnings).toEqual([]);
     expect(Object.values(result.sections).join("")).toContain("Status: no_task");

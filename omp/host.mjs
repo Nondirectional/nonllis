@@ -9,6 +9,7 @@ import { coreNotice } from '../extensions/nonllis/capabilities.ts';
 import { coreTools, executeTool, toolDefinitions } from '../extensions/nonllis/tools.ts';
 import { renderStartup, renderState } from '../extensions/nonllis/runtime.ts';
 import { modeNotice } from '../delegate/toggle.ts';
+import { taskGuide } from '../delegate/guides.mjs';
 
 const packageRoot = fileURLToPath(new URL('../', import.meta.url));
 const result = (text, isError = false) => ({ content: [{ type: 'text', text }], details: {}, isError });
@@ -48,7 +49,7 @@ function definitions(binding) {
 }
 
 // The CLI can inspect these sections without a live tool registry or session writes.
-export async function ompContext(binding, ctx, root, source, onRule) {
+export async function ompContext(binding, ctx, root, { source, onRule, prompt, onGuide } = {}) {
   const { ws, exec, capabilities: caps } = binding;
   let text = coreNotice(caps);
   if (binding.repair) {
@@ -58,6 +59,8 @@ export async function ompContext(binding, ctx, root, source, onRule) {
     const state = await renderState(ws, exec, root, { capabilities: caps, source });
     text = ['Current omp nonllis state. Supersedes prior snapshots.', startup, state,
       text || (caps.delegation === 'on' ? guidance : modeNotice(caps.delegation, 'nonllis_reviewer')), caps.workflow === 'on' ? pending : ''].filter(Boolean).join('\n');
+    const guide = ctx.agent?.kind === 'main' ? taskGuide(prompt, caps, text, onGuide) : '';
+    if (guide) text += '\n' + guide;
   }
   return text;
 }
@@ -152,7 +155,7 @@ export function install(api, home, env = process.env, native) {
     catch (error) { return String(error); }
   }
 
-  async function refresh(ctx) {
+  async function refresh(ctx, prompt) {
     turn = undefined;
     try {
       if (ctx.agent?.kind !== 'main') {
@@ -163,7 +166,7 @@ export function install(api, home, env = process.env, native) {
       commands();
       const { ws } = binding;
       await expose(binding);
-      const text = await ompContext(binding, ctx, packageRoot);
+      const text = await ompContext(binding, ctx, packageRoot, { prompt });
       if (ws) binding.models = projectModels(binding);
       turn = binding;
       return text;
@@ -178,7 +181,7 @@ export function install(api, home, env = process.env, native) {
     api.on(event, async (_, ctx) => { await refresh(ctx); });
   }
   api.on('before_agent_start', async (event, ctx) => {
-    const text = await refresh(ctx);
+    const text = await refresh(ctx, event.prompt);
     if (!text) return;
     const prompt = event.systemPrompt;
     return { systemPrompt: Array.isArray(prompt) ? [...prompt, text] : prompt + '\n' + text };

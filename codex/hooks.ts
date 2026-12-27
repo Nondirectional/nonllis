@@ -2,6 +2,7 @@
 import { renderStartup, renderState, type PromptTrace } from "../extensions/nonllis/runtime.ts";
 import { coreNotice, type Capabilities } from "../extensions/nonllis/capabilities.ts";
 import { aliasContext } from "../delegate/skills.mjs";
+import { taskGuide } from "../delegate/guides.mjs";
 import { delegateMode, workflowMode } from "../delegate/toggle.ts";
 import { codexDispatch, codexNotice, enabledNotice, mapping, skillMapping } from "./guidance.ts";
 import { bind, recordTurn, sessionKey, turnId, type Binding, type Host } from "./session.ts";
@@ -52,7 +53,9 @@ export async function codexContext(
     ? aliasContext("codex", packageRoot, event.prompt, value => { alias = value; }) : "";
   const include = !!operation && snapshot.length + operation.length < 10000;
   if (include && alias) trace.onAlias?.(alias);
-  const additionalContext = include ? operation + "\n" + state : state;
+  const guide = !include && name === "UserPromptSubmit"
+    ? taskGuide(event.prompt, caps, snapshot, trace.onGuide, 9999 - snapshot.length) : "";
+  const additionalContext = include ? operation + "\n" + state : guide ? guide + "\n" + state : state;
   return { hookSpecificOutput: { hookEventName: name, additionalContext } };
 }
 

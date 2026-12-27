@@ -2,6 +2,7 @@
 import { parseArgs } from "node:util";
 import { roleNames } from "../delegate/models.mjs";
 import { entries } from "../delegate/skills.mjs";
+import { guideNames } from "../delegate/guides.mjs";
 
 const manage = ["install", "doctor", "update", "uninstall"];
 const delegateActions = ["on", "off", "review", "status"];
@@ -12,8 +13,9 @@ nonllis workflow <on|off|status> omp [--profile name]
 nonllis delegate <on|review|off|status> omp [--profile name]
 all 仅含 Pi 和 Codex。omp 默认只派发独立评审。
 nonllis init                                 初始化当前目录
-nonllis context <pi|codex|omp> [--session ID] [--phase start|turn|compact] [--entry 名称] [--json]
-  只读预览当前包的指引及来源。默认预览新会话普通输入。仅 omp 接受 --profile，只有 turn 可选入口。
+nonllis context <pi|codex|omp> [--session ID] [--phase start|turn|compact] [--entry 名称 | --guide 类型] [--json]
+  只读预览当前包的指引及来源。默认预览新会话普通输入。仅 omp 接受 --profile，只有 turn 可选入口或类型。
+  --guide 支持 ${guideNames.join("、")}。
 nonllis submodel <codex|pi>                  交互配置全局偏好，非终端只列出
 nonllis submodel <codex|pi> list
 nonllis submodel <codex|pi> set <角色> <模型 ID> [等级] [--dry-run]
@@ -33,22 +35,23 @@ function contextCommand(argv: string[]) {
   const { positionals, values, tokens } = parseArgs({
     args: argv, allowPositionals: true, tokens: true,
     options: {
-      json: { type: "boolean" }, session: { type: "string" }, entry: { type: "string" },
+      json: { type: "boolean" }, session: { type: "string" }, entry: { type: "string" }, guide: { type: "string" },
       profile: { type: "string" }, phase: { type: "string" }, help: { type: "boolean", short: "h" },
     },
   });
   if (values.help) return { kind: "help", usage } as const;
   const [host] = positionals;
-  const { session, entry, profile, phase = "turn" } = values;
+  const { session, entry, guide, profile, phase = "turn" } = values;
   const keys = tokens.filter(t => t.kind === "option").map(t => t.name);
   if (positionals.length !== 1 || !["pi", "codex", "omp"].includes(host) ||
       new Set(keys).size !== keys.length || (profile !== undefined && host !== "omp") ||
       (entry !== undefined && (!entries.includes(entry) || phase !== "turn")) ||
+      (guide !== undefined && (entry !== undefined || !guideNames.includes(guide) || phase !== "turn")) ||
       !["start", "turn", "compact"].includes(phase) ||
       [session, profile].some(v => v !== undefined && (!v || v !== v.trim() || /[\x00-\x1f\x7f]/.test(v)))) {
     throw new Error("参数无效。\n" + usage);
   }
-  return { kind: "context", host, phase, session, entry, profile, json: !!values.json } as const;
+  return { kind: "context", host, phase, session, entry, guide, profile, json: !!values.json } as const;
 }
 
 export function parseCommand(argv: string[]) {

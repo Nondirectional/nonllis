@@ -88,14 +88,16 @@ async function child(fx) {
   const rpc = await open(fx);
   await fx.turn(rpc, 'init', steps(action('nonllis_init')));
   let parent = 0, sub = 0;
-  const packets = await fx.turn(rpc, 'inspect', request => {
+  const packets = await fx.turn(rpc, '[nonllis:review]\ninspect', request => {
     if (request.model === 'reviewer') return ++sub === 1 ? action('nonllis_task', { action: 'create', title: 'bad' }) : 'Done';
     if (++parent === 1) return action('task', { context: 'Fixture', tasks: [
       { agent: 'probe-reviewer', task: 'Read the synthetic review contract.', solutionSpace: 'fixed check' },
     ] });
   });
   assert(sub);
+  assert(system(packets[0]).includes('本轮建议（review）'));
   for (const packet of packets.filter(r => r.model === 'reviewer')) {
+    assert(!system(packet).includes('本轮建议（'));
     assert.deepEqual(names(packet), []);
     assert(!system(packet).includes('Current omp nonllis state'));
   }
@@ -125,7 +127,18 @@ if (process.argv[2] === 'entries') await withFixture(async fx => {
     assert(!/acp_delegate|\$nonllis:|\$ARGUMENTS/.test(message));
     assert(system(packet).includes('PROJECT_RULE'));
   }
+  for (const guide of ['fix', 'feature', 'performance', 'refactor', 'research', 'architecture', 'review']) {
+    const [packet] = await fx.turn(rpc, '[nonllis:' + guide + ']\n只答 OK');
+    const text = system(packet);
+    assert(text.includes('本轮建议（' + guide + '）') && text.includes('PROJECT_RULE'), guide);
+    assert.equal(text.match(/本轮建议（/g).length, 1);
+    assert(text.includes('nonllis_reviewer'));
+  }
+  const [ordinary] = await fx.turn(rpc, '转述 [nonllis:fix]');
+  assert(!system(ordinary).includes('本轮建议（'));
   writeFileSync(join(fx.agent, 'nonllis-omp-workflow.disabled'), 'nonllis workflow off\n');
+  const [disabled] = await fx.turn(rpc, '[nonllis:fix]\n只答 OK');
+  assert(!system(disabled).includes('本轮建议（'));
   const [off] = await fx.turn(rpc, '/nonllis-init stale');
   assert(JSON.stringify(off.messages.at(-1)).includes('Workflow: off'));
   await rpc.close();

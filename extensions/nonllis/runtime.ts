@@ -29,6 +29,7 @@ import { readWorktreeState } from "./provision.ts";
 import { loadReposConfig } from "./repos-config.ts";
 import { collectChangedFiles, loadSpecMetas, routeSpecs, type CodeRootInput } from "./spec-routing.ts";
 import { sessionView } from "./session-line.ts";
+import { taskGuide, type GuideObserver } from "../../delegate/guides.mjs";
 import { readActiveTask, readTaskJson } from "./tasks.ts";
 import { hostWorkflow, resolveWorkflow, type ResolvedWorkflow } from "./workflow.ts";
 import { aliasContext, ompCommitRule, type AliasObserver } from "../../delegate/skills.mjs";
@@ -36,7 +37,7 @@ import type { Workspace } from "./workspace.ts";
 
 /** 记录实际读取的来源，避免预览在渲染后重新猜测优先级。 */
 export type WorkflowSourceObserver = (workflow: ResolvedWorkflow) => void;
-export type PromptTrace = { source?: WorkflowSourceObserver; onAlias?: AliasObserver };
+export type PromptTrace = { source?: WorkflowSourceObserver; onAlias?: AliasObserver; onGuide?: GuideObserver };
 const WORKFLOW_STATUSES = ["no_task", "planning", "in_progress"] as const;
 
 /**
@@ -283,5 +284,7 @@ export async function renderPiSections(
   if (options.firstTurn || ws.repos) {
     sections.nonllis_startup = await renderStartup(ws, exec, packageRoot, caps);
   }
+  const guide = taskGuide(options.prompt, caps, [sections.nonllis_state, sections.nonllis_startup].join("\n"), options.onGuide);
+  if (guide) sections.nonllis_guide = guide;
   return sections;
 }

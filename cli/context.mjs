@@ -45,21 +45,27 @@ export async function previewContext(root, cmd, cwd, env) {
     if (status || allowed) entry = entryFor(key, pkg, caps, sources);
     else warnings.push('当前设置或工作区只提供状态提示，未展开此入口。');
   }
-  const prompt = entry?.prompt;
+  const onGuide = section => sources.push({ kind: 'guide', file: join(root, 'delegate/guides.mjs'), section });
+  const prompt = cmd.guide ? '[nonllis:' + cmd.guide + ']\n…' : entry?.prompt;
   let sections = {};
   if (host === 'codex') {
     const name = phase === 'turn' ? 'UserPromptSubmit' : 'SessionStart';
-    const result = await codexContext(name, { source: phase, prompt }, binding, pkg, { source, onAlias });
+    const result = await codexContext(name, { source: phase, prompt }, binding, pkg, { source, onAlias, onGuide });
     if (result.hookSpecificOutput) sections[name] = result.hookSpecificOutput.additionalContext;
   } else if (host === 'omp') {
-    const text = await ompContext(binding, ctx, pkg, source, (file, kind) => sources.push({ kind, file }));
+    const text = await ompContext(binding, ctx, pkg, {
+      prompt, source, onGuide, onRule: (file, kind) => sources.push({ kind, file }),
+    });
     if (text) sections.before_agent_start = text;
   } else {
-    sections = await renderPiSections(ws, exec, pkg, caps, { firstTurn: phase === 'start', prompt, source, onAlias });
+    sections = await renderPiSections(ws, exec, pkg, caps, { firstTurn: phase === 'start', prompt, source, onAlias, onGuide });
     if (caps.delegation !== 'on') sections.nonllis_delegation = modeNotice(caps.delegation);
     if (['on', 'review'].includes(caps.delegation)) {
       sections['acp-delegate-notifications'] = caps.delegation === 'review' ? NOTIFICATION_NOTE : DELEGATE_SYSTEM_NOTE;
     }
+  }
+  if (cmd.guide && !sources.some(s => s.kind === 'guide')) {
+    warnings.push('未加入本轮建议，请核对项目、工作流、状态警告和宿主长度限制。');
   }
   const output = Object.values(sections);
   if (entry) {

@@ -15,6 +15,7 @@ import { aliases, entries } from '../../delegate/skills.mjs';
 import { disabledMarker, reviewMarker, workflowMarker } from '../../delegate/toggle.ts';
 import { identity } from '../../omp/session.ts';
 import { renderPiSections } from '../../extensions/nonllis/runtime.ts';
+import { taskGuide } from '../../delegate/guides.mjs';
 import { resolvePolyWorkspace } from '../../extensions/nonllis/workspace.ts';
 
 const src = fileURLToPath(new URL('../../', import.meta.url));
@@ -214,6 +215,9 @@ it('预览既不执行 Git 外部过滤器，也不刷新索引、目录、用�
   for (const host of hosts) {
     const result = await preview(host, { session, phase: 'compact' });
     expect(printContext(result, false)).toContain('Stale pointer ignored');
+    const guarded = await preview(host, { session, guide: 'feature' });
+    expect(guarded.sources.map(s => s.kind)).not.toContain('guide');
+    expect(printContext(guarded, false)).not.toContain('本轮建议（');
     const start = await preview(host, { session, phase: 'start' });
     expect(printContext(start, false)).toContain('dirty: 2 paths');
   }
@@ -628,4 +632,117 @@ it.each(['pi', 'codex'])('%s 不展示其他窗口的外部硬链接任务', asy
   linkSync(external, join(dir, 'task.json'));
   save(join(dot, 'RUNTIME/sessions/other.json'), { task: name, checkout: '.' });
   expect(printContext(await preview(host), false)).not.toContain(name);
+});
+
+const guideNames = ['fix', 'feature', 'refactor', 'performance', 'research', 'architecture', 'review'];
+it.each(hosts)('%s 只预览指定的一类指引，保留项目规则且不增加普通输入字节', async host => {
+  save(join(dot, 'workflow.md'), '[workflow-state:no_task]按项目约束执行[/workflow-state:no_task]');
+  save(join(dot, 'workflow.local.md'), '本地规则');
+  const before = tree(home);
+  const normal = await preview(host);
+  const baseline = JSON.stringify(normal.sections);
+  for (const guide of guideNames) {
+    const result = await preview(host, { guide });
+    const sections = Object.values(result.sections).join('\n');
+    expect(sections).toContain('按项目约束执行');
+    expect(sections).toContain('本地规则');
+    expect(sections).toContain('用户指定格式');
+    expect(sections).toContain('本轮建议（' + guide + '）');
+    if (guide === 'feature') {
+      expect(sections).toContain('若用户暂缓收尾');
+      expect(sections).toContain('禁止尝试提交、归档或调用收尾工具');
+      expect(sections).toContain('本次独立通过结论');
+      expect(sections).toContain('证据失效须复验复审');
+    }
+    if (guide === 'architecture') {
+      expect(sections).toContain('已有约定与授权');
+      expect(sections).toContain('冲突和可行取舍');
+      expect(sections).toContain('规划阶段不实施');
+    }
+    if (guide === 'review') {
+      expect(sections).toContain('验证证据仍适用');
+      expect(sections).toContain('触发条件和影响');
+    }
+    expect(sections.match(/本轮建议（/g)).toHaveLength(1);
+    expect(result.sources.filter(s => s.kind === 'guide')).toEqual([
+      { kind: 'guide', file: join(root, 'delegate/guides.mjs'), section: guide },
+    ]);
+    expect(result.bytes).toBe(Object.values(result.sections).reduce((n, t) => n + Buffer.byteLength(t), 0));
+    expect(result.bytes).toBeGreaterThan(normal.bytes);
+    expect(result.bytes - normal.bytes).toBeLessThan(470);
+    expect(await preview(host, { guide })).toEqual(result);
+  }
+  expect(baseline).not.toContain('本轮建议（');
+  expect(await preview(host)).toEqual(normal);
+  expect(tree(home)).toEqual(before);
+});
+
+it('不从任务正文猜测类型。只识别明确的单一首行标记，用户正文不会复制进系统指引', () => {
+  const caps = { host: 'pi', workflow: 'on', delegation: 'review' };
+  const observer = vi.fn();
+  for (const item of [null, undefined, 1, {}, '', 'fix bug', '提到 [nonllis:fix]\n标题', '> [nonllis:fix]\n请求',
+    '[nonllis:constructor]\n请求', '[nonllis:REVIEW]\n请求', '[nonllis:fix] inline', '[nonllis:fix]\n  ',
+    '[nonllis:fix]\n [nonllis:review]\n两种', '[nonllis:unknown]\n请求']) {
+    expect(taskGuide(item, caps, '', observer)).toBe('');
+  }
+  expect(observer).not.toHaveBeenCalled();
+  for (const name of guideNames) {
+    const text = taskGuide('[nonllis:' + name + ']\r\n只用格式 PRIVATE_PAYLOAD', caps, '', observer);
+    expect(text).toContain('本轮建议（' + name + '）');
+    expect(text).not.toContain('PRIVATE_PAYLOAD');
+    expect(observer).toHaveBeenLastCalledWith(name);
+  }
+});
+
+it.each(hosts)('%s 保留不同派发模式的门禁和用户格式，工作流关闭、配置损坏、缺块、项目外不加载指引', async host => {
+  const base = join(home, host === 'omp' ? '.omp/agent' : host === 'pi' ? '.pi/agent' : '.codex');
+  const prefix = join(base, host === 'omp' ? 'nonllis-omp-' : 'nonllis-');
+  const run = () => preview(host, { guide: 'review', session });
+  const denied = async () => {
+    const result = await run();
+    expect(result.sources.map(s => s.kind)).not.toContain('guide');
+    expect(result.warnings.join()).toContain('未加入本轮建议');
+    expect(printContext(result, false)).not.toContain('本轮建议（');
+  };
+  active('large');
+  if (host !== 'omp') save(prefix + 'delegate.review', reviewMarker);
+  const selected = await run();
+  expect(selected.delegation).toBe('review');
+  const visible = printContext(selected, false);
+  expect(visible).toContain('用户指定格式');
+  expect(visible).toContain('不代替必需的独立评审');
+  expect(visible).toContain({ pi: ' reviewer ', omp: 'nonllis_reviewer', codex: 'acp_reviewer' }[host]);
+  expect(visible).toContain('large');
+  if (host !== 'omp') rmSync(prefix + 'delegate.review');
+  save(prefix + 'delegate.disabled', disabledMarker);
+  expect((await run()).sources.some(s => s.kind === 'guide')).toBe(true);
+  save(prefix + 'delegate.disabled', 'unrecognised');
+  await denied();
+  save(prefix + 'delegate.disabled', disabledMarker);
+  save(prefix + 'workflow.disabled', workflowMarker);
+  await denied();
+  rmSync(prefix + 'workflow.disabled');
+  save(join(dot, 'workflow.md'), '没有有效状态块');
+  await denied();
+  save(join(dot, 'workflow.md'), '[workflow-state:in_progress]\n  \n[/workflow-state:in_progress]');
+  await denied();
+  rmSync(dot, { recursive: true });
+  await denied();
+});
+
+it('Codex 只给当前主线程追加，长项目约束优先且不虚标建议来源', async () => {
+  const host = { packageRoot: packageFor(root, 'codex'), dataDir: join(home, 'turns'), env: process.env };
+  const event = { hook_event_name: 'UserPromptSubmit', cwd, session_id: session, turn_id: 'turn',
+    prompt: '[nonllis:architecture]\n只用 JSON 返回 CONFIDENTIAL' };
+  expect(await runHook({ ...event, agent_type: 'reviewer' }, host)).toEqual({});
+  expect(existsSync(host.dataDir)).toBe(false);
+  const live = (await runHook(event, host)).hookSpecificOutput.additionalContext;
+  expect(live).not.toContain('CONFIDENTIAL');
+  expect(live).toBe((await preview('codex', { guide: 'architecture', session })).sections.UserPromptSubmit);
+  const turn = (await runHook({ ...event, turn_id: 'second', prompt: '继续' }, host)).hookSpecificOutput.additionalContext;
+  expect(turn).not.toContain('本轮建议（');
+  save(join(dot, 'workflow.local.md'), '长'.repeat(11000));
+  const limited = await preview('codex', { guide: 'review' });
+  expect(limited.sources.map(s => s.kind)).not.toContain('guide');
+  expect(limited.sections.UserPromptSubmit).toContain('Long snapshot');
 });

@@ -58,3 +58,13 @@ it.each(["context", "context all", "context pi --profile work", "context pi --en
   "install pi --session foo", "workflow off --entry finish"])("拒绝诊断参数误用 %s", command => {
   expect(() => parseCommand(command.split(" "))).toThrow();
 });
+
+it("按需指引严格选择一种类型，仅预览普通用户输入", () => {
+  for (const name of ["fix", "feature", "refactor", "performance", "research", "architecture", "review"]) {
+    expect(parseCommand(["context", "pi", "--guide", name])).toMatchObject({ kind: "context", guide: name, phase: "turn" });
+  }
+  for (const args of [["constructor"], ["__proto__"], ["../fix"], ["Fix"], [""], ["fix", "--guide", "review"],
+    ["fix", "--entry", "status"], ["fix", "--phase", "start"], ["fix", "--phase", "compact"]]) {
+    expect(() => parseCommand(["context", "codex", "--guide", ...args])).toThrow();
+  }
+});
