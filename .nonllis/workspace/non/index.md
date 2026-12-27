@@ -8,7 +8,7 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-2.md`
-- **Total Sessions**: 65
+- **Total Sessions**: 66
 - **Last Active**: 2026-12-27
 <!-- @@@/auto:current-status -->
 
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-2.md` | ~214 | Active |
+| `journal-2.md` | ~230 | Active |
 | `journal-1.md` | ~1989 | Archived |
 <!-- @@@/auto:active-documents -->
 
@@ -30,6 +30,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 66 | 2026-12-27 | V0.5 构建和验收 nonllis 0.5.0 本地发行包 | `cc017924e952cf170016160151ad17b309b17d93` | `main` |
 | 65 | 2026-12-27 | P1.3 按任务类型验证和加载七类工作指引 | `8a725ab97f89c9724889bff174e1503002125ac1`, `9af7fcecbfd98c108e17c8534fef8433670cb1e6` | `main` |
 | 64 | 2026-12-27 | P1.2 统一共享提示规则并预览最终指引 | `11e5aa9269ece5c2ad231d633199037c7798881e` | `main` |
 | 63 | 2026-12-26 | P1.1 统一三宿主的检查与收尾指引 | `2aecdb21bb78fb6a22211ecb75271991401a8819` | `main` |

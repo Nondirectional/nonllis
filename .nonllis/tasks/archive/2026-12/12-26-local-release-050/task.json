@@ -1,9 +1,9 @@
 {
   "name": "12-26-local-release-050",
   "title": "V0.5 构建和验收 nonllis 0.5.0 本地发行包",
-  "status": "in_progress",
+  "status": "completed",
   "created_at": "2026-12-26",
-  "completed_at": null,
+  "completed_at": "2026-12-27",
   "branch": "main",
   "parent": "12-26-evaluation-first-roadmap",
   "notes": "",
