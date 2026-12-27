@@ -8,7 +8,7 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-2.md`
-- **Total Sessions**: 67
+- **Total Sessions**: 68
 - **Last Active**: 2026-12-27
 <!-- @@@/auto:current-status -->
 
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-2.md` | ~247 | Active |
+| `journal-2.md` | ~264 | Active |
 | `journal-1.md` | ~1989 | Archived |
 <!-- @@@/auto:active-documents -->
 
@@ -30,6 +30,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 68 | 2026-12-27 | P2.2 按阶段缩减重复上下文并验证恢复 | `71805e788c358ca25e21f6c0cfe59bf15ae23977` | `main` |
 | 67 | 2026-12-27 | P2.1 首次修改前推荐相关规范及命中原因 | `7b4ced651ae5f7a6ac710b9406146e1c3f9039fb` | `main` |
 | 66 | 2026-12-27 | V0.5 构建和验收 nonllis 0.5.0 本地发行包 | `cc017924e952cf170016160151ad17b309b17d93` | `main` |
 | 65 | 2026-12-27 | P1.3 按任务类型验证和加载七类工作指引 | `8a725ab97f89c9724889bff174e1503002125ac1`, `9af7fcecbfd98c108e17c8534fef8433670cb1e6` | `main` |
