@@ -190,3 +190,25 @@
 - 记录　CLI 拒绝不明归属，不借用共享镜像。真实 Pi 和 Codex 兼容有效无主镜像。特殊仓库脏文件统计可能不同，未覆盖真实大小写不敏感卷、Windows 管道、并发改换路径。
 - 记录　未做模型效果推断，参考构建 ae90eea4c7bc14c2。
 - 待办　P1.3 按七类任务进行单变量指引对照和三宿主验证。
+
+
+## Session 65: P1.3 按任务类型验证和加载七类工作指引
+<!-- nonllis:session 65 -->
+
+- **Date**: 2026-12-27 · **Task**: 12-26-task-type-guidance · **Branch**: `main`
+- 摘要　P1.3 三宿主按显式标记提供七类指引和 CLI 来源预览，修复告警引用误判并保留实测源码。
+
+| Hash | Message |
+|------|---------|
+| `8a725ab97f89c9724889bff174e1503002125ac1` | fix(context): 根据工作流实际状态加载本轮指引并隔离项目告警示例 |
+| `9af7fcecbfd98c108e17c8534fef8433670cb1e6` | feat(context): 按显式选择加载七类工作建议并记录配对试验 |
+
+- 验证　npm run build、typecheck、npm test 1317、git diff --check 和 node --test bench/test/*.test.mjs 295 通过
+- 验证　独立构建、两种分发包127件与 MCP、Node 22 CLI 129、隔离 test:pi/codex/omp/delegate/install 通过
+- 验证　离线题库233、矩阵72、评审30、场景36、行为17、探针48、旧协议47、文字及告警正反例通过
+- 验证　Magpie group/light-models high 首版432对及复测306对配对及用量复核通过，1477次尝试含异常1次，重建与 audit.mjs 复算通过
+- 复核　independent review (acp_reviewer /root/review_p13_3): 独立复审通过，覆盖实测和修复两笔差异、三端显式选择、角色、状态、分发、告警正反例、复算及新增规范。
+- 记录　dispatch: worker=0 reviewer=3。首轮独立通过，保留 9af7fce 为实测代码。修正非阻断告警误判后复审通过，补规范后再通过。
+- 记录　首版目标组严格 200/216 到 197/216，未加建议的对照同期也少3次通过。七类仅按需。含复测总用量133064285 Token，12648个请求。网关回显，实付未知。
+- 记录　真实仅 Pi/Codex，omp 回环。告警修复版与正常主请求捕获相同，未重跑全模型。
+- 待办　V0.5 本地包，随后 P2.1 计划路径。P3.2 回归 featurev2 和 featurev3 的已归档但失败及缺少评审样本，核实未通过或过期证据必须拒绝。
