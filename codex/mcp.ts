@@ -21,8 +21,12 @@ const tools: Tool[] = toolDefinitions.map(({ name, description, inputSchema }) =
   inputSchema: closedSchema(inputSchema),
 }));
 
+// 插件与 MCP 一起打包，版本来自同一份清单。直接加载源码的测试没有发布版本。
+declare const NONLLIS_VERSION: string;
+const version = typeof NONLLIS_VERSION === "undefined" ? "0.0.0-dev" : NONLLIS_VERSION;
+
 export function createServer(host: Host) {
-  const server = new Server({ name: "nonllis", version: "0.4.0" }, { capabilities: { tools: {} } });
+  const server = new Server({ name: "nonllis", version }, { capabilities: { tools: {} } });
   // 列表可能先于线程绑定。仅按宿主设置裁剪，执行仍必须核对轮次、当前设置和完整参数。
   const initial = workflowMode("codex", host.env);
   const initialDelegation = delegateMode("codex", host.env);

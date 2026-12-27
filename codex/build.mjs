@@ -20,7 +20,7 @@ if (envVars.some((name) => !/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(name))) {
 }
 rmSync(plugin, { recursive: true, force: true });
 await build({
-  define: { NONLLIS_LINE_KEYS: JSON.stringify(envVars.slice(1)) },
+  define: { NONLLIS_LINE_KEYS: JSON.stringify(envVars.slice(1)), NONLLIS_VERSION: JSON.stringify(version) },
   absWorkingDir: root, entryPoints: { hook: "codex/hook-entry.ts", mcp: "codex/mcp-entry.ts" },
   outdir: plugin, outExtension: { ".js": ".cjs" }, platform: "node", target: "node20", format: "cjs", bundle: true,
 });

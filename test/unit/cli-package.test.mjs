@@ -1,6 +1,6 @@
 /** 用空 npm 缓存验证真实 tgz，避免开发机的依赖或源码路径掩盖分发问题。 */
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve, relative } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -61,8 +61,8 @@ it.skipIf(!existsSync(archive))("离线全局安装，从项目目录调用，�
   const cwd = join(home, "project");
   mkdirSync(cwd);
   const env = { HOME: home, USERPROFILE: home, PATH: process.env.PATH, npm_config_cache: join(home, "cache") };
-  function run(bin, args, status = 0) {
-    const r = spawnSync(bin, args, { cwd, env, timeout: 15000, encoding: "utf8", input: "" });
+  function run(bin, args, status = 0, input = "") {
+    const r = spawnSync(bin, args, { cwd, env, timeout: 15000, encoding: "utf8", input });
     expect(r.status, String(r.error ?? "") + r.stdout + r.stderr).toBe(status);
     return r.stdout;
   }
@@ -72,6 +72,21 @@ it.skipIf(!existsSync(archive))("离线全局安装，从项目目录调用，�
   const pkg = join(prefix, "lib/node_modules/nonllis");
   expect(run(bin, ["--version"]).trim()).toBe(version);
   expect(run(bin, ["--help"])).toContain("submodel");
+  const lock = JSON.parse(read(join(root, "package-lock.json")));
+  expect([lock.version, lock.packages[""].version]).toEqual([version, version]);
+  expect(JSON.parse(read(join(pkg, "dist/omp/nonllis/package.json"))).version).toBe(version);
+
+  // Codex 从带版本号的缓存目录启动 MCP。只核对插件清单会漏掉旧版入口或服务端版本。
+  const plugin = join(home, ".codex/plugins/cache/nonllis-local/nonllis", version);
+  cpSync(join(pkg, "dist/codex/plugins/nonllis"), plugin, { recursive: true });
+  expect(JSON.parse(read(join(plugin, ".codex-plugin/plugin.json"))).version).toBe(version);
+  const server = JSON.parse(read(join(plugin, ".mcp.json"))).mcpServers.nonllis;
+  const initialize = { jsonrpc: "2.0", id: 1, method: "initialize", params: {
+    protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "fixture", version: "1" },
+  } };
+  const reply = JSON.parse(run(server.command, server.args, 0, JSON.stringify(initialize) + "\n"));
+  expect(reply.result.serverInfo).toMatchObject({ name: "nonllis", version });
+
   for (const path of releaseFiles) expect(existsSync(join(pkg, path)), path).toBe(true);
   for (const file of releaseFiles.filter(p => /^(prompts|skills)\/.*\.md$/.test(p))) {
     for (const [, link] of read(join(pkg, file)).matchAll(/\]\(([^)#]+)(?:#[^)]*)?\)/g)) {
