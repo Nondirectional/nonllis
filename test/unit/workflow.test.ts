@@ -269,3 +269,35 @@ it.each([
     fx.cleanup();
   }
 });
+
+it("跨轮重读单模型档位和项目覆盖，缺档按 normal，只有 large 注入切片要求", async () => {
+  const fx = makeCloseRepo();
+  try {
+    const ws = await resolveWorkspace(fx.exec, fx.root, "close-test");
+    const render = () => renderState(ws, fx.exec, process.cwd(), { delegation: "off" });
+    const created = await fx.call({ action: "create", title: "Single", slug: "single" });
+    expect(created.ok).toBe(true);
+    const name = /\.nonllis\/tasks\/(\S+)/.exec(created.text)![1];
+    const dir = ".nonllis/tasks/" + name;
+    const record = JSON.parse(readFileSync(join(fx.root, dir, "task.json"), "utf8"));
+    expect(await render()).toContain("Planning only");
+    for (const tier of [undefined, "trivial", "normal", "large"]) {
+      fx.write(dir + "/task.json", JSON.stringify({ ...record, status: "in_progress", tier }));
+      const state = await render();
+      expect(state).toBe(await render());
+      expect(state.includes("≤45-minute")).toBe(tier === "large");
+      expect(state).toContain("review every diff line and new file");
+      expect(state).toContain("approval for scope changes");
+      expect(state).toContain("stop before commit, archive and journal");
+      expect(state).not.toMatch(/reviewer|Planning only/);
+    }
+    fx.write(".nonllis/workflow.md", "[workflow-state:in_progress]\nCustom rules\n- `trivial`: keep even on large\n[/workflow-state:in_progress]");
+    fx.write(".nonllis/workflow.local.md", "Local rules");
+    const updated = await render();
+    expect(updated).toContain("- `trivial`: keep even on large");
+    expect(updated).toContain("Local rules");
+    expect(updated).not.toContain("≤45-minute");
+  } finally {
+    fx.cleanup();
+  }
+});

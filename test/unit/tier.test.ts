@@ -118,6 +118,10 @@ describe("resolveTier（只能升不能降）", () => {
 
     const up = resolveTier({ requested: "large", current: "trivial", base: "trivial", evidence: noEvidence });
     expect(up).toMatchObject({ ok: true, tier: "large", base: "trivial", upgraded: true });
+
+    // 恢复后继续用已升档的实施要求，不能用起始档位决定是否必审。
+    const resumed = resolveTier({ requested: undefined, current: "large", base: "normal", evidence: noEvidence });
+    expect(resumed).toMatchObject({ ok: true, tier: "large", base: "normal", upgraded: false });
   });
 
   it("首次 start 显式请求：基线跟着请求走", () => {

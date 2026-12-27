@@ -287,7 +287,7 @@ Workflow: package default
 
 - 定位顺序：`.nonllis/workflow.md` → `<packageRoot>/workflow.md`。`workflow.local.md` 只在项目根找。
 - 块正则：`[workflow-state:([A-Za-z0-9_-]+)]` … `[/workflow-state:\1]`，DOTALL 匹配正文。
-- `Next:` 取块正文第一个非空行。内置块只在 `Next:` 显示这行，`in_progress` 中以 `- ` 和反引号档位名开头的单行规则只展示当前档，缺档按 `normal`。项目覆盖和本地追加内容保持完整。
+- `Next:` 取块正文第一个非空行。内置块只在 `Next:` 显示这行，`in_progress` 只展示当前档位的分支，缺档按 `normal`。分支首行以 `- ` 和反引号档位名开头，紧随其后以两个空格缩进的连续补充行与首行一起显示或隐藏。启动回执读取档位门槛时只取首行。项目覆盖和本地追加内容保持完整。
 - 返回 `{ source: 'project' | 'package', blocks: Map<status, string>, missing: status[] }`。
 - 纯函数 `parseWorkflowBlocks(text): Map<string, string>` 单测覆盖：正常块、嵌套标签、重复块（取第一个）、未知状态名。
 
@@ -523,9 +523,10 @@ Show PRD and get approval before nonllis_task start. Approval covers local commi
 
 [workflow-state:in_progress]
 Implementation allowed. Main owns lifecycle/git. Use nonllis-check prepare before edits, verify after. Stop if unavailable. Only raise tiers. Get approval for scope changes.
-Run full checks. Self-check every diff line and new file unless independent review required. On only: When it saves total cost, delegate even one approved implementation or test to `worker` via acp_delegate.
-- `trivial`: no design or independent review.
+Run full checks. On only: When it saves total cost, delegate even one approved implementation or test to `worker` via acp_delegate.
+- `trivial`: no design or independent review. Self-check every diff line and new file.
 - `normal` (default): require independent read-only `reviewer` for ≥2 top-level directories, invariants, new public interfaces/tool signatures, diff > 300 lines or no added test coverage.
+  Otherwise self-check every diff line and new file.
 - `large`: verify each ≤45-minute Plan slice. Always require independent read-only `reviewer`.
 Implementers fix, retest and resubmit. Missing, failed, cancelled or stale required reviews stay pending and block commits and close-out.
 Load nonllis-check spec before commit, /nonllis-finish for `nonllis_task` `action: "close"` once in main after merge. Use `Task: <name>` in each work commit. Squash `wip:` before merge or archive. Never amend or push. If asked to defer, stop before commit, archive and journal.

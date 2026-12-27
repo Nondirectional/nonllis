@@ -119,7 +119,8 @@ it("review 时启动、恢复、压缩和每轮只鼓励独立 reviewer，不插
   const daily = [dispatchPolicy, enabledNotice, ...roleGuidelines("acp_")];
   for (const source of ["startup", "resume", "compact", "fork"]) {
     const context = (await hook("SessionStart", { source })).hookSpecificOutput!.additionalContext;
-    expect(context).toContain(modeNotice("review"));
+    expect(context).not.toMatch(/\breviewer\b/);
+    expect(context).toContain(modeNotice("review", "acp_reviewer"));
     expect(context).toContain(codexReview);
     expect(context.match(/acp_reviewer/g)?.length).toBe(1);
     expect(context.match(/Delegation: review\./g)?.length).toBe(1);
@@ -131,7 +132,8 @@ it("review 时启动、恢复、压缩和每轮只鼓励独立 reviewer，不插
     expect(context).not.toMatch(/acp_(researcher|planner|oracle|worker)\b/);
   }
   const prompt = (await hook()).hookSpecificOutput!.additionalContext;
-  expect(prompt).toContain(modeNotice("review"));
+  expect(prompt).not.toMatch(/\breviewer\b/);
+  expect(prompt).toContain(modeNotice("review", "acp_reviewer"));
   expect(prompt).toContain(codexReview);
   expect(prompt).toContain(skillMapping);
   expect(prompt.match(/Delegation: review\./g)?.length).toBe(1);
@@ -159,7 +161,11 @@ it.each(["workflow.md", "workflow.local.md"])("review 保留 %s 的原文并要�
 it("项目外 review 在启动、恢复和每轮与 acp_reviewer 角色名对齐", async () => {
   const { hook, host } = fixture();
   setReview(host);
-  const expected = `${modeNotice("review")}\n${codexReview}`;
+  const expected = codexReview;
+  expect(expected).toContain("独立只读 acp_reviewer");
+  expect(expected).toContain("新开原生线程");
+  expect(expected).toContain("fork_context=false");
+  expect(expected).not.toMatch(/\breviewer\b/);
   for (const extra of [{}, { source: "startup" }, { source: "resume" }, { source: "compact" }]) {
     const context = (await hook("SessionStart", extra)).hookSpecificOutput!.additionalContext;
     expect(context).toBe(expected);

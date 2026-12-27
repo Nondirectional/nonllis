@@ -378,10 +378,14 @@ function narrowWorkflowBlock(
 ): string | undefined {
   if (block === undefined || status !== "in_progress") return block;
   const kept: string[] = [];
+  let include = true;
   for (const line of block.split("\n")) {
-    const match = workflowTier(line);
-    if (match && match !== tier) continue;
-    kept.push(line);
+    // 启动回执只取档位首行，状态段还需同一列表项下的补充条件。未命中的续行不能单独留下。
+    if (!line.startsWith("  ")) {
+      const match = workflowTier(line);
+      include = !match || match === tier;
+    }
+    if (include) kept.push(line);
   }
   return kept.join("\n");
 }

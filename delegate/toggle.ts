@@ -70,10 +70,10 @@ export function delegationChanged(initial: DelegateMode, current: DelegateMode):
 
 export const staleDelegation = "派发设置已变化或无法核实，暂停派发和流程写入，请检查设置并重启宿主。";
 
-export function modeNotice(mode: DelegateMode, reviewer: "reviewer" | "nonllis_reviewer" = "reviewer"): string {
+export function modeNotice(mode: DelegateMode, reviewer: "reviewer" | "nonllis_reviewer" | "acp_reviewer" = "reviewer"): string {
   if (mode === "on") return "";
   if (mode === "off") return "Delegation: off. 当前设置覆盖此前的 nonllis 调度规则。仅用主模型，保留审批要求。所有档位逐行自检并完整验证，仅在获准收尾并归档后记自检日志。";
-  if (mode === "review") return `Delegation: review. 当前设置覆盖此前的 nonllis 调度规则。主会话独立调研、规划、实现和验证，框架不主动派发日常任务。达到门槛必须独立只读 ${reviewer} 评审，失败、缺失或证据失效阻止提交与收尾。修复后复验、独立复审，不得以自检替代。保留显式用户指令、项目约束和宿主权限。项目规则与当前模式冲突时明确报告，保留必需评审门槛。`;
+  if (mode === "review") return `Delegation: review. 覆盖旧 nonllis 调度规则。主会话独立调研、规划、实现和验证，仅派发必需评审。达到门槛必须独立只读 ${reviewer} 评审，失败、缺失或证据失效阻止提交与收尾。修复后复验、独立复审，禁止自检替代。保留显式用户指令、项目约束和宿主权限。项目规则与当前模式冲突时明确报告，保留必需评审门槛。`;
   return "[nonllis-warning] " + mode.warning + "。暂停派发，保留原有独立评审要求，修复设置后重启。";
 }
 

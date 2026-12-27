@@ -207,7 +207,9 @@ describe("buildStateSection", () => {
       expect(rows.some((line) => /^- `\w+`/.test(line))).toBe(true);
       expect(rows.filter((line) => /^- `(trivial|normal|large)`/.test(line))).toHaveLength(1);
       expect(rows.find((line) => /^- `(trivial|normal|large)`/.test(line))).toContain(`\`${expected}\``);
-      expect(text).toContain("Run full checks. Self-check every diff line and new file");
+      expect(text).toContain("Run full checks.");
+      expect(/self-check every diff line and new file/i.test(text)).toBe(expected !== "large");
+      if (expected === "normal") expect(text).toMatch(/no added test coverage\.\n  Otherwise self-check/i);
       expect(text).toContain("Missing, failed, cancelled or stale required reviews stay pending and block commits and close-out.");
     }
   });
@@ -939,7 +941,7 @@ describe("任务档位注入（Tier: 行，任务 12-14-tier-task-flow）", () =
   it("task.json 带 tier → Task 之后出现 Tier 行", () => {
     const root = makeRoot();
     cleanedDirs.push(root);
-    const packageRoot = makePackageRoot();
+    const packageRoot = process.cwd();
 
     const name = "12-14-tier";
     const dir = join(root, ".nonllis", "tasks", name);
@@ -962,23 +964,27 @@ describe("任务档位注入（Tier: 行，任务 12-14-tier-task-flow）", () =
     const taskIndex = lines.findIndex((line) => line.startsWith("Task: "));
     expect(tierIndex).toBeGreaterThan(taskIndex);
     expect(lines[tierIndex - 1]).toContain("档位演示");
+    expect(text).toContain("Always require independent read-only");
+    expect(text).not.toMatch(/Otherwise self-check|no added test coverage/);
   });
 
-  it("旧 task.json 无 tier → 注入不出现 Tier 行（字节不变）", () => {
+  it("旧 task.json 无 tier → 注入不出现 Tier 行，按 normal 保留自检条件", () => {
     const root = makeRoot();
     cleanedDirs.push(root);
-    const packageRoot = makePackageRoot();
+    const packageRoot = process.cwd();
     writeTask(root, "12-14-legacy", "旧任务", "in_progress", "main");
     writePointerFile(root, "12-14-legacy");
 
     const text = buildState(root, packageRoot);
     expect(text).not.toContain("Tier:");
+    expect(text).toContain("no added test coverage.\n  Otherwise self-check");
+    expect(text).not.toContain("≤45-minute");
   });
 
   it("同一状态重复注入字节一致（含 Tier 行）", () => {
     const root = makeRoot();
     cleanedDirs.push(root);
-    const packageRoot = makePackageRoot();
+    const packageRoot = process.cwd();
 
     const name = "12-14-stable";
     const dir = join(root, ".nonllis", "tasks", name);
@@ -994,8 +1000,11 @@ describe("任务档位注入（Tier: 行，任务 12-14-tier-task-flow）", () =
     );
     writePointerFile(root, name);
 
-    const packageRoot2 = packageRoot;
-    expect(buildState(root, packageRoot2)).toBe(buildState(root, packageRoot2));
+    const planning = buildState(root, packageRoot);
+    expect(planning).toBe(buildState(root, packageRoot));
+    expect(planning).toContain("Tier: trivial");
+    expect(planning).toContain("Planning only");
+    expect(planning).not.toMatch(/Run full checks|Self-check every diff line/);
   });
 });
 

@@ -138,6 +138,11 @@ it.each(["pi", "codex", "omp"] as const)("%s 区分常规验证和正式提交�
       const text = await state(mode);
       expect(await state(mode)).toBe(text);
       expect(text).toContain("Tier: " + tier);
+      expect(text.includes("≤45-minute Plan slice")).toBe(tier === "large");
+      if (mode !== "off") {
+        expect(/self-check every diff line and new file/i.test(text)).toBe(tier !== "large");
+        expect(text).toContain("stale required reviews stay pending and block commits and close-out");
+      } else expect(text).toContain("review every diff line and new file");
       expect(text).toContain("stop before commit, archive and journal");
       if (host === "omp") {
         expect(text).toContain("每笔正式工作提交");
@@ -192,7 +197,7 @@ it.each(["pi", "codex"])("%s 内置摘要可独立恢复，异常不授权自检
   task(dir, { tier: "normal" });
   const active = await state();
   expect(await state()).toBe(active);
-  expect(bytes(active)).toBeLessThan(host === "pi" ? 1359 : 1398);
+  expect(bytes(active)).toBeLessThan(host === "pi" ? 879 : 909);
   expect(active).toContain("independent read-only");
   expect(active).toContain("stay pending and block commits and close-out");
   expect(active).not.toMatch(/worker|On only:/);

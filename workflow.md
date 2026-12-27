@@ -67,9 +67,10 @@ Show PRD and get approval before nonllis_task start. Approval covers local commi
 
 [workflow-state:in_progress]
 Implementation allowed. Main owns lifecycle/git. Use nonllis-check prepare before edits, verify after. Stop if unavailable. Only raise tiers. Get approval for scope changes.
-Run full checks. Self-check every diff line and new file unless independent review required. On only: When it saves total cost, delegate even one approved implementation or test to `worker` via acp_delegate.
-- `trivial`: no design or independent review.
+Run full checks. On only: When it saves total cost, delegate even one approved implementation or test to `worker` via acp_delegate.
+- `trivial`: no design or independent review. Self-check every diff line and new file.
 - `normal` (default): require independent read-only `reviewer` for ≥2 top-level directories, invariants, new public interfaces/tool signatures, diff > 300 lines or no added test coverage.
+  Otherwise self-check every diff line and new file.
 - `large`: verify each ≤45-minute Plan slice. Always require independent read-only `reviewer`.
 Implementers fix, retest and resubmit. Missing, failed, cancelled or stale required reviews stay pending and block commits and close-out.
 Load nonllis-check spec before commit, /nonllis-finish for `nonllis_task` `action: "close"` once in main after merge. Use `Task: <name>` in each work commit. Squash `wip:` before merge or archive. Never amend or push. If asked to defer, stop before commit, archive and journal.

@@ -14,7 +14,7 @@ Show PRD and get approval before nonllis_task start. Approval covers local commi
 
 [workflow-state:in_progress]
 Implementation allowed. Main owns lifecycle/git. Use nonllis-check prepare before edits, verify after. Stop if unavailable. Only raise tiers. Get approval for scope changes.
-For `large` verify each ≤45-minute Plan slice.
+- `large`: verify each ≤45-minute Plan slice.
 For every tier, review every diff line and new file, run full checks, fix and retest. Block commits until passed. Record self-check in journal after archive.
 Load nonllis-check spec before commit, /nonllis-finish for `nonllis_task` `action: "close"` once in main after merge. Use `Task: <name>` in each work commit. Squash `wip:` before merge or archive. Never amend or push. If asked to defer, stop before commit, archive and journal.
 [/workflow-state:in_progress]

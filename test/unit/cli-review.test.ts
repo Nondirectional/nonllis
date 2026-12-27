@@ -130,7 +130,9 @@ describe("review 模式偏好", () => {
     expect(notice.startsWith("Delegation: review.")).toBe(true);
     expect(notice).toContain("主会话独立调研、规划、实现和验证");
     expect(notice).toContain("达到门槛必须独立只读 reviewer 评审");
-    expect(notice).toContain("阻止提交与收尾");
+    expect(notice).toContain("失败、缺失或证据失效阻止提交与收尾");
+    expect(notice).toMatch(/复验.*复审.*自检替代/);
+    expect(Buffer.byteLength(notice)).toBeLessThan(453);
     expect(notice.match(/独立只读 reviewer/g)).toHaveLength(1);
     expect(notice).not.toContain("鼓励");
     expect(modeNotice("on")).toBe("");

@@ -5,6 +5,7 @@ applies-to:
   - extensions/nonllis/tasks.ts
   - extensions/nonllis/context.ts
   - workflow.md
+  - workflow-solo.md
   - templates/prd.md
   - prompts/nonllis-start.md
   - skills/nonllis-check/SKILL.md
@@ -91,6 +92,8 @@ max-lines: 140
 state 段的 `Tier: <tier>` 行紧跟 `Task:` 行，**只在 `task.json` 带 `tier` 时出现**。旧任务不迁移，缺档位时不补写 Tier 行（回归锚点：`test/unit/context.test.ts`「旧 task.json 无 tier → 注入不出现 Tier 行」）。
 
 仅对内置 `in_progress` 块按当前档位保留匹配分支与公共规则。缺档位按 normal。内置块的首行只显示在 Next。项目覆盖和 local 追加保留原文。恢复、压缩、升档和切线后重新解析。
+
+档位首行写完整门槛，连续以两个空格开头的补充行随首行一起筛选。`start` 回执仅取门槛行，另给本轮检查说明。例如 normal 的条件自检必须缩进，不能作为公共规则留给 large。`workflow-solo.md` 的切片提醒也只给 large。用 `context.test.ts` 和 `workflow.test.ts` 对照缺档、升档与项目覆盖。
 
 每轮保留审批与小改边界、当前阶段禁令、适用评审门槛和暂缓收尾要求。规划、实施、检查、规范和收尾步骤由已有技能提供。无任务时仍显示规范入口。缺块或空块提示先恢复，不能用旧状态补齐。
 
