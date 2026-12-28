@@ -375,3 +375,18 @@
 - 记录　dispatch: worker=0 reviewer=4。两轮修复缺失成员、未合流、omp 子目录及同名任务，复审后补规范，再验通过。
 - 记录　已验证 Linux 本地回环。预检区分计划和实际补丁，用户批准、工作提交和评审结论仍须核实。
 - 待办　P5.2 统计与全量 Qwen 对照。
+
+
+## Session 76: P5.2 实现可追溯统计并全量复测最终版本
+<!-- nonllis:session 76 -->
+
+- **Date**: 2026-12-28 · **Task**: 12-26-stats-final-comparison · **Branch**: `main`
+- 摘要　新增 stats，复算同一路由 0.4.0 与候选 1165 对和专项 18 对，保留交付及收尾风险。
+- 提交　`95c74a79bbf85d0637058fd8a81611d8b1b81a9c` feat(cli): 汇总项目日志与评测明细并核对全量交付对照
+- 验证　隔离 npm run build、npm run typecheck、npm test 7241 项、npm run test:install、git diff --check 通过
+- 验证　node --test bench/test/*.test.mjs 299 项、node bench/run.mjs --offline --matrix 24 项通过
+- 验证　node research/audit.mjs 全量及 --recheck 专项复算通过，63 份历史明细对账通过
+- 复核　independent review (acp_reviewer /root/review52final): 独立终审通过，核实只读统计、分母、旧卷、规范、四份清单和明细、全量与专项配对及风险披露。
+- 记录　dispatch: worker=0 reviewer=5，终审约 2 分钟，前四次未单独计时。修复首审和旧标注、重试成本、超时矛盾与短提交号，复验通过。
+- 记录　Qwen 同请求路由，后端未知。严格 946→945，业务 1028→1002，流程已知 931→958/990。收尾一致性和评审派发风险仍在，仅供本地评估。
+- 待办　V0.8 隔离构建和验收本地发行包。
