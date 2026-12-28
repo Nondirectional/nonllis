@@ -1,9 +1,9 @@
 {
   "name": "12-28-delivery-ablation",
   "title": "消融实验定位 0.4.0 至 0.8.0 的业务交付退化原因",
-  "status": "in_progress",
+  "status": "completed",
   "created_at": "2026-12-28",
-  "completed_at": null,
+  "completed_at": "2026-12-28",
   "branch": "main",
   "parent": null,
   "notes": "",

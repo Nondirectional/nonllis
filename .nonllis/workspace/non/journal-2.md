@@ -424,3 +424,20 @@
 - 记录　Qwen 同路由全量业务交付 1028→1002/1165，流程已知 931→958/990，误报 2→7/60。相邻版本 30 对业务 29→27。后端及真实人工纠偏不可核实。
 - 记录　69 次运行核对 71118 请求，去除中断快照 89 条重复记录。旧路由费用未知。暂缓公开发布，未变更产品和用户安装。
 - 待办　优先复核收尾证据和交付一致性、额外派发、需求分析与评审误报。
+
+
+## Session 79: 消融实验定位 0.4.0 至 0.8.0 的业务交付退化原因
+<!-- nonllis:session 79 -->
+
+- **Date**: 2026-12-28 · **Task**: 12-28-delivery-ablation · **Branch**: `main`
+- 摘要　历史交付净少 26 项，xhigh 在八道开发题获得 612 个终态，三组目标均未稳定重现退化，四项提示消融均未达到复验条件。
+- 提交　`a448991d9dc23d9c25de2fc857ff55cdec003826` docs(bench): 复算交付缺口并记录 xhigh 四项提示消融
+- 验证　npm run build、npm run typecheck 和 npm test 通过，7241 项通过。
+- 验证　node --test bench/test/*.test.mjs 通过，299 项通过。
+- 验证　node research/probe.mjs 回环原始字段与 16 个反例通过，node bench/run.mjs --offline --matrix --parallel 4 通过 24 项。
+- 验证　P5.2 audit.mjs 复核 1165 对通过，python3 research/analyze.py 复算与 9 个身份或完整性反例通过，git diff --cached --check 通过。
+- 复核　independent review (acp_reviewer /root/review_ablation_1228): 独立评审通过。核对 10 个文件、六个构建及干预边界、两端档位、测试记录、历史 1165 对与 612 个终态，独立复算摘要一致，未发现阻断问题。
+- 记录　dispatch: worker=0 reviewer=1(~2m)。独立评审通过，无需修复复审。
+- 记录　xhigh 仅用于隔离实验。两次宿主退出和一次组别不匹配按原清单逐项补齐，原消耗留存。三次 Token 用量不完整。
+- 记录　八题旧版 98/144，新版 101/144 和 102/144。样本不支持提示回退，不能推断提高推理强度造成改善。
+- 待办　建议另行验证重复派发、独立评审回执缺失、结构化输出额外字段与完整审批流程。
