@@ -7,37 +7,54 @@ import { guideNames } from "../delegate/guides.mjs";
 const manage = ["install", "doctor", "update", "uninstall"];
 const delegateActions = ["on", "off", "review", "status"];
 const delegateHosts = ["codex", "pi", "all"];
-const usage = `nonllis install|doctor|update|uninstall <codex|pi|all> [--dry-run]
-nonllis install|doctor|update|uninstall omp [--profile name] [--dry-run]
-nonllis workflow <on|off|status> omp [--profile name]
-nonllis delegate <on|review|off|status> omp [--profile name]
-all 仅含 Pi 和 Codex。omp 默认只派发独立评审。
-nonllis init                                 初始化当前目录
-nonllis context <pi|codex|omp> [--session ID] [--phase start|turn|compact] [--entry 名称 | --guide 类型] [--json]
-  只读预览当前包的指引及来源。默认预览新会话普通输入。仅 omp 接受 --profile，只有 turn 可选入口或类型。
-  --guide 支持 ${guideNames.join("、")}。
-nonllis explain|check <pi|codex|omp> [--session ID] [--path 路径]... [--json]
-  只读解释正式任务的评审要求和收尾前提。check 有已知阻碍时退出 2。仅 omp 接受 --profile。
-nonllis stats [--run 相对目录] [--json]           只读汇总当前目录项目日志，或指定的协议 7 真实评测明细
-nonllis spec draft [--json]                   只读预览当前目录的项目知识草稿，无需初始化
-nonllis spec doctor <pi|codex|omp> [--path 路径]... [--session ID] [--json]
-  只读检查规范元数据，按显式路径和计划回查归档与回归测试。仅 omp 接受 --profile。
-nonllis spec match <pi|codex|omp> [--path 路径]... [--session ID] [--json]
-  只读匹配相对路径。指定会话时合并本任务 PRD 计划和 Git 改动，否则需显式提供路径。仅 omp 接受 --profile。
-nonllis submodel <codex|pi>                  交互配置全局偏好，非终端只列出
-nonllis submodel <codex|pi> list
-nonllis submodel <codex|pi> set <角色|all> <模型 ID|auto> [等级|auto] [--strategy economy|balanced|quality] [--max-thinking 等级|inherit] [--dry-run]
-    set all 指定固定模型时必须同时给出等级或 auto。仅设置自动模型可用 set all auto。
-nonllis submodel <codex|pi> thinking <角色|all> <等级|auto> [--strategy 策略] [--max-thinking 等级|inherit] [--dry-run]
-nonllis submodel <codex|pi> reset <角色|all> [model|thinking] [--dry-run]
-nonllis workflow <on|off|status> [codex|pi|all] 切换或查询当前用户的工作流，省略宿主为 all，默认开启
-nonllis delegate <on|off|review|status> [codex|pi|all] 切换或查询当前用户的派发模式，省略宿主为 all
+const usage = `nonllis — Pi / Codex CLI / omp 共享工程工作流
 
-角色为 ${roleNames.join("、")}。Pi 模型使用 provider/id 格式。
-submodel 只管理当前用户的全局设置，已有项目覆盖仍可能影响派发。
-delegate 仅影响 nonllis 管理的派发，review 只启用独立评审，切换后新开会话生效。
-update 刷新已安装的宿主集成。升级 CLI 请先全局安装新版 tgz。
-nonllis --help | --version`;
+宿主集成
+  nonllis install|doctor|update|uninstall <codex|pi|all> [--dry-run]
+      安装 / 体检 / 刷新 / 卸载宿主集成；all 仅含 Pi 和 Codex
+  nonllis install|doctor|update|uninstall omp [--profile name] [--dry-run]
+      仅 omp 接受 --profile；update 只刷新已安装的宿主集成，升级 CLI 请先全局安装新版 tgz
+
+工作流与派发
+  nonllis workflow <on|off|status> [codex|pi|all]
+      切换或查询当前用户的工作流；省略宿主为 all，默认开启
+  nonllis delegate <on|off|review|status> [codex|pi|all]
+      切换或查询当前用户的派发模式；省略宿主为 all
+  nonllis workflow <on|off|status> omp [--profile name]
+  nonllis delegate <on|review|off|status> omp [--profile name]
+      omp 走命名 profile，默认只派发独立评审
+      delegate 仅影响 nonllis 管理的派发，review 只启用独立评审，切换后新开会话生效
+
+项目与模型偏好
+  nonllis init
+      初始化当前目录
+  nonllis submodel <codex|pi>
+      交互配置全局偏好，非终端只列出
+  nonllis submodel <codex|pi> list
+  nonllis submodel <codex|pi> set <角色|all> <模型 ID|auto> [等级|auto] [--strategy economy|balanced|quality] [--max-thinking 等级|inherit] [--dry-run]
+      set all 指定固定模型时必须同时给出等级或 auto。仅设置自动模型可用 set all auto。
+  nonllis submodel <codex|pi> thinking <角色|all> <等级|auto> [--strategy 策略] [--max-thinking 等级|inherit] [--dry-run]
+  nonllis submodel <codex|pi> reset <角色|all> [model|thinking] [--dry-run]
+      角色为 ${roleNames.join("、")}。Pi 模型使用 provider/id 格式。
+      submodel 只管理当前用户的全局设置，已有项目覆盖仍可能影响派发
+
+只读检查（不创建会话、不触发入口操作）
+  nonllis context <pi|codex|omp> [--session ID] [--phase start|turn|compact] [--entry 名称 | --guide 类型] [--json]
+      只读预览当前包的指引及来源。默认预览新会话普通输入。仅 omp 接受 --profile，只有 turn 可选入口或类型。
+      --guide 支持 ${guideNames.join("、")}。
+  nonllis explain|check <pi|codex|omp> [--session ID] [--path 路径]... [--json]
+      只读解释正式任务的评审要求和收尾前提。check 有已知阻碍时退出 2。仅 omp 接受 --profile。
+  nonllis spec draft [--json]
+      只读预览当前目录的项目知识草稿，无需初始化
+  nonllis spec doctor <pi|codex|omp> [--path 路径]... [--session ID] [--json]
+      只读检查规范元数据，按显式路径和计划回查归档与回归测试。仅 omp 接受 --profile。
+  nonllis spec match <pi|codex|omp> [--path 路径]... [--session ID] [--json]
+      只读匹配相对路径。指定会话时合并本任务 PRD 计划和 Git 改动，否则需显式提供路径。仅 omp 接受 --profile。
+  nonllis stats [--run 相对目录] [--json]
+      只读汇总当前目录项目日志，或指定的协议 7 真实评测明细
+
+全局
+  nonllis --help | --version`;
 
 /** 只读参数独立解析，防止诊断参数误触安装或设置操作。 */
 function inspectionCommand(argv: string[], kind: "context" | "match" | "specDoctor" | "check" | "explain") {

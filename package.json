@@ -4,11 +4,23 @@
   "description": "Pi、Codex CLI 与 omp 共享的工程工作流，管理任务、子代理、模型偏好、规范、工作树和日志",
   "type": "module",
   "license": "MIT",
-  "keywords": ["pi-package", "pi-extension", "codex-plugin", "omp-plugin"],
+  "keywords": [
+    "pi-package",
+    "pi-extension",
+    "codex-plugin",
+    "omp-plugin"
+  ],
   "pi": {
-    "extensions": ["./extensions/nonllis/index.ts", "./extensions/delegate/index.ts"],
-    "skills": ["./skills"],
-    "prompts": ["./prompts"]
+    "extensions": [
+      "./extensions/nonllis/index.ts",
+      "./extensions/delegate/index.ts"
+    ],
+    "skills": [
+      "./skills"
+    ],
+    "prompts": [
+      "./prompts"
+    ]
   },
   "peerDependencies": {
     "@earendil-works/pi-ai": "*",
@@ -16,7 +28,9 @@
     "@earendil-works/pi-tui": "*",
     "typebox": "*"
   },
-  "engines": { "node": ">=20" },
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
@@ -32,8 +46,8 @@
   "devDependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
     "esbuild": "^0.28.2",
-    "typescript": "^5.7",
     "typebox": "^1.4.9",
+    "typescript": "^5.7",
     "vitest": "^3",
     "yaml": "2.9.0"
   }
