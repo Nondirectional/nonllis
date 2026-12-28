@@ -1,6 +1,6 @@
 {
   "name": "nonllis",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "description": "Pi、Codex CLI 与 omp 共享的工程工作流，管理任务、子代理、模型偏好、规范、工作树和日志",
   "type": "module",
   "license": "MIT",
