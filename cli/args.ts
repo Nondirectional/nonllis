@@ -18,6 +18,7 @@ nonllis context <pi|codex|omp> [--session ID] [--phase start|turn|compact] [--en
   --guide 支持 ${guideNames.join("、")}。
 nonllis explain|check <pi|codex|omp> [--session ID] [--path 路径]... [--json]
   只读解释正式任务的评审要求和收尾前提。check 有已知阻碍时退出 2。仅 omp 接受 --profile。
+nonllis stats [--run 相对目录] [--json]           只读汇总当前目录项目日志，或指定的协议 7 真实评测明细
 nonllis spec draft [--json]                   只读预览当前目录的项目知识草稿，无需初始化
 nonllis spec doctor <pi|codex|omp> [--path 路径]... [--session ID] [--json]
   只读检查规范元数据，按显式路径和计划回查归档与回归测试。仅 omp 接受 --profile。
@@ -67,6 +68,14 @@ function inspectionCommand(argv: string[], kind: "context" | "match" | "specDoct
 }
 
 export function parseCommand(argv: string[]) {
+  if (argv[0] === "stats") {
+    const { values, tokens } = parseArgs({ args: argv.slice(1), tokens: true, options: {
+      run: { type: "string" }, json: { type: "boolean" }, help: { type: "boolean", short: "h" },
+    } });
+    if (values.help) return { kind: "help", usage } as const;
+    if (tokens.length !== Object.keys(values).length || values.run?.trim() === "") throw Error("参数无效。\n" + usage);
+    return { kind: "stats", run: values.run, json: !!values.json } as const;
+  }
   if (argv[0] === "spec" && argv[1] === "draft") {
     if (argv.length === 3 && ["-h", "--help"].includes(argv[2])) return { kind: "help", usage } as const;
     if (argv.length === 2 || (argv.length === 3 && argv[2] === "--json")) {

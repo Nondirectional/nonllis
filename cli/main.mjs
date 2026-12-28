@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseCommand } from "./args.ts";
+import { stats, printStats } from "./stats.mjs";
 import { precheck, printCheck } from "./check.mjs";
 import { previewContext, printContext } from "./context.mjs";
 import { draftSpec, printDraft } from "./draft.mjs";
@@ -26,12 +27,14 @@ async function main(cmd) {
       return console.log(cmd.action ? setOmpSetting(home.agent, cmd.command, cmd.action) : manageOmp(root, home, cmd));
     }
     case "draft": return console.log(printDraft(draftSpec(), cmd.json));
+    case "stats":
     case "explain":
     case "check":
     case "specDoctor":
     case "match":
     case "context":
       try {
+        if (cmd.kind === "stats") return console.log(printStats(stats(cmd.run), cmd.json));
         if (cmd.kind === "check" || cmd.kind === "explain") {
           const result = await precheck(root, cmd);
           if (cmd.kind === "check" && result.blockers.length) process.exitCode = 2;
