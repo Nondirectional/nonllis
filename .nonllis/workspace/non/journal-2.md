@@ -406,3 +406,21 @@
 - 记录　dispatch: worker=0 reviewer=1（约 1 分半）。原有清单改动保持未暂存。
 - 记录　留档 dist/releases/0.8.0/。Linux x64 回环验证，未测 Node 20 和其他平台。业务交付与误报仍有风险，未发布、推送或更新用户安装。
 - 待办　父任务另行汇总 P0–P5 全部验收结果，复核业务、评审和收尾风险。
+
+
+## Session 78: nonllis 迭代路线图与综合验收（评测先行 P0–P5）
+<!-- nonllis:session 78 -->
+
+- **Date**: 2026-12-28 · **Task**: 12-26-evaluation-first-roadmap · **Branch**: `main`
+- 摘要　完成 P0–P5 路线图综合验收，保留 0.8.0 本地评估包，未证实整体业务交付和人工投入改善。
+- 提交　`5960385898a609c7d389b8b52f3c14116fe12f1c` docs(roadmap): 汇总 P0–P5 分阶段验收、版本对照与交付风险
+- 验证　python3 research/verify.py 核对 23 子任务、24 工作提交、23 收尾和 Session 55–77 通过，任务名反例按预期拒绝
+- 验证　node research/usage.mjs 及 P0.8、P5.2 audit.mjs 离线复算通过，摘要反例按预期拒绝，四版归档 sha256sum -c SHA256SUMS 通过
+- 验证　0.7.0 与 0.8.0 隔离重建对档通过，node bench/report.mjs 同路由快速对照 30 对完整性与复算通过
+- 验证　隔离 npm run build、npm run typecheck、npm test 7241 项、node --test bench/test/*.test.mjs 299 项、离线矩阵 24 项通过
+- 验证　npm run test:install、test:pi、test:codex -- install、test:codex、test:delegate、test:omp、git diff --cached --check 通过
+- 复核　independent review (acp_reviewer /root/review_roadmap): 综合验收独立终审通过，核对 23 项证据与交付决定、三宿主验证、原始基线、三组配对、去重计量和风险披露。
+- 记录　dispatch: worker=0 reviewer=1（约 2 分钟）。保留 17 份早期未勾选的 PRD，按归档、测试、日志和独立评审核实。
+- 记录　Qwen 同路由全量业务交付 1028→1002/1165，流程已知 931→958/990，误报 2→7/60。相邻版本 30 对业务 29→27。后端及真实人工纠偏不可核实。
+- 记录　69 次运行核对 71118 请求，去除中断快照 89 条重复记录。旧路由费用未知。暂缓公开发布，未变更产品和用户安装。
+- 待办　优先复核收尾证据和交付一致性、额外派发、需求分析与评审误报。

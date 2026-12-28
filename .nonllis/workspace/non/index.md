@@ -8,7 +8,7 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-2.md`
-- **Total Sessions**: 77
+- **Total Sessions**: 78
 - **Last Active**: 2026-12-28
 <!-- @@@/auto:current-status -->
 
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-2.md` | ~408 | Active |
+| `journal-2.md` | ~426 | Active |
 | `journal-1.md` | ~1989 | Archived |
 <!-- @@@/auto:active-documents -->
 
@@ -30,6 +30,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 78 | 2026-12-28 | nonllis 迭代路线图与综合验收（评测先行 P0–P5） | `5960385898a609c7d389b8b52f3c14116fe12f1c` | `main` |
 | 77 | 2026-12-28 | V0.8 构建和验收 nonllis 0.8.0 本地发行包 | `9c03a41fffd9b58ee198d4d16a4201d568a6da00` | `main` |
 | 76 | 2026-12-28 | P5.2 实现可追溯统计并全量复测最终版本 | `95c74a79bbf85d0637058fd8a81611d8b1b81a9c` | `main` |
 | 75 | 2026-12-28 | P5.1 提供只读规则解释、上下文与操作预检 | `72d03405f09ba2c3a766458659dc8923b0c399f0` | `main` |
