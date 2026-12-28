@@ -53,6 +53,10 @@ function exitLabel(run: DelegateRun): string {
 /** 通知里的一段：状态头 + 标题 + 文件；失败再带错误摘录。 */
 export function formatRunSection(run: DelegateRun, maxErr = 800, reviewOnly = false): string {
   const lines = [statusLabel(run), `任务: ${run.title || "(无标题)"}`, fileNote(run)];
+  // 进程成功只说明有终态。提示放在结果正文之外，不修改评审者的原文或代表其判定。
+  if (run.status === "completed" && run.agent.toLowerCase() === "reviewer") {
+    lines.push("完成通知不代表评审通过。核对正文和当前补丁。否决后修复复验，另开独立评审。结论不明仍待审。");
+  }
   if (run.status !== "completed") {
     const err = (run.state.errors.slice(-3).join("\n") || run.stderrTail || "").trim();
     if (err) lines.push("错误摘录:\n```\n" + (err.length > maxErr ? err.slice(-maxErr) : err) + "\n```");

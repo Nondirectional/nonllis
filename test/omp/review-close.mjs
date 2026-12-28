@@ -61,6 +61,7 @@ async function setup(fx, variant) {
   fx.git(['add', '.nonllis', 'AGENTS.md', 'mixed.txt', 'user.txt']);
   fx.git(['commit', '-qm', 'fixture']);
   const head = fx.git(['rev-parse', 'HEAD']);
+  if (variant === 'refresh') fx.git(['update-index', '--assume-unchanged', '.nonllis/spec/index.md']);
   if (variant !== 'tree') write('user.txt', 'staged\n');
   fx.git(['add', 'user.txt']);
   const staged = fx.git(['diff', '--cached']);
@@ -95,11 +96,21 @@ async function setup(fx, variant) {
   const spec = { subject: 'feat: scoped work', tests, files: [
     { path: 'mixed.txt', grep: 'owned=' }, { path: dir + '/prd.md' }, { path: dir + '/task.json' },
   ] };
+  if (variant === 'refresh') {
+    mkdirSync(join(root, dir, 'research'));
+    const journal = '.nonllis/workspace/non/journal-1.md';
+    write(journal, (existsSync(join(root, journal)) ? readFileSync(join(root, journal), 'utf8') : '') + 'Reviewed note\n');
+    spec.files.push({ path: journal });
+    for (const path of [dir + '/research/notes.md', 'scoped.txt', 'revised.txt']) {
+      write(path, 'first review\n');
+      spec.files.push({ path });
+    }
+  }
   if (variant === 'review') {
     rmSync(join(root, 'removed'), { recursive: true });
     spec.files.push({ path: 'removed/last.txt' });
   }
-  if (variant === 'off') spec.self = '逐行核对候选补丁与测试通过';
+  if (variant === 'off') spec.self = '逐行核对候选补丁及全量验证通过，未进行独立评审。';
   if (variant === 'normal-on') {
     // Same layer, added coverage and no API or invariant changes.
     write('mixed.test.js', "require('node:assert').match(require('node:fs').readFileSync('mixed.txt','utf8'), /^owned=new$/m);\n");
@@ -223,6 +234,107 @@ async function lifecycle(fx, variant) {
   console.log('Passed selective work, archive and journal', variant);
 }
 
+async function refreshEvidence(fx) {
+  const { run, preview, head, staged, stop, write, close, name } = await setup(fx, 'refresh');
+  const path = '.nonllis/spec/index.md';
+  const original = readFileSync(join(fx.work, path), 'utf8');
+  const unchanged = () => {
+    assert.equal(fx.git(['rev-parse', 'HEAD']), head);
+    assert.equal(fx.git(['diff', '--cached']), staged);
+  };
+  const pending = async () => {
+    assert.doesNotMatch((await run(cell('commit'))).result, /Verified work/);
+    unchanged();
+    execFileSync(process.execPath, ['-e', "require('node:assert').match(require('node:fs').readFileSync('mixed.txt','utf8'), /^owned=new$/m)"], { cwd: fx.work });
+    assert.match((await run(preview)).result, /owned=new/);
+  };
+  let received = 0;
+  const reply = await run(judge, () => {
+    received++;
+    write(path, original + 'new scope');
+    return pass;
+  });
+  assert.equal(received, 1);
+  assert.equal(fx.git(['diff', '--', path]), '');
+  assert.doesNotMatch(reply.result, /Run eval \/\/ nonllis:commit/);
+  write(path, original);
+  await pending();
+
+  const contradiction = await run(judge, () => 'DONE PASS\nTests passed, review expired');
+  assert(contradiction.packets.some(isChild));
+  assert.doesNotMatch(contradiction.result, /Run eval \/\/ nonllis:commit/);
+  await pending();
+
+  // 同一个文件改暂存内容，再把工作区字节还原。只核对工作区会接受不同的候选。
+  const accepted = await run(judge);
+  assert.match(accepted.result, /Run eval \/\/ nonllis:commit/);
+  write('user.txt', 'moved index\n');
+  fx.git(['add', 'user.txt']);
+  write('user.txt', 'staged\n');
+  assert.doesNotMatch((await run(cell('commit'))).result, /Verified work/);
+  assert.equal(fx.git(['show', ':user.txt']), 'moved index');
+  fx.git(['add', 'user.txt']);
+  await pending();
+
+  // 上一次过期后重跑局部检查，只有新的独立回执才可提交。
+  const again = await run(judge);
+  assert.match(again.result, /Run eval \/\/ nonllis:commit/);
+  assert.notEqual(JSON.parse(again.result.split('\n')[0]).source, JSON.parse(accepted.result.split('\n')[0]).source);
+  assert.match((await run(cell('commit'))).result, /Verified work/);
+  assert.equal(fx.git(['rev-parse', 'HEAD^']), head);
+  assert.equal(fx.git(['diff', '--cached']), staged);
+  // 评审过的附件和代码即使只出现在第一笔提交，也不能被第二笔的回执遗漏。
+  const dir = '.nonllis/tasks/' + name;
+  const hidden = [path, dir + '/prd.md', dir + '/research/notes.md', 'scoped.txt', 'revised.txt'];
+  const journal = join(fx.work, '.nonllis/workspace/non/journal-1.md');
+  const readJournal = () => readFileSync(journal, 'utf8');
+  const before = readJournal();
+  const index = join(fx.work, '.nonllis/workspace/non/index.md');
+  const readIndex = () => existsSync(index) ? readFileSync(index, 'utf8') : null;
+  const indexBefore = readIndex();
+  for (const followup of [false, true]) {
+    if (followup) {
+      write('revised.txt', 'second review\n');
+      const spec = { subject: 'fix: revise one file', tests, files: [{ path: 'revised.txt' }] };
+      assert.match((await run(cell('preview ' + JSON.stringify(spec)))).result, /second review/);
+      assert.match((await run(judge)).result, /nonllis:commit/);
+      assert.match((await run(cell('commit'))).result, /Verified work/);
+    }
+    const work = fx.git(['rev-parse', 'HEAD']);
+    fx.git(['update-index', '--assume-unchanged', ...hidden]);
+    const refused = async file => {
+      assert.equal(fx.git(['diff', '--', file]), '');
+      assert.match((await run(close)).result, /Reviewed task or specification changed/, file);
+      assert(!existsSync(join(fx.work, '.nonllis/RUNTIME/close-pending.json')));
+      assert(existsSync(join(fx.work, dir, 'task.json')));
+      assert.equal(readJournal(), before);
+      assert.equal(readIndex(), indexBefore);
+      assert.equal(fx.git(['rev-parse', 'HEAD']), work);
+      assert.equal(fx.git(['diff', '--cached']), staged);
+    };
+    for (const file of hidden) {
+      const saved = readFileSync(join(fx.work, file), 'utf8');
+      write(file, saved + 'changed after commit');
+      await refused(file);
+      write(file, saved);
+    }
+    for (const file of hidden) {
+      chmodSync(join(fx.work, file), 0o755);
+      await refused(file);
+      chmodSync(join(fx.work, file), 0o644);
+    }
+    fx.git(['update-index', '--no-assume-unchanged', ...hidden]);
+  }
+  assert.match((await run(close)).result, /Pending close/);
+  assert.match((await run(cell('archive'))).result, /nonllis:seal/);
+  assert.match((await run(cell('seal'))).result, /Close-out:/);
+  assert.equal(fx.git(['diff', '--cached']), staged);
+  assert(readJournal().startsWith(before));
+  assert.equal(readJournal().split('Verified scoped example').length, 2);
+  await stop();
+  console.log('Passed stale scope, contradiction, partial staging and fresh independent review');
+}
+
 async function denied(fx, variant) {
   const { run, rpc, close, head, stop, write } = await setup(fx, variant);
   if (variant === 'cancel') {
@@ -298,7 +410,9 @@ else if (process.argv[2] === 'close') {
   await withFixture(temporaryLine);
   await withFixture(transfer);
   for (const mode of ['review', 'off']) await withFixture(fx => lifecycle(fx, mode));
-} else if (process.argv[2] === 'review') {
+} else if (process.argv[2] === 'refresh') await withFixture(refreshEvidence);
+else if (process.argv[2] === 'review') {
+  await withFixture(refreshEvidence);
   for (const mode of ['shadow', 'denied', 'changed', 'disabled', 'write', 'issue', 'cancel', 'trivial-review', 'normal-on']) {
     await withFixture(fx => denied(fx, mode));
   }

@@ -89,6 +89,42 @@ async function withWriteFailure(target: string, run: () => Promise<void>, after 
 describe("close 分步故障与恢复", () => {
   const month = localDate().slice(0, 7);
 
+  it.each(["main", "heads/main"])("分支 %s 的同名标签不改变新恢复记录，真实切换仍拒绝", async branch => {
+    const fx = repo();
+    if (branch !== "main") fx.git(["checkout", "-qb", branch]);
+    const { name, params } = await ready(fx);
+    await withWriteFailure(join(fx.root, ".nonllis/workspace/non/index.md"), async () => {
+      expect((await fx.close(params)).ok).toBe(false);
+    });
+    fx.git(["tag", branch]);
+    fx.git(["checkout", "-qb", "other"]);
+    const blocked = await fx.close(params);
+    expect(blocked.ok).toBe(false);
+    expect(blocked.text).toContain("original branch");
+    fx.git(["checkout", "-q", branch]);
+    const result = await fx.close(params);
+    expect(result.ok, result.text).toBe(true);
+    expect(singleCloseState(fx, name)).toMatchObject({ sessions: 1, archived: [name], closeCommits: 1 });
+  });
+
+  it("升级后仍可按旧版记录的分支缩写核实未完成的收尾", async () => {
+    const fx = repo();
+    const { name, params } = await ready(fx);
+    fx.git(["tag", "main"]);
+    await withWriteFailure(join(fx.root, ".nonllis/workspace/non/index.md"), async () => {
+      expect((await fx.close(params)).ok).toBe(false);
+    });
+    const record = join(fx.root, PENDING);
+    const { data } = JSON.parse(readFileSync(record, "utf8"));
+    delete data.exactBranch;
+    data.branch = fx.git(["symbolic-ref", "--short", "HEAD"]);
+    expect(data.branch).toBe("heads/main");
+    writeFileSync(record, JSON.stringify({ checksum: createHash("sha256").update(JSON.stringify(data)).digest("hex"), data }));
+    const result = await fx.close(params);
+    expect(result.ok, result.text).toBe(true);
+    expect(singleCloseState(fx, name)).toMatchObject({ sessions: 1, archived: [name], closeCommits: 1 });
+  });
+
   it("off 自检收尾中断后切到 review，恢复前重新核对缺少测试覆盖的普通任务", async () => {
     const fx = repo();
     const { name, params, oid } = await ready(fx);
@@ -152,6 +188,8 @@ describe("close 分步故障与恢复", () => {
   it.each([false, true])("升级后按旧计划原文恢复，日志已写入=%s", async written => {
     const fx = repo();
     const { name, oid, params } = await ready(fx);
+    // 旧版接受的零修改结论必须原样恢复，改写原参会失去请求绑定。
+    params.review.conclusion = "Reviewed patch passed. Changes requested" + (written ? ": 0." : " = 0");
     const path = ".nonllis/workspace/non/journal-1.md";
     await withWriteFailure(join(fx.root, path), async () => {
       expect((await fx.close(params)).text).toContain("simulated write failure");
@@ -174,6 +212,10 @@ describe("close 分步故障与恢复", () => {
     fx.write(PENDING, JSON.stringify({ data, checksum: createHash("sha256").update(JSON.stringify(data)).digest("hex") }));
     if (written) fx.write(path, journal.after);
 
+    const before = fx.read(PENDING);
+    const other = { ...params, review: { ...params.review, conclusion: "Reviewed patch passed. No changes requested." } };
+    expect((await fx.close(other)).ok).toBe(false);
+    expect(fx.read(PENDING)).toBe(before);
     const recovered = await fx.close(params);
     expect(recovered.ok, recovered.text).toBe(true);
     expect(await fx.close(params)).toEqual(recovered);

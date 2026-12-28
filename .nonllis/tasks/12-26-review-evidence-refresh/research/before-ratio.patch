@@ -1,0 +1,151 @@
+--- a/extensions/nonllis/close-evidence.ts
++++ b/extensions/nonllis/close-evidence.ts
+@@ -98 +98 @@
+-  const problem = conclusion && conclusionProblem(conclusion, kind === "self" ? "self" : "independent");
++  const problem = conclusion && conclusionProblem(conclusion);
+@@ -122,2 +122,2 @@
+-  const cnState = new RegExp(String.raw`^[已仍为是尚均暂还并:\s]*(?:过期|失效|无效|缺失|不明|不确定|未知|未定|待(?:处理|定|确认|核实|完成)|不完整|不可用|不通过|${missing})${boundary}`);
+-  const cnMissing = new RegExp(String.raw`(?<![无不免])(?:需要?|须|待|缺少?|${missing}|没有|无(?=独立)|未)(?:重新|再次|补充|独立|新的|\s)*${review}${boundary}`);
++  const cnState = new RegExp(String.raw`^[已仍为是尚均暂还并:\s]*(?:过期|失效|无效|缺失|不明|不确定|未知|未定|不完整|不可用|不通过|${missing})${boundary}`);
++  const cnMissing = new RegExp(String.raw`(?<![无不免])(?:需要?|须|待|缺少?|${missing}|没有|未)(?:重新|再次|补充|独立|新的|\s)*${review}${boundary}`);
+@@ -133 +132,0 @@
+-      .replace(/\bself[- ]?(?:check|review)\b/gi, "review")
+@@ -146,15 +144,0 @@
+-// 自检可如实说明没有做独立评审。只略过独立成句的事实说明，不能免去
+-// 自检本身、后续复审或档位门槛，也不能把说明当作检查范围或结果。
+-function selfReport(value: string): string {
+-  const absent = /(?:没有|未|没) *(?:进行|开展|执行|做)(?:过)?/.source;
+-  const subject = /独立(?:评审|审查|审核|复核)/.source;
+-  const cn = new RegExp(`^(?:(?:${absent}|没有|无|未) *${subject}|${subject} *${absent})$`);
+-  return value.normalize("NFKC").replace(/[^。.,!?;、\r\n()【】\[\]—–|]+/g, clause => {
+-    const text = clause.trim().replace(/\s+/g, " ");
+-    if (cn.test(text)) return "";
+-    if (/^no independent review(?: (?:(?:was|is) )?(?:done|conducted|performed|carried out|required|needed|necessary))?$/i.test(text) ||
+-        /^(?:an )?independent review was not (?:done|conducted|performed|carried out)$/i.test(text)) return "";
+-    return clause;
+-  });
+-}
+-
+@@ -162,2 +146 @@
+-export function conclusionProblem(value: string, kind: CloseInput["review"]["kind"] = "independent"): string | undefined {
+-  const conclusion = kind === "self" ? selfReport(value) : value;
++export function conclusionProblem(conclusion: string): string | undefined {
+@@ -249 +232 @@
+-    .replace(/(?<!\d)[1-9]\d*(?:[,.'’_٬ ]\d{3})+(?!\d| ?%)/g, n => n.replace(/\D/g, ""))
++    .replace(/(?<!\d)[1-9]\d*(?:[,.'’_٬ ]\d{3})+(?!\d)/g, n => n.replace(/\D/g, ""))
+@@ -256,8 +238,0 @@
+-// 数量要整体读取。“0/12 tests skipped” 的实际数量为零。明确报告总数时，
+-// 只通过部分用例不能证明整项通过。逐位比较也避免大整数舍入。
+-function validCount(value: string, positive: boolean): boolean {
+-  if (value.endsWith("%")) return positive ? /^0*100(?:\.0+)? ?%$/.test(value) : !/[1-9]/.test(value);
+-  const [part, total] = value.split(/ ?[/⁄] ?| (?:out )?of /i).map(n => n.replace(/^0+(?=\d)/, ""));
+-  return positive ? part !== "0" && (total === undefined || part === total) : part === "0";
+-}
+-
+@@ -270,2 +245,2 @@
+-    /\b(?:tests?|checks?) (?:(?:was|were) )?(?:pass(?:ed)?|run|not run|skip(?:ped)?|fail(?:ed)?)\b/,
+-    /(?<![\w./-])(?:pass(?:ed)?|fail(?:ed|ures?)?|errors?|skip(?:ped)?|not run)\b/,
++    /\b(?:tests?|checks?) (?:(?:was|were) )?(?:passed|run|not run|skipped|failed)\b/,
++    /(?<![\w./-])(?:passed|failed|failures?|errors?|skipped|not run)\b/,
+@@ -273,5 +248,2 @@
+-  const amount = /\d+(?:(?: ?[/⁄] ?| (?:out )?of )\d+|(?:\.\d+)? ?%)?/.source;
+-  const unit = / ?[项个条次]?/.source;
+-  // “passed: 12 / 0 failed” 用斜线分隔两个已标注的字段。先保留后一项的数量。
+-  const separate = String.raw`\d+(?= / \d+${unit} ?(?:${status})(?! ?[:=\d]))`;
+-  const counts = new RegExp(String.raw`(?<!\d)(${amount})${unit} ?(${status})|(${status}) ?[:=]? ?(${separate}|${amount})${unit}`, "gi");
++  const amount = /(\d+) ?(?:项|个|条|次)?/.source;
++  const counts = new RegExp(`(?<!\\d)${amount} ?(${status})|(${status}) ?[:=]? ?${amount}`, "gi");
+@@ -279 +251 @@
+-  const positive = /通过$|\bpass(?:ed)?$|^(?:tests?|checks?) (?:(?:was|were) )?run$/i;
++  const positive = /通过$|\bpassed$|^(?:tests?|checks?) (?:(?:was|were) )?run$/i;
+@@ -294 +266 @@
+-      (/^skip(?:ped)?$/i.test(state) && /^(?:(?:generated|temporary|ignored|untracked) )?(?:files?|director(?:y|ies)|folders?|lines?)\b/i.test(tail)) ||
++      (/^skipped$/i.test(state) && /^(?:(?:generated|temporary|ignored|untracked) )?(?:files?|director(?:y|ies)|folders?|lines?)\b/i.test(tail)) ||
+@@ -297 +269 @@
+-    if (!validCount(before ?? after, positive.test(state))) return undefined;
++    if (positive.test(state) !== (Number(before ?? after) > 0)) return undefined;
+@@ -383 +355 @@
+-  const problem = conclusionProblem(input.review.conclusion.trim(), input.review.kind);
++  const problem = conclusionProblem(input.review.conclusion.trim());
+--- a/omp/finish.mjs
++++ b/omp/finish.mjs
+@@ -330 +330 @@
+-          if (typeof item.spec.self !== 'string' || conclusionProblem(item.spec.self, 'self')) throw Error('Provide a substantive self-check');
++          if (typeof item.spec.self !== 'string' || conclusionProblem(item.spec.self)) throw Error('Provide a substantive self-check');
+--- a/test/unit/close-evidence.test.ts
++++ b/test/unit/close-evidence.test.ts
+@@ -149,23 +148,0 @@
+-  it.each([
+-    "npm test: 0/12 tests pass", "npm test: pass 0", "npm test: pass: 12/12, skip: 1/12",
+-    "npm test: 0/12 tests passed", "npm test: 4/12 tests passed", "npm test: 0/0 tests passed",
+-    "npm test: 12/12 tests passed, 1/12 tests skipped", "npm test: passed: 1/2",
+-    "npm test 1/12 项检查通过", "npm test 12/12 项测试通过，1/12 项失败",
+-    "npm test: 0 of 12 checks passed", "npm test: 9 out of 10 checks passed",
+-    "npm test: 99% tests passed", "npm test: 100% tests passed, 0.5% failed",
+-  ])("不以分母或非零的部分结果证明整项通过 %s", test => {
+-    expect(() => validateCloseInput({ ...validParams(), tests: [test] })).toThrow(/tests/);
+-  });
+-
+-  it.each([
+-    "npm test: 12/12 tests passed, 0/12 tests skipped", "npm test: 12/12 passed 0/12 skipped",
+-    "npm test: 1,234/1,234 passed, 0/1,234 failed", "npm test: 12/12 项通过，跳过：0/12",
+-    "npm test: 12 out of 12 checks passed, 0 of 12 checks not run",
+-    "npm test: passed: 12 / 12 skipped: 0 / 12", "npm test: 100.000% tests passed",
+-    "npm test: pass 12 fail 0", "npm test: pass 12/12 skip 0/12",
+-    "npm test: 100% tests passed, 0% failed", "npm test: passed: 12 / 0 failed",
+-    "npm test: 12 passed / 0 skipped", "npm test: failed: 0 / 12 passed",
+-  ])("区分完整比例、零失败和斜线分隔的汇总 %s", test => {
+-    expect(() => validateCloseInput({ ...validParams(), tests: [test] })).not.toThrow();
+-  });
+-
+@@ -564,31 +540,0 @@
+-  });
+-
+-  it.each([
+-    "逐行核对候选补丁及全量验证通过，未进行独立评审。",
+-    "逐行核对候选补丁及全量验证通过，独立评审未进行。",
+-    "逐行核对候选补丁及全量验证通过，没有独立评审。",
+-    "Line-by-line self-check of patch and full suite passed. No independent review required.",
+-    "Line-by-line self-check of patch and full suite passed. No independent review was performed.",
+-    "Line-by-line self-check of patch and full suite passed. Independent review was not conducted.",
+-  ])("自检结论可说明没有独立评审，必审条件另行核对 %s", async conclusion => {
+-    const repo = makeRepo();
+-    const task = taskJson({ tier: "large", tier_base: "large" });
+-    const ws = fallbackWorkspace(repo.root, "t");
+-    const list = [work(repo.oid, repo.root)];
+-    const self = selfInput(repo.oid, conclusion);
+-    expect(self.review.conclusion).toBe(conclusion);
+-    await expect(verifyEvidence(self, task, ws, repo.exec, "off", list)).resolves.toBeUndefined();
+-    await expect(verifyEvidence(self, task, ws, repo.exec, "review", list)).rejects.toThrow(/independent review/);
+-    expect(() => validInput({ conclusion })).toThrow(/review.conclusion/);
+-  });
+-
+-  it.each([
+-    "逐行核对补丁通过，自检仍待处理。", "逐行核对补丁通过，自检待确认。",
+-    "逐行检查通过，未进行独立评审，自检未执行。", "单测通过，未进行自检。",
+-    "构建通过，未进行独立评审，需重新独立评审。", "核对补丁通过，独立评审未通过。",
+-    "Tests passed. No self-check was performed.", "Build passed. Self check was not performed.",
+-    "Tests passed. No independent review was done. Self-review was not conducted.",
+-    "Tests passed. No independent review was done. A fresh review is required.",
+-    "Tests passed. No independent review was done. Review expired.",
+-  ])("不能用其他通过项抵消自检缺失或明确的评审阻断 %s", conclusion => {
+-    expect(() => selfInput(OID_A, conclusion)).toThrow(/review.conclusion/);
+--- a/test/unit/omp-close.test.mjs
++++ b/test/unit/omp-close.test.mjs
+@@ -27,11 +26,0 @@
+-it.each(['npm test: 0/12 tests passed', 'npm test: 12/12 tests passed, 1/12 tests skipped',
+-  'npm test: 1 of 2 checks passed', 'npm test: 0% tests passed'])(
+-  '预览核对实际通过数和跳过数 %j', test => {
+-    expect(() => validatePreview({ ...spec, tests: [test] })).toThrow(/passing checks/);
+-  });
+-
+-it.each(['npm test: 12/12 tests passed, 0/12 tests skipped', 'npm test: 0/12 tests failed 12/12 tests passed'])(
+-  '预览保留分母非零的零跳过和零失败 %j', test => {
+-    expect(() => validatePreview({ ...spec, tests: [test] })).not.toThrow();
+-  });
+-
+--- a/test/omp/review-close.mjs
++++ b/test/omp/review-close.mjs
+@@ -113 +113 @@
+-  if (variant === 'off') spec.self = '逐行核对候选补丁及全量验证通过，未进行独立评审。';
++  if (variant === 'off') spec.self = '逐行核对候选补丁与测试通过';

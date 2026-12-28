@@ -1,0 +1,130 @@
+--- a/extensions/nonllis/close-evidence.ts
++++ b/extensions/nonllis/close-evidence.ts
+@@ -154 +154 @@
+-const STATUS_FIELD = /(?:\b(?:(?:review|approval|tests?|checks?)[ _-]?)?(?:status|state|verdict|result|outcome|conclusion|decision)\b|\b(?:review|approval)\b|状态|结论|结果|评审|复审|复核|审查|审核|验收)/i;
++const STATUS_FIELD = /(?:\b(?:(?:review|approval)[ _-]?)?(?:status|state|verdict|result|outcome|conclusion|decision)\b|\b(?:review|approval)\b|状态|结论|结果|评审|复审|复核|审查|审核|验收)/i;
+@@ -186 +186 @@
+-  // 测试和复核共用显式状态字段与独立成句的结论。仅复核要求解释评审动作和协议首行。
++  // 测试和复核共用显式状态字段。仅复核要求解释独立评审动作和单独成行的协议状态。
+@@ -193 +193 @@
+-  const cnState = new RegExp(String.raw`^[已仍为是尚均暂还并:\s]*(?:过期|失效|无效|缺失|不明|不确定|未知|未定|待(?:处理|定|确认|核实|完成|修改|决策)|跳过|错误|异常|中断|超时|暂停|未决|未审|被?(?:拒绝|驳回)|部分(?:完成|通过)|需要?(?:决策|修改|复审)|不完整|不可用|不通过|${missing})${boundary}`);
++  const cnState = new RegExp(String.raw`^[已仍为是尚均暂还并:\s]*(?:过期|失效|无效|缺失|不明|不确定|未知|未定|待(?:处理|定|确认|核实|完成|修改|决策)|跳过|部分完成|需要?(?:决策|修改|复审)|不完整|不可用|不通过|${missing})${boundary}`);
+@@ -202 +201,0 @@
+-  const emptyField = new RegExp(STATUS_FIELD.source + /["']?: (["']) *\1(?=$| )/.source, "i");
+@@ -206 +205 @@
+-  const notReviewed = /^(?:not|never)[ _-](?:(?:yet|been|ever|actually)[ _-])*(?:started|run|done|performed|conducted|carried out|happened|confirmed|received|available|completed?|provided|accepted|approved|verified|reviewed|pass(?:ed)?|ok)\b/i;
++  const notReviewed = /^(?:not|never)[ _-](?:(?:yet|been|ever|actually)[ _-])*(?:started|run|done|performed|conducted|carried out|happened|confirmed|received|available|completed?|provided|approved|verified|reviewed|pass(?:ed)?|ok)\b/i;
+@@ -211,8 +210,2 @@
+-  // 显式状态可能出自日志或对象。先按完整值核对，不能依赖引号外的标点。
+-  // 保留右边界，避免把 “error handling” 和 “timeout handling” 当成结论。
+-  const partial = /partial(?:ly)?(?:[ _-](?:complete|pass(?:ed)?|approved|success))?|needs[ _-](?:decision|work|revision)|changes[_-]requested|done[ _-]fail|in[ _-]progress/.source;
+-  const stopped = /err(?:or(?:s|ed)?)?|timed?[ _-]?out|denied|declined|unapproved|reject(?:ed)?|waiting|false|null|blocked/.source;
+-  const uncertain = /inconclusive|unknown|absent|unavailable|unconfirmed|unverified|missing|stale|expired|invalid|incomplete|required|needed|necessary|overdue|skipped/.source;
+-  const endState = /(?=$|[:/]| -| (?:only|and|but|so|after|before|since|because|for|as|due to|on|at|by|until)\b|但|且|因)/.source;
+-  const enState = new RegExp(`^(?:${partial}|${stopped}|${uncertain})${endState}`, "i");
+-  // 独立结论、列表项和状态字段共用判定。带计数的错误、跳过和未执行留给
++  const enState = /^(?:partial(?:ly[ _-]complete)?|needs[ _-]decision|changes[_-]requested|done[ _-]fail|in[ _-]progress|false|null|blocked|inconclusive|unknown|absent|unavailable|unconfirmed|unverified|missing|stale|expired|invalid|incomplete|required|needed|necessary|overdue|skipped)(?=$|[:/]| -| (?:only|and|but|so|after|before|since|because|for|as|due to|on|at|by|until)\b|但|且|因)/i;
++  // 独立结论、列表项和状态字段共用判定。带计数的跳过和未执行留给
+@@ -221,5 +214 @@
+-    // 中文主体匹配后可能还留有“结论为：”的分隔部分，先去掉再辨认数量。
+-    const fieldValue = state.replace(/^[已仍为是尚均暂还并:\s]*/, "");
+-    if (/^(?:errors?|skipped|not run|错误|跳过|未执行|未运行) *:? *\d/i.test(fieldValue)) return false;
+-    // “Not run test cases: 0” 也是数量表头，不能先让 notReviewed 拦截。
+-    if (/^not run /i.test(fieldValue) && /^(?:tests?|checks?) not run ?[:=] ?\d/i.test(normalizeCounts(fieldValue))) return false;
++    if (/^(?:skipped|not run|已?跳过|未执行|未运行) *:? *\d/i.test(state)) return false;
+@@ -232,4 +221,2 @@
+-    const keyed = clause.trim().replace(/\s+/g, " ").replace(/ *[:=] */g, ": ");
+-    // 字段值内外留白等价。剥掉引号前识别显式空串，保留单独成行的标题。
+-    if (emptyField.test(keyed)) return true;
+-    const text = keyed.replace(/(^|[\s:])["']|["'](?=$|[\s:/])/g, "$1").replace(/ +/g, " ").trim()
++    const text = clause.trim().replace(/\s+/g, " ").replace(/ *[:=] */g, ": ")
++      .replace(/(^|[\s:])["']|["'](?=$|[\s:/])/g, "$1")
+@@ -238 +225 @@
+-    if (unresolved(text) || (isReview && (cnMissing.test(text) || enMissing.test(text) || noAction.test(text)))) return true;
++    if (isReview && (unresolved(text) || cnMissing.test(text) || enMissing.test(text) || noAction.test(text))) return true;
+@@ -363,6 +350 @@
+-  // 连接两个结果的词也不是检查对象。先消除完整的状态表述，避免将
+-  // “and” 从“0 failed and 0 skipped”留下，或把连词拼入相邻的单词。
+-  const subject = detail
+-    .replace(/\b(?:as well as|and|or|but|also|then|plus|yet|both|successfully)\b/gi, " ")
+-    .replace(/同时|以及|并且|所有|且|并|及|也|和|或|都/g, " ");
+-  return /\p{L}/u.test(subject);
++  return /\p{L}/u.test(detail);
+--- a/test/unit/close-evidence.test.ts
++++ b/test/unit/close-evidence.test.ts
+@@ -127,3 +126,0 @@
+-    "Tests passed, 0 failed and 0 skipped", "Review passed and no issues found",
+-    "Review completed and passed with no issues found", "All tests passed with no errors or warnings",
+-    "评审通过且未发现问题", "测试通过，无错误且无失败", "评审完成并通过，未发现问题",
+@@ -178,6 +174,0 @@
+-    "Error handling checks passed", "错误处理检查通过", "Review: error handling passed", "评审：错误处理通过",
+-    "Checked patch. Tests passed, 0 failed and 0 skipped", "Checked patch. Review passed and no issues found",
+-    "核对依赖，评审通过且未发现问题", "Checked patch. Review: errors: 0. Tests passed",
+-    "复核补丁，评审结论：错误：0，测试通过", "复核补丁，审核结果：错误：0，测试通过",
+-    "Checked patch. {\"reviewStatus\":\"  PASS  \"}", "测试异常恢复通过",
+-    "Checked patch. Tests passed. Not run test cases: 0", "Checked patch. Tests passed. Not run checks: 0/12",
+@@ -227,9 +217,0 @@
+-    "Tests passed, 0 failed and 0 skipped", "Review passed and no issues found",
+-    "Review completed and passed with no issues found", "All tests passed with no errors or warnings",
+-    "评审通过且未发现问题", "测试通过，无错误且无失败", "评审完成并通过，未发现问题",
+-    "npm test passed. Status: ERROR", "npm test passed. {\"status\":\"ERROR\"}", "npm test passed. {\"reviewStatus\":\"ERROR\"}",
+-    "npm test 通过，状态：错误", "npm test 通过，{\"状态\":\"错误\"}", "npm test passed. {\"status\":\"timed_out\"}",
+-    "npm test passed. {\"review\":{\"status\":\"ERROR\"}}", "npm test passed. {\"reviewStatus\":\"ERROR: missing result\"}",
+-    "npm test passed. {\"status\":\"  ERROR  \"}", "npm test passed. {\"testStatus\":\"ERROR\"}", "npm test passed. {\"status\":\"\"}",
+-    "npm test passed. TIMEOUT", "npm test passed. 超时", "npm test passed. NOT_RUN",
+-    "npm test passed. Not run test cases: 1", "npm test passed. Not run checks: 1/12",
+@@ -273,6 +254,0 @@
+-    "npm test: Tests passed, 0 failed and 0 skipped", "npm test: Review passed and no issues found",
+-    "npm test: error handling checks passed", "npm test：错误处理检查通过", "npm test: status: errors: 0. Tests passed",
+-    "npm test 通过，无错误且无失败", "npm test passed. {\"status\":\"OK\",\"errors\":0}",
+-    "npm test 通过，评审结论：错误：0",
+-    "npm test: {\"testStatus\":\"  PASS  \"}", "npm test: timeout handling passed",
+-    "npm test passed. Not run test cases: 0", "npm test passed. Not run checks: 0/12",
+@@ -335,7 +310,0 @@
+-    "Status: ERROR", "{\"status\":\"ERROR\"}", "{\"reviewStatus\":\"ERROR\"}", "{\"状态\":\"错误\"}",
+-    "{\"review\":{\"status\":\"ERROR\"}}", "\"reviewStatus\": \"error\"", "结论：错误", "Review status: Error: missing result",
+-    "Status: timed out", "状态：超时", "{\"review_state\":\"DENIED\"}", "{\"reviewResult\":\"REJECT\"}",
+-    "Review outcome: PARTIALLY_PASSED", "结果：部分通过", "Status: not accepted", "评审状态：已驳回",
+-    "评审结论：错误：1", "审核结果：错误：1",
+-    "{\"reviewStatus\":\"  ERROR  \"}", "{\"status\":\"\"}", "{\"checkStatus\":\"ERROR\"}",
+-    "Not run test cases: 1", "Not run checks: 1/12",
+--- a/test/unit/omp-close.test.mjs
++++ b/test/unit/omp-close.test.mjs
+@@ -54,9 +53,0 @@
+-  'Tests passed, 0 failed and 0 skipped', 'Review passed and no issues found',
+-  'Review completed and passed with no issues found', 'All tests passed with no errors or warnings',
+-  '评审通过且未发现问题', '测试通过，无错误且无失败', '评审完成并通过，未发现问题',
+-  'npm test passed. Status: ERROR', 'npm test passed. {"status":"ERROR"}', 'npm test passed. {"reviewStatus":"ERROR"}',
+-  'npm test 通过，状态：错误', 'npm test 通过，{"状态":"错误"}', 'npm test passed. {"status":"timed_out"}',
+-  'npm test passed. {"review":{"status":"ERROR"}}', 'npm test passed. {"reviewStatus":"ERROR: missing result"}',
+-  'npm test passed. {"status":"  ERROR  "}', 'npm test passed. {"testStatus":"ERROR"}', 'npm test passed. {"status":""}',
+-  'npm test passed. TIMEOUT', 'npm test passed. 超时', 'npm test passed. NOT_RUN',
+-  'npm test passed. Not run test cases: 1', 'npm test passed. Not run checks: 1/12',
+@@ -89,6 +79,0 @@
+-  'npm test: Tests passed, 0 failed and 0 skipped', 'npm test: Review passed and no issues found',
+-  'npm test: error handling checks passed', 'npm test：错误处理检查通过', 'npm test: status: errors: 0. Tests passed',
+-  'npm test 通过，无错误且无失败', 'npm test passed. {"status":"OK","errors":0}',
+-  'npm test 通过，评审结论：错误：0',
+-  'npm test: {"testStatus":"  PASS  "}', 'npm test: timeout handling passed',
+-  'npm test passed. Not run test cases: 0', 'npm test passed. Not run checks: 0/12',
+--- a/test/unit/omp-review.test.mjs
++++ b/test/unit/omp-review.test.mjs
+@@ -47,3 +46,0 @@
+-    'Tests passed, 0 failed and 0 skipped', 'Review passed and no issues found',
+-    'Review completed and passed with no issues found', 'All tests passed with no errors or warnings',
+-    '评审通过且未发现问题', '测试通过，无错误且无失败', '评审完成并通过，未发现问题',
+@@ -74,6 +70,0 @@
+-    'Error handling checks passed', '错误处理检查通过', 'Review: error handling passed', '评审：错误处理通过',
+-    'Checked patch. Tests passed, 0 failed and 0 skipped', 'Checked patch. Review passed and no issues found',
+-    '核对依赖，评审通过且未发现问题', 'Checked patch. Review: errors: 0. Tests passed',
+-    '复核补丁，评审结论：错误：0，测试通过', '复核补丁，审核结果：错误：0，测试通过',
+-    'Checked patch. {"reviewStatus":"  PASS  "}', '测试异常恢复通过',
+-    'Checked patch. Tests passed. Not run test cases: 0', 'Checked patch. Tests passed. Not run checks: 0/12',
+@@ -118,7 +108,0 @@
+-    'Status: ERROR', '{"status":"ERROR"}', '{"reviewStatus":"ERROR"}', '{"状态":"错误"}',
+-    '{"review":{"status":"ERROR"}}', '"reviewStatus": "error"', '结论：错误', 'Review status: Error: missing result',
+-    'Status: timed out', '状态：超时', '{"review_state":"DENIED"}', '{"reviewResult":"REJECT"}',
+-    'Review outcome: PARTIALLY_PASSED', '结果：部分通过', 'Status: not accepted', '评审状态：已驳回',
+-    '评审结论：错误：1', '审核结果：错误：1',
+-    '{"reviewStatus":"  ERROR  "}', '{"status":""}', '{"checkStatus":"ERROR"}',
+-    'Not run test cases: 1', 'Not run checks: 1/12',

@@ -1,0 +1,5 @@
+--- a/extensions/nonllis/tools.ts
++++ b/extensions/nonllis/tools.ts
+@@ -75 +75 @@
+-  tests: Type.Optional(Type.Array(Type.String({ description: "Command + verified pass" }))),
++  tests: Type.Optional(Type.Array(Type.String({ description: "实测命令 + '通过'" }))),

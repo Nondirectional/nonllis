@@ -149,6 +149,20 @@ it.each(hosts)('%s 只在检查和 prepare 兼容入口提供反例选择，保�
     }
     expect(check).toMatch(/能发现旧错.*改前.*改后.*未验证/);
     expect(prepare).not.toContain('能发现旧错');
+    expect(prepare).not.toContain('收到回执和提交前');
+    const finish = await view('finish');
+    if (!solo) {
+      expect(check).toContain('收到回执和提交前');
+      expect(check).toContain('部分暂存');
+    }
+    if (host === 'omp') {
+      expect(finish).toContain('非选中行');
+      expect(finish).not.toContain('review.commits');
+      if (solo) expect(finish).not.toContain('nonllis_reviewer');
+    } else {
+      expect(finish).toContain('结论未知');
+      expect(finish).toContain('部分暂存');
+    }
     expect(await view('update-spec')).not.toContain('按风险选反例');
     expect(await view(undefined)).not.toContain('按风险选反例');
   }

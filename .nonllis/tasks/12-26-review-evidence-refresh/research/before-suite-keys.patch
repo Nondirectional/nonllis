@@ -1,0 +1,187 @@
+--- a/extensions/nonllis/close-evidence.ts
++++ b/extensions/nonllis/close-evidence.ts
+@@ -54 +54 @@
+-const cnUnresolved = String.raw`过期|失效|无效|缺失|不明|不确定|未知|未定|待(?:处理|定|确认|核实|完成|修改|决策)|跳过|未运行|错误|异常|中断|超时|暂停|未决|未审|被?(?:拒绝|驳回)|部分(?:完成|通过)|需要?(?:决策|修改|复审)|不完整|不可用|不通过|${reviewMissing}`;
++const cnUnresolved = String.raw`过期|失效|无效|缺失|不明|不确定|未知|未定|待(?:处理|定|确认|核实|完成|修改|决策)|跳过|错误|异常|中断|超时|暂停|未决|未审|被?(?:拒绝|驳回)|部分(?:完成|通过)|需要?(?:决策|修改|复审)|不完整|不可用|不通过|${reviewMissing}`;
+@@ -63,0 +64,3 @@
++    // 先识别字段标签，再消除分隔符。否则 review: ERROR 会被
++    // 拼成 reviewer 和 ror，把状态末尾误读成具体标识。
++    .replace(new RegExp(STATUS_FIELD.source + /["']?\s*[:=]/.source, "gi"), "")
+@@ -66 +69 @@
+-    .replace(/([a-z])([A-Z])/g, "$1 $2");
++    .replace(/[^\p{L}\p{N}]/gu, "");
+@@ -68 +71 @@
+-  const roles = /(?:(?:acp|nonllis)[ _.-]*)?(?:re[ _.-]?)?review(?:er|ed)?|independent(?:ly)?|approval|self|check(?:ed|s)?|tests?|fresh|new|evidence|独立|重新|再次|补充|新的/.source;
++  const roles = /(?:acp|nonllis)?(?:re)?review(?:er|ed)?|independent(?:ly)?|approval|self|check(?:ed|s)?|tests?|fresh|new|evidence|独立|重新|再次|补充|新的/.source;
+@@ -71 +74 @@
+-  const state = /done|pass(?:ed)?|ok|approved|fail(?:ed|ures?)?|partial(?:ly)?|needs?|work|revision|changes?|request(?:ed)?|pending|cancel(?:led|ed)|inprogress|通过|失败|阻塞|取消|暂缓|待/.source;
++  const state = /done|pass(?:ed)?|ok|approved|fail(?:ed)?|partial(?:ly)?|needs?|work|revision|changes?|request(?:ed)?|pending|cancel(?:led|ed)|inprogress|通过|失败|阻塞|取消|暂缓|待/.source;
+@@ -75,5 +78 @@
+-  // 先按原来的词界核实，再兼容 N/A、NEEDS_DECISION 等紧缩格式。
+-  // 只看拼接结果会把 review ERROR 的首两个字母分给 reviewer。
+-  const known = new RegExp(terms.join("|"), "gi");
+-  const compact = (s: string) => s.replace(/[^\p{L}\p{N}]/gu, "");
+-  return !compact(id.replace(known, "")) || !compact(id).replace(known, "");
++  return !id.replace(new RegExp(terms.join("|"), "gi"), "");
+@@ -172,0 +172,4 @@
++// 能写明状态值的键同时决定上一字段的边界。解析前后共用，避免
++// approved=expired 后的检查项把过期状态变成普通说明。
++const assignedResult = String.raw`(?:${STATUS_FIELD.source}|(?<![\w./-])(?:pass(?:ed)?|approved|ok)\b|通过)`;
++
+@@ -183,5 +185,0 @@
+-// 能写明状态值的键同时决定上一字段的边界。解析前后共用，避免
+-// approved=expired 后的检查项把过期状态变成普通说明。
+-// 直接给测试项赋值也在此处处理，如 tests=skipped、{"checks":"not run"}。
+-const suiteKey = String.raw`(?:(?<![\w./-])${checkType}\b|${cnSuite})`;
+-const assignedResult = String.raw`(?:${STATUS_FIELD.source}|(?<![\w./-])(?:pass(?:ed)?|approved|ok)\b|通过|${suiteKey})`;
+@@ -205,2 +203,2 @@
+-  // build=passed tests=0 skipped 中 passed 是上一项的值。
+-  if (/= ?["']?$/.test(before) || (precedingStatus.test(before) && /^["']? ?=/.test(after))) return field;
++  if (precedingStatus.test(before) &&
++    (/= ?["']?$/.test(before) || /^["']? ?=/.test(after))) return field;
+@@ -213 +211 @@
+-const placeholder = /(?:\[\s*\]|\{\s*\}|["'][ \t]*(?:(?:[?.…—–_-]+|\[\s*\]|\{\s*\})[ \t]*)?["']|[?.…—–_-]+(?=$|[\s,;!|}\]])|(?=$|[,;。|}\]]))/.source;
++const placeholder = /(?:\[\s*\]|\{\s*\}|["'][ \t]*(?:[?.…—–_-]+[ \t]*)?["']|[?.…—–_-]+(?=$|[\s,;!|}\]])|(?=$|[,;。|}\]]))/.source;
+@@ -236 +234 @@
+-const emptyResult = new RegExp(String.raw`(?:${assignedResult}|${counter})["']?[ \t]*(?:[:=]\s*${placeholder}|=[ \t]+(?=${keyStart}=))`, "giu");
++const emptyResult = new RegExp(String.raw`(?:${STATUS_FIELD.source}|${counter})["']?[ \t]*(?:[:=]\s*${placeholder}|=[ \t]+(?=${keyStart}=))`, "giu");
+@@ -240,3 +237,0 @@
+-// tests=0 与 tests=4/12 明确给出执行结果。只在值完整时判定，
+-// tests: 0 errors、tests: 0/12 skipped 的零仍属于后面的表头。
+-const suiteCount = new RegExp(String.raw`${suiteKey}["']? ?[:=] ?["']?(${amount})["']?(?= ?(?:$|[\r\n,;!。|)}\]]|\.(?!\d))| (?=${nextKey}))`, "giu");
+@@ -290 +284,0 @@
+-    .replace(suiteCount, (field, value: string) => validCount(value, true) ? field : ", failed,")
+@@ -335 +329 @@
+-  const notReviewed = /^(?:not|never)[ _-](?:(?:yet|been|ever|actually)[ _-])*(?:started|run|done|executed|attempted|finished|performed|conducted|carried out|happened|confirmed|received|available|completed?|provided|accepted|approved|verified|reviewed|pass(?:ed)?|ok)\b/i;
++  const notReviewed = /^(?:not|never)[ _-](?:(?:yet|been|ever|actually)[ _-])*(?:started|run|done|performed|conducted|carried out|happened|confirmed|received|available|completed?|provided|accepted|approved|verified|reviewed|pass(?:ed)?|ok)\b/i;
+--- a/test/unit/close-evidence.test.ts
++++ b/test/unit/close-evidence.test.ts
+@@ -381,20 +380,0 @@
+-    "npm run build passed. unit tests=skipped", "npm run build passed. unit tests=not run",
+-    "npm run build passed. {\"tests\":\"skipped\"}", "npm run build passed. unit tests: skipped",
+-    "npm run build passed. checks=NOT_RUN", "npm run build passed. test cases=not executed",
+-    "npm run build passed. integration checks: pending", "npm run build passed. e2e tests=expired",
+-    "npm run build passed. regression tests: false", "npm run build passed. tests=null",
+-    "npm run build passed. tests=N/A", "npm run build passed. unit tests=unknown",
+-    "npm run build passed. unit tests=0", "npm run build passed. checks=none",
+-    "npm run build passed. tests: 0/12", "npm run build passed. unit tests: 3/12",
+-    "npm run build passed. unit tests=0%", "npm run build passed. tests=skipped because prerequisites unavailable",
+-    "npm run build passed. tests: not performed", "npm run build passed. test=skipped",
+-    "npm run build passed. tests: not yet run", "npm run build passed. tests: cancelled",
+-    "npm run build passed. unit checks: incomplete", "npm run build passed. tests=not started",
+-    "npm run build passed. unit tests: no", "npm run build passed. tests=[]",
+-    "npm run build passed. tests=?", "npm run build passed. tests=未运行",
+-    "npm run build passed. 单元测试：未运行", "npm run build passed. 集成检查=跳过",
+-    "npm run build passed. 测试用例：未执行", "npm run build passed. 回归测试=否",
+-    "npm run build passed. 检查=失效", "npm run build passed. 测试：已跳过",
+-    "npm run build passed. unit tests=skipped tests=passed", "npm run build passed. tests=passed unit tests=not run",
+-    "npm run build passed. unit tests=skipped, tests=passed", "npm run build passed. unit tests = skipped | checks = passed",
+-    "npm run build passed. tests: not run due to constraints", "npm run build passed. {\"unit tests\":\"not run\",\"build\":\"passed\"}",
+@@ -504,11 +483,0 @@
+-    "npm run build passed. unit tests=passed", "npm run build passed. checks=OK",
+-    "npm run build passed. test cases=12", "npm run build passed. unit tests=12/12",
+-    "npm run build passed. regression tests: 100%", "npm run build passed. tests=0 errors",
+-    "npm run build passed. checks: no failures", "npm run build passed. unit tests: 12 passed 0 skipped",
+-    "npm run build passed. checks: skipped 0", "npm run build passed. unit tests=skipped 0",
+-    "npm run build passed. tests=0 skipped", "npm run build passed. tests: none failed",
+-    "npm run build passed. unit tests: 0/12 skipped", "npm run build passed. 单元测试：通过",
+-    "npm run build passed. 测试=0 项跳过", "npm run build passed. 测试：已跳过 0 项",
+-    "npm run build passed. {\"tests\":\"passed\"}", "npm run build passed. tests: skipped file handling passed",
+-    "npm run build passed. checks: expired session handling passed", "npm run build passed. npm test: 0 errors",
+-    "npm run build passed. unit tests: skipped=0, passed=12",
+@@ -659,20 +627,0 @@
+-    "unit tests=skipped", "unit tests=not run",
+-    "{\"tests\":\"skipped\"}", "unit tests: skipped",
+-    "checks=NOT_RUN", "test cases=not executed",
+-    "integration checks: pending", "e2e tests=expired",
+-    "regression tests: false", "tests=null",
+-    "tests=N/A", "unit tests=unknown",
+-    "unit tests=0", "checks=none",
+-    "tests: 0/12", "unit tests: 3/12",
+-    "unit tests=0%", "tests=skipped because prerequisites unavailable",
+-    "tests: not performed", "test=skipped",
+-    "tests: not yet run", "tests: cancelled",
+-    "unit checks: incomplete", "tests=not started",
+-    "unit tests: no", "tests=[]",
+-    "tests=?", "tests=未运行",
+-    "单元测试：未运行", "集成检查=跳过",
+-    "测试用例：未执行", "回归测试=否",
+-    "检查=失效", "测试：已跳过",
+-    "unit tests=skipped tests=passed", "tests=passed unit tests=not run",
+-    "unit tests=skipped, tests=passed", "unit tests = skipped | checks = passed",
+-    "tests: not run due to constraints", "{\"unit tests\":\"not run\",\"build\":\"passed\"}",
+@@ -1004,9 +952,0 @@
+-    "review ERROR", "review_error",
+-    "review: ERROR", "ReviewError",
+-    "Review ERROR", "review-ERROR",
+-    "review/ERROR", "independent review error",
+-    "acp_reviewer / review ERROR", "review ERRORED",
+-    "review errors", "review err",
+-    "review FAILURE", "review not executed",
+-    "review=ERROR", "review.not_run",
+-    "review ERROR (review not completed)",
+@@ -1044,3 +983,0 @@
+-    "review ERROR #17", "./review_error.md",
+-    "/root/review_ERROR_17", "reviewer-error-3",
+-    "review-error: report-123",
+@@ -1151,2 +1087,0 @@
+-      "review ERROR", "review_error",
+-      "review: ERROR", "ReviewError",
+--- a/test/unit/omp-close.test.mjs
++++ b/test/unit/omp-close.test.mjs
+@@ -153,20 +152,0 @@
+-  'npm run build passed. unit tests=skipped', 'npm run build passed. unit tests=not run',
+-  'npm run build passed. {"tests":"skipped"}', 'npm run build passed. unit tests: skipped',
+-  'npm run build passed. checks=NOT_RUN', 'npm run build passed. test cases=not executed',
+-  'npm run build passed. integration checks: pending', 'npm run build passed. e2e tests=expired',
+-  'npm run build passed. regression tests: false', 'npm run build passed. tests=null',
+-  'npm run build passed. tests=N/A', 'npm run build passed. unit tests=unknown',
+-  'npm run build passed. unit tests=0', 'npm run build passed. checks=none',
+-  'npm run build passed. tests: 0/12', 'npm run build passed. unit tests: 3/12',
+-  'npm run build passed. unit tests=0%', 'npm run build passed. tests=skipped because prerequisites unavailable',
+-  'npm run build passed. tests: not performed', 'npm run build passed. test=skipped',
+-  'npm run build passed. tests: not yet run', 'npm run build passed. tests: cancelled',
+-  'npm run build passed. unit checks: incomplete', 'npm run build passed. tests=not started',
+-  'npm run build passed. unit tests: no', 'npm run build passed. tests=[]',
+-  'npm run build passed. tests=?', 'npm run build passed. tests=未运行',
+-  'npm run build passed. 单元测试：未运行', 'npm run build passed. 集成检查=跳过',
+-  'npm run build passed. 测试用例：未执行', 'npm run build passed. 回归测试=否',
+-  'npm run build passed. 检查=失效', 'npm run build passed. 测试：已跳过',
+-  'npm run build passed. unit tests=skipped tests=passed', 'npm run build passed. tests=passed unit tests=not run',
+-  'npm run build passed. unit tests=skipped, tests=passed', 'npm run build passed. unit tests = skipped | checks = passed',
+-  'npm run build passed. tests: not run due to constraints', 'npm run build passed. {"unit tests":"not run","build":"passed"}',
+@@ -265,11 +244,0 @@
+-  'npm run build passed. unit tests=passed', 'npm run build passed. checks=OK',
+-  'npm run build passed. test cases=12', 'npm run build passed. unit tests=12/12',
+-  'npm run build passed. regression tests: 100%', 'npm run build passed. tests=0 errors',
+-  'npm run build passed. checks: no failures', 'npm run build passed. unit tests: 12 passed 0 skipped',
+-  'npm run build passed. checks: skipped 0', 'npm run build passed. unit tests=skipped 0',
+-  'npm run build passed. tests=0 skipped', 'npm run build passed. tests: none failed',
+-  'npm run build passed. unit tests: 0/12 skipped', 'npm run build passed. 单元测试：通过',
+-  'npm run build passed. 测试=0 项跳过', 'npm run build passed. 测试：已跳过 0 项',
+-  'npm run build passed. {"tests":"passed"}', 'npm run build passed. tests: skipped file handling passed',
+-  'npm run build passed. checks: expired session handling passed', 'npm run build passed. npm test: 0 errors',
+-  'npm run build passed. unit tests: skipped=0, passed=12',
+--- a/test/unit/omp-review.test.mjs
++++ b/test/unit/omp-review.test.mjs
+@@ -261,20 +260,0 @@
+-    'unit tests=skipped', 'unit tests=not run',
+-    '{"tests":"skipped"}', 'unit tests: skipped',
+-    'checks=NOT_RUN', 'test cases=not executed',
+-    'integration checks: pending', 'e2e tests=expired',
+-    'regression tests: false', 'tests=null',
+-    'tests=N/A', 'unit tests=unknown',
+-    'unit tests=0', 'checks=none',
+-    'tests: 0/12', 'unit tests: 3/12',
+-    'unit tests=0%', 'tests=skipped because prerequisites unavailable',
+-    'tests: not performed', 'test=skipped',
+-    'tests: not yet run', 'tests: cancelled',
+-    'unit checks: incomplete', 'tests=not started',
+-    'unit tests: no', 'tests=[]',
+-    'tests=?', 'tests=未运行',
+-    '单元测试：未运行', '集成检查=跳过',
+-    '测试用例：未执行', '回归测试=否',
+-    '检查=失效', '测试：已跳过',
+-    'unit tests=skipped tests=passed', 'tests=passed unit tests=not run',
+-    'unit tests=skipped, tests=passed', 'unit tests = skipped | checks = passed',
+-    'tests: not run due to constraints', '{"unit tests":"not run","build":"passed"}',

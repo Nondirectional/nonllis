@@ -15,13 +15,14 @@ Workflow 关闭时只提示如何恢复并停止。仅主会话执行。保留�
 ## 常规收尾
 
 1. 在主检出确认工作已合入。工作提交含批准的实现、本任务目录（含 task.json、PRD、设计）和相关规范。逐仓核对 `git status --porcelain`，用 `git log --all --fixed-strings --grep="Task: <name>" --format=%H%n%B` 预筛，精确匹配归属行，用 `git merge-base --is-ancestor <OID> HEAD` 确认每个工作提交已合入。未提交的任务文件或冲突先处理。变更后重新验证，按原门槛复审。
+   核对每笔工作提交与已核准的补丁，部分暂存时检查实际选中行。验收范围、依赖、内容或测试证据改变时，先复验并按原门槛复审。结论未知、互相矛盾或失效时保持待评审。测试通过不能代替复审通过。
 2. 核实测试和复核结论，说明归档与提交范围。一次调用 `nonllis_task`，参数如下。只使用已核实的结果，缺证据先停下。
 
 | 字段 | 填写内容 |
 |---|---|
 | `action`、`name`、`summary` | `"close"`、任务目录名、一句话摘要 |
 | `tests` | 非空列表，每项写命令和明确通过结果，如 `["npm test 通过"]` |
-| `review.kind`、`review.source` | 独立评审用 `"independent"`，`review.source` 必填可追溯的线程或报告标识。明确关闭派发或无需独立评审用 `"self"` |
+| `review.kind`、`review.source` | 独立评审用 `"independent"`，`review.source` 必填可追溯的线程或报告标识，禁止用角色名或自检代替。明确关闭派发或无需独立评审用 `"self"` |
 | `review.outcome`、`review.conclusion` | `review.outcome` 必填 `"passed"`。结论包含实际复核范围及明确通过结果，自检写逐行核对与全量验证结果 |
 | `review.commits` | `review.commits` 必须是本次全部工作提交的完整 OID 列表，不含收尾提交，不放在顶层 |
 

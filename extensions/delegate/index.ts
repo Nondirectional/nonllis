@@ -469,15 +469,20 @@ export default function (pi: ExtensionAPI) {
     promptGuidelines: reviewOnly ? ["仅派发必需的独立只读 reviewer。禁止子代理再次派发。"] : roleGuidelines(""),
     parameters: Type.Object({
       agent: Type.String({ description: reviewOnly ? "仅 reviewer（独立只读评审）" : "角色名（见角色清单）" }),
-      task: Type.Optional(Type.String({ description: "完整、自包含的任务描述" })),
-      resumeFrom: Type.Optional(Type.String({ description: reviewOnly ? "review 模式禁止续跑；独立评审须在新上下文重新派发" : "续跑：同一角色已存在 run 的 runId" })),
+      // review 每次新开上下文，不能只给旧 runId。执行入口仍拒绝直接传入的续跑参数。
+      ...(reviewOnly ? {
+        task: Type.String({ description: "完整的评审范围、候选补丁和验证证据" }),
+      } : {
+        task: Type.Optional(Type.String({ description: "完整、自包含的任务描述" })),
+        resumeFrom: Type.Optional(Type.String({ description: "续跑：同一角色已存在 run 的 runId" })),
+      }),
       cwd: Type.Optional(Type.String({ description: "子代理工作目录，默认当前目录" })),
       model: Type.Optional(Type.String({ description: "覆盖角色默认模型，provider/id[:thinking]" })),
       thinkingLevel: Type.Optional(ThinkingEnum),
       async: Type.Optional(Type.Boolean({ description: "默认 true（一次性宿主自动降级同步）" })),
       showThinking: Type.Optional(Type.Boolean({ description: "兼容字段，暂未使用" })),
       timeoutMinutes: Type.Optional(Type.Number({ description: "本次硬时限（分钟），覆盖默认" })),
-    }),
+    }, reviewOnly ? { additionalProperties: false } : {}),
     async execute(_id, input: DelegateInput, signal, _onUpdate, ctx) {
       return runDelegate(input, ctx ?? { cwd: process.cwd(), mode: process.env.PI_ACP_DELEGATE_FORCE_SYNC === "1" ? "print" : "tui", hasUI: false, ui: undefined as never }, signal);
     },

@@ -21,7 +21,7 @@ export function hostTests(host) {
     assert.ok(obs.agents && obs.agentEntry && obs.guidance && !obs.state && !obs.workflow);
   });
   if (process.env.VITEST) return;
-  test(host + ' main and child reach the same simulated routing group with high effort', async () => {
+  test(host + ' main and child reach the same simulated self-hosted model with high effort', async () => {
     const pi = host === 'pi';
     const requests = [];
     const server = createServer(async (req, res) => {
@@ -56,10 +56,10 @@ export function hostTests(host) {
       assert(requests.some(r => r[3] === 'main'));
       for (const [path, model, effort] of requests) {
         assert.equal(path, pi ? '/v1/chat/completions' : '/v1/responses');
-        assert.equal(model, 'group/light-models');
+        assert.equal(model, 'immvira-ai/qwen4-35b-a3b');
         assert.equal(effort, 'high');
       }
-      assert.equal(row.usage.actualUsd, null);
+      assert.equal(row.usage.actualUsd, 0);
       assert(row.requests.every(r => r.backend === 'qwen4-35b-a3b'));
     } finally {
       server.close();

@@ -42,7 +42,7 @@ max-lines: 100
 ## 宿主与工作流
 
 - `nonllis delegate <on|off|review|status> [codex|pi|all]` 默认作用于两端当前用户。宿主用户目录内的 `nonllis-delegate.disabled` 表示 off，`nonllis-delegate.review` 表示 review，均无为 on。两个标记并存、非独立普通文件、内容异常或读错时告警，禁止覆盖或降为自检。跨宿主先预检，拒绝目录与标记路径重叠。切换先独占创建并读回新标记，再删旧标记，回滚前复核现状。分次探测隐含了状态稳定的假设。复查单个标记仍可能跨越切换与回滚而误判为 on。两端从同一份目录清单按小写名称计数，避免存在性判断漏掉大小写变体。计数大于一时写前拒绝，用 `cli-review.test.ts` 覆盖回滚和重名。
-- `review` 只裁掉内置状态块中 ` On only: ` 起的行尾，保留项目规则和分档门槛，明确报告冲突。共享模式指引直接使用可调用的宿主角色名。Codex 的 `acp_reviewer` 只出现一种写法，避免恢复时同时给出裸 `reviewer`。用 `codex-hooks.test.ts` 核对。只在实施期附评审路径，同轮启动时用 current 与 start 的 PRD 路径核实任务。Pi 注册与执行时都核对包内 reviewer 或仅引用该模板的偏好，允许收紧工具，拒绝替换正文、额外片段、批量与续跑。取消后通知和 wait 都提示重新派发。
+- `review` 只裁掉内置状态块中 ` On only: ` 起的行尾，保留项目规则和分档门槛，明确报告冲突。共享模式指引直接使用可调用的宿主角色名。Codex 的 `acp_reviewer` 只出现一种写法，避免恢复时同时给出裸 `reviewer`。用 `codex-hooks.test.ts` 核对。只在实施期附评审路径，同轮启动时用 current 与 start 的 PRD 路径核实任务。Pi 注册与执行时都核对包内 reviewer 或仅引用该模板的偏好，允许收紧工具，拒绝替换正文、额外片段、批量与续跑。review 模式的 Pi 工具定义要求提供 task，不公开 resumeFrom。执行入口仍须独立检查。取消后通知和 wait 都提示重新派发。正常完成的提示放在评审正文外，不代判结论。
 - Workflow 开启且 Delegate 为 `off` 或异常时使用 `workflow-solo.md`。仅明确关闭允许全档位自检，配置异常用 `review_pending` 保留评审门禁。保留审批、任务根、代码根和规范路由，跳过调度与派发摘要。非派发阶段仍用 `Code paths:` 显示自有任务的实际代码根，`Code root:` 重定向规则不变。Pi 两个入口共用 `nonllis_delegation` 段，Codex 还须核对项目外、首次初始化、恢复和压缩。用户自定义工作流及宿主原生能力不归开关管理。Workflow 独立关闭时，按 [Core 与 Workflow](./codex-cli.md#core-与-workflow) 复核旧会话、排队任务和实际派发目录。
 - 只创建临时目录无法隔离隐式读取进程环境的写入。偏好测试显式传入 `setDelegation("off", "all", packageRoot, { CODEX_HOME: tempCodex, PI_CODING_AGENT_DIR: tempPi })`，子进程同时隔离 HOME。测试前检查所有写入路径。
 

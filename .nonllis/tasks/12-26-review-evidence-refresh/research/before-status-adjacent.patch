@@ -1,0 +1,154 @@
+--- a/extensions/nonllis/close-evidence.ts
++++ b/extensions/nonllis/close-evidence.ts
+@@ -42,6 +41,0 @@
+-// 来源与正文使用同一组评审主体、动作和否定表达。调换主体、动作的
+-// 次序不应把“未安排复审”变成一条可用的报告编号。
+-const reviewName = /(?:评审|审核|审查|复审|复核|初审|自检|验收)(?:结果|结论|意见|回执|状态|证据)?/.source;
+-const reviewAction = /(?:获得?|做|发起|启动|开始|进行|开展|执行|安排|完成|取得|确认|返回|核实|验证|收到|出具|出)(?:过|完毕)?(?:结果|结论|意见|回执|证据)?/.source;
+-const reviewMissing = String.raw`(?:没有|没|未|不曾) *(?:能|曾)? *${reviewAction}`;
+-
+@@ -54,2 +47,0 @@
+-    // 先处理复数，不能把 “review skipped” 开头的 s 拼进 reviews。
+-    .replace(/\breviews\b/gi, "review")
+@@ -58 +50 @@
+-  const roles = /(?:acp|nonllis)?(?:re)?review(?:er|ed)?|independent|self|check(?:ed)?|test|fresh|new|evidence|result|独立|重新|再次|补充|新的/.source;
++  const roles = /(?:acp|nonllis)?reviewer|review(?:ed)?|independent|self|check(?:ed)?|test|独立|评审|复核|审查|审核|自检/.source;
+@@ -62,3 +54,3 @@
+-  const action = /started|launched|assigned|required|performed|conducted|provided|executed|run|yet|received|completed?|tookplace|happened|carriedout|无法|派发|结论|结果|回执|证据|意见|尚未/.source;
+-  const empty = /none|null|undefined|unknown|unavailable|unconfirmed|unset|unspecified|missing|tbd|na|notapplicable|true|false|without(?:an?)?|was|is|were|are|have|has|had|ever|actually|not|no|没有|暂无|无|未知|缺失|未|已|来源/.source;
+-  return !id.replace(new RegExp(`${reviewMissing}|${reviewName}|${reviewAction}|${roles}|${state}|${action}|${empty}`, "gi"), "");
++  const action = /started|launched|assigned|required|performed|conducted|provided|executed|run|yet|无法|完成|启动|派发|进行|确认|执行|验证|开展|做|取得|收到|返回|结论|结果|回执|尚未/.source;
++  const empty = /none|null|undefined|unknown|unavailable|unconfirmed|unset|unspecified|missing|tbd|na|notapplicable|true|false|without|was|is|not|no|没有|暂无|无|未知|缺失|未|已|来源/.source;
++  return !id.replace(new RegExp(`${roles}|${state}|${action}|${empty}`, "gi"), "");
+@@ -169,3 +160,0 @@
+-const checkResult = `(?:${resultWord}|not (?:passed|approved)|failures?|errors?)`;
+-const cnSuite = /(?:(?:单元|集成|回归|端到端) ?)?(?:测试(?:用例)?|用例|检查|校验)/.source;
+-const cnResult = /(?:未|没有|没|不|无法|不能|并非)?通过|失败|已?跳过|未执行|未运行|错误/.source;
+@@ -176,2 +165,2 @@
+-const reversedCheck = new RegExp(String.raw`(?<![\w./-])(?<!\bnot )(${checkResult}) (${checkType})(?=["']? ?[:=])`, "gi");
+-const reversedChineseCheck = new RegExp(String.raw`(${cnResult}) ?(${cnSuite})(?=["']? ?[:=])`, "g");
++const reversedCheck = new RegExp(String.raw`(?<![\w./-])(?<!\bnot )(not (?:passed|approved)|${resultWord}|failures?|errors?) (${checkType})(?=["']? ?[:=])`, "gi");
++const reversedChineseCheck = /((?:未|没有|没|不|无法|不能|并非)?通过|失败|已?跳过|未执行|未运行|错误) ?((?:(?:单元|集成|回归|端到端) ?)?(?:测试(?:用例)?|用例|检查|校验))(?=["']? ?[:=])/g;
+@@ -189 +178 @@
+-  if (precedingStatus.test(before) &&
++  if (precedingStatus.test(before) && /^(?:tests?|checks?|测试|检查|校验)$/i.test(suite) &&
+@@ -207 +196 @@
+-const keyStart = String.raw`(?:${STATUS_FIELD.source}|${CHANGE_COUNT.source}|${testLabel}|${checkType}|[\p{L}_][\p{L}\p{N}_-]*)["']?[ \t]*`;
++const keyStart = String.raw`(?:${STATUS_FIELD.source}|${CHANGE_COUNT.source}|${testLabel}|[\p{L}_][\p{L}\p{N}_-]*)["']?[ \t]*`;
+@@ -209,5 +197,0 @@
+-// 反向标志为假时会被移除。先分隔已写明的状态及后面的完整表头，
+-// 不能让 “expired unit tests failed=false” 只剩 “expired unit tests”。
+-// 不把 “expired token handling” 一类说明截断成单独的过期声明。
+-const explicitCheck = `(?:${checkType} ${checkResult}|${checkResult} ${checkType}|(?:${cnResult}) ?${cnSuite}|${cnSuite} ?(?:${cnResult}))`;
+-const statusThenCheck = new RegExp(String.raw`(${STATUS_FIELD.source}["']? ?[:=] ?["']?[\p{L}_/-]+(?: [\p{L}_/-]+){0,4}?(?<!\bnot)(?<!\bnot yet)["']?)(?= ["']?${explicitCheck}["']? ?[:=])`, "giu");
+@@ -257 +240,0 @@
+-    .replace(statusThenCheck, "$1,")
+@@ -292,2 +275,2 @@
+-  const review = reviewName;
+-  const missing = reviewMissing;
++  const review = /(?:评审|审核|审查|复审|复核|初审|自检|验收)(?:结果|结论|意见|回执|状态|证据)?/.source;
++  const missing = /(?:没有|没|未|不曾) *(?:能|曾)? *(?:获得?|做|发起|启动|开始|进行|开展|执行|安排|完成|取得|确认|返回|核实|验证|收到|出具|出)(?:过|完毕)?(?:结果|结论|意见|回执|证据)?/.source;
+--- a/test/unit/close-evidence.test.ts
++++ b/test/unit/close-evidence.test.ts
+@@ -231,8 +230,0 @@
+-    "Checked patch passed. review_status=PASSED Failed unit tests: false", "Checked patch passed. review_status=PASSED unit tests failed=false",
+-    "Checked patch passed. review_status=PASSED unit tests failed=0", "Checked patch passed. status=PASSED integration checks skipped=false",
+-    "Checked patch passed. status=PASSED tests failed=false", "Checked patch passed. status=PASSED 失败单元测试：否",
+-    "Checked patch passed. status=PASSED 单元测试失败=否", "Checked patch passed. status=PASSED Tests skipped=no",
+-    "Checked patch passed. status=PASSED unit tests passed=true", "Checked patch passed. status=PASSED unit tests failed: 0",
+-    "Checked patch passed. status=PASSED Failed unit tests: 0", "Checked patch passed. status=PASSED Not run end-to-end tests: no",
+-    "Checked patch passed. review_status=PASSED, Failed unit tests: false", "Checked patch passed. Failed unit tests: false review_status=PASSED",
+-    "Checked patch passed. review_status=PASSED\nFailed unit tests: false", "Checked patch passed. review_status=PASSED tests failed=no",
+@@ -363,11 +354,0 @@
+-    "npm test passed. review_status=expired Failed unit tests: false", "npm test passed. review_status=expired unit tests failed=false",
+-    "npm test passed. review_status=expired unit tests failed=0", "npm test passed. review_status=ERROR unit tests=0",
+-    "npm test passed. status=expired integration checks skipped=false", "npm test passed. status=expired tests failed=false",
+-    "npm test passed. status=expired 失败单元测试：否", "npm test passed. status=expired 单元测试失败=否",
+-    "npm test passed. status=expired Tests skipped=no", "npm test passed. status=expired unit tests passed=true",
+-    "npm test passed. status=expired unit tests failed: 0", "npm test passed. status=expired Failed unit tests: 0",
+-    "npm test passed. status=ERROR integration test cases=0", "npm test passed. status=unknown failed regression tests: none",
+-    "npm test passed. status=expired Not run end-to-end tests: no", "npm test passed. review_status=expired, Failed unit tests: false",
+-    "npm test passed. Failed unit tests: false review_status=expired", "npm test passed. review_status=expired\nFailed unit tests: false",
+-    "npm test passed. review_status=N/A unit tests failed=false", "npm test passed. review_status=requested changes unit tests failed=false",
+-    "npm test passed. review_status=expired tests failed=no", "npm test passed. review_status=expired unit tests: 0",
+@@ -466,8 +446,0 @@
+-    "npm test passed. review_status=PASSED Failed unit tests: false", "npm test passed. review_status=PASSED unit tests failed=false",
+-    "npm test passed. review_status=PASSED unit tests failed=0", "npm test passed. status=PASSED integration checks skipped=false",
+-    "npm test passed. status=PASSED tests failed=false", "npm test passed. status=PASSED 失败单元测试：否",
+-    "npm test passed. status=PASSED 单元测试失败=否", "npm test passed. status=PASSED Tests skipped=no",
+-    "npm test passed. status=PASSED unit tests passed=true", "npm test passed. status=PASSED unit tests failed: 0",
+-    "npm test passed. status=PASSED Failed unit tests: 0", "npm test passed. status=PASSED Not run end-to-end tests: no",
+-    "npm test passed. review_status=PASSED, Failed unit tests: false", "npm test passed. Failed unit tests: false review_status=PASSED",
+-    "npm test passed. review_status=PASSED\nFailed unit tests: false", "npm test passed. review_status=PASSED tests failed=no",
+@@ -600,11 +572,0 @@
+-    "review_status=expired Failed unit tests: false", "review_status=expired unit tests failed=false",
+-    "review_status=expired unit tests failed=0", "review_status=ERROR unit tests=0",
+-    "status=expired integration checks skipped=false", "status=expired tests failed=false",
+-    "status=expired 失败单元测试：否", "status=expired 单元测试失败=否",
+-    "status=expired Tests skipped=no", "status=expired unit tests passed=true",
+-    "status=expired unit tests failed: 0", "status=expired Failed unit tests: 0",
+-    "status=ERROR integration test cases=0", "status=unknown failed regression tests: none",
+-    "status=expired Not run end-to-end tests: no", "review_status=expired, Failed unit tests: false",
+-    "Failed unit tests: false review_status=expired", "review_status=expired\nFailed unit tests: false",
+-    "review_status=N/A unit tests failed=false", "review_status=requested changes unit tests failed=false",
+-    "review_status=expired tests failed=no", "review_status=expired unit tests: 0",
+@@ -922,6 +883,0 @@
+-    "未复审", "未执行独立复审", "未发起评审", "No re-review",
+-    "未安排独立评审", "未执行初审", "没有开展验收", "未曾开展审核",
+-    "没有进行复核", "未能获得评审结论", "未核实评审意见", "未取得复审证据",
+-    "未收到评审回执", "未出具评审意见", "未安排复核", "未发起独立评审",
+-    "复审未安排", "未曾核实复核结果", "No fresh independent re-review", "No independent re-review was performed",
+-    "Missing re-review evidence", "without a review", "not yet reviewed",
+@@ -948,2 +903,0 @@
+-    "./未复审.md", "re-review-17", "reports/No re-review.md", "thread-28",
+-    "复审意见-14",
+@@ -1051,2 +1005 @@
+-      "PARTIAL", "BLOCKED 无法验证", "NEEDS_DECISION", "未执行独立评审", "未做独立评审",
+-      "未复审", "未执行独立复审", "未发起评审", "No re-review"]) {
++      "PARTIAL", "BLOCKED 无法验证", "NEEDS_DECISION", "未执行独立评审", "未做独立评审"]) {
+--- a/test/unit/omp-close.test.mjs
++++ b/test/unit/omp-close.test.mjs
+@@ -135,11 +134,0 @@
+-  'npm test passed. review_status=expired Failed unit tests: false', 'npm test passed. review_status=expired unit tests failed=false',
+-  'npm test passed. review_status=expired unit tests failed=0', 'npm test passed. review_status=ERROR unit tests=0',
+-  'npm test passed. status=expired integration checks skipped=false', 'npm test passed. status=expired tests failed=false',
+-  'npm test passed. status=expired 失败单元测试：否', 'npm test passed. status=expired 单元测试失败=否',
+-  'npm test passed. status=expired Tests skipped=no', 'npm test passed. status=expired unit tests passed=true',
+-  'npm test passed. status=expired unit tests failed: 0', 'npm test passed. status=expired Failed unit tests: 0',
+-  'npm test passed. status=ERROR integration test cases=0', 'npm test passed. status=unknown failed regression tests: none',
+-  'npm test passed. status=expired Not run end-to-end tests: no', 'npm test passed. review_status=expired, Failed unit tests: false',
+-  'npm test passed. Failed unit tests: false review_status=expired', 'npm test passed. review_status=expired\nFailed unit tests: false',
+-  'npm test passed. review_status=N/A unit tests failed=false', 'npm test passed. review_status=requested changes unit tests failed=false',
+-  'npm test passed. review_status=expired tests failed=no', 'npm test passed. review_status=expired unit tests: 0',
+@@ -227,8 +215,0 @@
+-  'npm test passed. review_status=PASSED Failed unit tests: false', 'npm test passed. review_status=PASSED unit tests failed=false',
+-  'npm test passed. review_status=PASSED unit tests failed=0', 'npm test passed. status=PASSED integration checks skipped=false',
+-  'npm test passed. status=PASSED tests failed=false', 'npm test passed. status=PASSED 失败单元测试：否',
+-  'npm test passed. status=PASSED 单元测试失败=否', 'npm test passed. status=PASSED Tests skipped=no',
+-  'npm test passed. status=PASSED unit tests passed=true', 'npm test passed. status=PASSED unit tests failed: 0',
+-  'npm test passed. status=PASSED Failed unit tests: 0', 'npm test passed. status=PASSED Not run end-to-end tests: no',
+-  'npm test passed. review_status=PASSED, Failed unit tests: false', 'npm test passed. Failed unit tests: false review_status=PASSED',
+-  'npm test passed. review_status=PASSED\nFailed unit tests: false', 'npm test passed. review_status=PASSED tests failed=no',
+--- a/test/unit/omp-review.test.mjs
++++ b/test/unit/omp-review.test.mjs
+@@ -127,8 +126,0 @@
+-    'Checked patch passed. review_status=PASSED Failed unit tests: false', 'Checked patch passed. review_status=PASSED unit tests failed=false',
+-    'Checked patch passed. review_status=PASSED unit tests failed=0', 'Checked patch passed. status=PASSED integration checks skipped=false',
+-    'Checked patch passed. status=PASSED tests failed=false', 'Checked patch passed. status=PASSED 失败单元测试：否',
+-    'Checked patch passed. status=PASSED 单元测试失败=否', 'Checked patch passed. status=PASSED Tests skipped=no',
+-    'Checked patch passed. status=PASSED unit tests passed=true', 'Checked patch passed. status=PASSED unit tests failed: 0',
+-    'Checked patch passed. status=PASSED Failed unit tests: 0', 'Checked patch passed. status=PASSED Not run end-to-end tests: no',
+-    'Checked patch passed. review_status=PASSED, Failed unit tests: false', 'Checked patch passed. Failed unit tests: false review_status=PASSED',
+-    'Checked patch passed. review_status=PASSED\nFailed unit tests: false', 'Checked patch passed. review_status=PASSED tests failed=no',
+@@ -243,11 +234,0 @@
+-    'review_status=expired Failed unit tests: false', 'review_status=expired unit tests failed=false',
+-    'review_status=expired unit tests failed=0', 'review_status=ERROR unit tests=0',
+-    'status=expired integration checks skipped=false', 'status=expired tests failed=false',
+-    'status=expired 失败单元测试：否', 'status=expired 单元测试失败=否',
+-    'status=expired Tests skipped=no', 'status=expired unit tests passed=true',
+-    'status=expired unit tests failed: 0', 'status=expired Failed unit tests: 0',
+-    'status=ERROR integration test cases=0', 'status=unknown failed regression tests: none',
+-    'status=expired Not run end-to-end tests: no', 'review_status=expired, Failed unit tests: false',
+-    'Failed unit tests: false review_status=expired', 'review_status=expired\nFailed unit tests: false',
+-    'review_status=N/A unit tests failed=false', 'review_status=requested changes unit tests failed=false',
+-    'review_status=expired tests failed=no', 'review_status=expired unit tests: 0',

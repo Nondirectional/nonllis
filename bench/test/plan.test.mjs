@@ -70,9 +70,9 @@ test('only a validated job may reach preparation and checkpointing', async () =>
   assert.equal(saved, false);
 });
 
-test('the routed model, host versions, and price order survive the programmatic plan', () => {
+test('the self-hosted model, host versions, and price order survive the programmatic plan', () => {
   const { config } = options(['--live']);
-  const model = 'group/light-models';
+  const model = 'immvira-ai/qwen4-35b-a3b';
   assert.equal(config.effort, 'high');
   assert.equal(config.model, model);
   assert.throws(() => plan(pilot, { ...config, model: 'direct' }));
@@ -145,7 +145,7 @@ test('dry run is side-effect free and uses the same validated suite as actual ex
     assert.deepEqual(readdirSync(temp), []);
     assert.equal(view.attempts, 18);
     assert.equal(view.maxRequests, 1440);
-    assert.equal(view.model, 'group/light-models');
+    assert.equal(view.model, 'immvira-ai/qwen4-35b-a3b');
     assert.equal(view.effort, 'high');
     assert.equal(view.blocks.length, 3);
     assert.equal(view.actualUsd, null);
@@ -184,4 +184,13 @@ test('batch cap only limits new work, parallelism is pinned and retry is explici
     assert.throws(() => options([...args, ...flags]));
   await assert.rejects(runSuite({ ...options(args), batch: -2 }));
   await assert.rejects(runSuite({ ...options(args), retryErrors: 'true' }));
+});
+
+test('the old routing group cannot run or resume through execution APIs', async () => {
+  const opts = options(['--live', '--pilot', '--dry-run']);
+  const config = { ...opts.config, model: 'group/light-models' };
+  assert.throws(() => plan(pilot, config), /route/);
+  await assert.rejects(runSuite({ ...opts, config }), /route/);
+  const [job] = plan(pilot, opts.config);
+  await assert.rejects(attempt({ ...job, ...config, endpoint: 'http://127.0.0.1:1' }), /route/);
 });

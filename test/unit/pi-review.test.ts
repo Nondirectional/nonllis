@@ -38,7 +38,12 @@ afterEach(() => {
 });
 
 interface Registered {
-  tools: Map<string, { description?: string; promptGuidelines?: string[]; execute: (...args: unknown[]) => Promise<{ content: { text: string }[]; details?: unknown }> }>;
+  tools: Map<string, {
+    parameters?: { properties: Record<string, unknown>; required?: string[]; additionalProperties?: boolean };
+    description?: string;
+    promptGuidelines?: string[];
+    execute: (...args: unknown[]) => Promise<{ content: { text: string }[]; details?: unknown }>;
+  }>;
   hooks: Map<string, (...args: unknown[]) => unknown>;
   commands: string[];
 }
@@ -82,6 +87,17 @@ it("review 模式仅暴露内置只读 reviewer 并注入 modeNotice，模型管
   expect(note).not.toContain("追踪调用链交给 researcher");
   expect(note).toContain("缺失或证据失效阻止提交与收尾");
   expect(note).toContain("Pi 派发与通知（仅主会话适用）");
+});
+
+it("仅 review 收窄为必填任务的全新评审，on 保留同角色续跑", () => {
+  const review = load().tools.get("acp_delegate")!.parameters!;
+  expect(review.required).toContain("task");
+  expect(review.properties).not.toHaveProperty("resumeFrom");
+  expect(review.additionalProperties).toBe(false);
+  rmSync(reviewMarkerPath(piDir));
+  const on = load().tools.get("acp_delegate")!.parameters!;
+  expect(on.required).not.toContain("task");
+  expect(on.properties).toHaveProperty("resumeFrom");
 });
 
 it("builtinPreference 的用户模型偏好保留可信来源，其他角色与自定义同名均被拒绝", async () => {

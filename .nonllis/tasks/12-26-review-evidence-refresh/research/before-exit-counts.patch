@@ -1,0 +1,76 @@
+--- a/extensions/nonllis/close-evidence.ts
++++ b/extensions/nonllis/close-evidence.ts
+@@ -156,4 +155,0 @@
+-// 数量可以出现在四种表头的任一侧。识别状态、范围和数量时不能各列一份同义词。
+-const CHANGE_COUNT = /\b(?:(?:further|additional|more) )?(?:changes? (?:required|requested)|(?:required|requested) changes?)\b/i;
+-const ZERO_CHANGES = new RegExp(String.raw`\b(?:no|zero|0) ${CHANGE_COUNT.source}|${CHANGE_COUNT.source}\s*[:=]\s*(?:none|zero|0)\b`, "gi");
+-
+@@ -186 +182 @@
+-  const numbered = new RegExp("^" + CHANGE_COUNT.source + /: (?:\d|none\b|zero\b)/.source, "i");
++  const numbered = /^(?:(?:requested|required) changes?|changes? requested): (?:\d|none\b|zero\b)/i;
+@@ -314 +310 @@
+-    .replace(ZERO_CHANGES, "")
++    .replace(/\b(?:(?:no|zero|0) (?:(?:further|additional|more) )?changes? requested|(?:(?:requested|required) changes?|changes? requested)\s*[:=]\s*(?:none|zero|0))\b/gi, "")
+@@ -328 +324 @@
+-    .replace(/(["'])([^"']+)\1 *: *["']?(?=\d|none\b|zero\b)/gi, "$2: ")
++    .replace(/(["'])([^"']+)\1 *: *["']?(?=\d)/g, "$2: ")
+@@ -339,5 +335,5 @@
+-    // “2 requested changes were verified” 明确说明已处理。仅忽略本项，
+-    // 不能让否定、历史修复或前一个零消去下一项未决要求。
+-    .replace(new RegExp(CHANGE_COUNT.source + / (?:have been|has been|were|are|was|is) (?:addressed|verified|resolved)\b/.source, "gi"), ", ")
+-    .replace(new RegExp(String.raw`\b(?:no|zero) (?=${CHANGE_COUNT.source})`, "gi"), ", 0 ")
+-    .replace(new RegExp(String.raw`(${CHANGE_COUNT.source}) ?[:=] ?(?:none|zero)\b`, "gi"), "$1: 0")
++    // “Changes requested: 0” 和 “0 changes requested” 复用同一个数量校验，
++    // 不能删掉相邻的非零修改要求，也不能从其他字段借用零。
++    .replace(/\b(?:requested|required) (changes?)(?= ?[:=] ?(?:\d|none\b|zero\b))/gi, "$1 requested")
++    .replace(/\b(?:no|zero) (?=(?:(?:further|additional|more) )?changes? requested\b)/gi, ", 0 ")
++    .replace(/\b(changes? requested) ?[:=] ?(?:none|zero)\b/gi, "$1: 0")
+@@ -367 +363 @@
+-    CHANGE_COUNT,
++    /\b(?:(?:further|additional|more) )?changes? requested\b/,
+@@ -403 +399 @@
+-  if (/\bchanges? (?:requested|required)\b/i.test(rest)) return undefined;
++  if (/\bchanges? requested\b/i.test(rest)) return undefined;
+@@ -412,4 +407,0 @@
+-    // 退出码独立核对。移除零值并留下边界，否则 “exit code 0 OK”
+-    // 会被当作零项通过，或者前一条通过声明会盖住非零退出码。
+-    .replace(/(?:(?<![\w./-])(?:exit(?:[ _-]?(?:code|status))?|return[ _-]?code|rc)\b|退出(?:码|状态码?))["']?[ \t]*[:=]?[ \t]*["']?([+-]?\d+)/gi,
+-      (_field, code: string) => /[1-9]/.test(code) ? ", failed," : ",")
+@@ -418 +410,2 @@
+-  if (!PASS.test(normalized) || unresolvedStatus(normalized, false) || /(?:\bpass(?:ed)?\b|通过)\s*[:=]\s*0+(?!\d)/i.test(normalized)) return false;
++  if (!PASS.test(normalized) || unresolvedStatus(normalized, false) || /(?:\bpass(?:ed)?\b|通过)\s*[:=]\s*0+(?!\d)/i.test(normalized) ||
++      /(?:exit(?: code)?|退出码)\s*[:=：]?\s*-?[1-9]\d*/i.test(normalized)) return false;
+--- a/test/unit/close-evidence.test.ts
++++ b/test/unit/close-evidence.test.ts
+@@ -117 +116,0 @@
+-    "Review passed. Changes required: 0",
+@@ -159,2 +157,0 @@
+-    "Reviewed patch passed. Changes required: 0.", "Reviewed patch passed. No changes required.",
+-    "Reviewed patch passed. 2 requested changes were verified.",
+@@ -196,2 +192,0 @@
+-    "npm test exit 1 OK", "npm test exit 0, 0 checks OK", "npm test exit code 0, 1 test skipped, OK",
+-    "npm test 退出码 1 OK", "npm test exit code 0, exit code 01 approved", "npm test exit code 0",
+@@ -228,2 +222,0 @@
+-    "npm test exit code 0 OK", "npm test 退出码 0 OK", "npm test exit 0 PASSED", "npm test 退出码 0 通过",
+-    "npm test 10 tests passed, exit status: 0 OK", "npm test {\"exitCode\":0,\"ok\":true}",
+@@ -284,2 +276,0 @@
+-    "2 changes required.", "2 required changes.", "1 requested change.", "Changes required: 1",
+-    "Changes required: 0, 1 change requested", "No changes required: 1",
+--- a/test/unit/omp-close.test.mjs
++++ b/test/unit/omp-close.test.mjs
+@@ -46,2 +45,0 @@
+-  'npm test exit 1 OK', 'npm test exit 0, 0 checks OK', 'npm test exit code 0, 1 test skipped, OK',
+-  'npm test 退出码 1 OK', 'npm test exit code 0, exit code 01 approved', 'npm test exit code 0',
+@@ -67,2 +64,0 @@
+-  'npm test exit code 0 OK', 'npm test 退出码 0 OK', 'npm test exit 0 PASSED', 'npm test 退出码 0 通过',
+-  'npm test 10 tests passed, exit status: 0 OK', 'npm test {"exitCode":0,"ok":true}',
+--- a/test/unit/omp-review.test.mjs
++++ b/test/unit/omp-review.test.mjs
+@@ -37 +36,0 @@
+-    'Review passed. Changes required: 0',
+@@ -55,2 +53,0 @@
+-    'Reviewed patch passed. Changes required: 0.', 'Reviewed patch passed. No changes required.',
+-    'Reviewed patch passed. 2 requested changes were verified.',
+@@ -93,2 +89,0 @@
+-    '2 changes required.', '2 required changes.', '1 requested change.', 'Changes required: 1',
+-    'Changes required: 0, 1 change requested', 'No changes required: 1',

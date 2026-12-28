@@ -330,10 +330,11 @@ for (const host of ['pi', 'codex']) for (const ending of ['truncated', 'invalid-
     await once(server, 'listening');
     const b = box(), snapshots = [];
     const job = { host, limit: 1, kind: 'live', w: false, d: false, prices: { version: 'v', input: 2, output: 8 },
-      model: 'group/light-models', effort: 'high', endpoint: 'http://127.0.0.1:' + server.address().port };
-    const p = await provider(b.socket, job, AbortSignal.timeout(5000));
-    p.progress = () => snapshots.push({ usage: jobUsage(job, p.events), requests: requestSizes(p.events) });
+      model: 'immvira-ai/qwen4-35b-a3b', effort: 'high', endpoint: 'http://127.0.0.1:' + server.address().port };
+    let p;
     try {
+      p = await provider(b.socket, job, AbortSignal.timeout(5000));
+      p.progress = () => snapshots.push({ usage: jobUsage(job, p.events), requests: requestSizes(p.events) });
       const code = await new Promise((resolve, reject) => {
         const req = request({ socketPath: b.socket, path, method: 'POST' }, res => {
           res.resume();
@@ -354,10 +355,20 @@ for (const host of ['pi', 'codex']) for (const ending of ['truncated', 'invalid-
       assert.equal(last.requests[0].backend, 'qwen4-35b-a3b');
       assert(!JSON.stringify(snapshots).includes('SECRET_PACKET'));
     } finally {
-      p.close();
+      p?.close();
       b.dispose();
       server.closeAllConnections();
       server.close();
     }
   });
 }
+
+test('provider rejects a retired route before binding the socket', async () => {
+  const b = box();
+  try {
+    const job = { kind: 'live', model: 'group/light-models', effort: 'high', endpoint: 'http://127.0.0.1:1' };
+    await assert.rejects(provider(b.socket, job, AbortSignal.timeout(500)).then(p => p.close()), /Invalid live route/);
+  } finally {
+    b.dispose();
+  }
+});

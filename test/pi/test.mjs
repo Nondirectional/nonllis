@@ -89,6 +89,9 @@ function mockProvider(requests) {
         actions[0] = ["read", { path: join(base, link) }];
       }
     }
+    if (model === "review-resume" && count === 0) {
+      actions[0] = ["acp_delegate", { agent: "reviewer", task: "review", resumeFrom: "old", model: "local/ok" }];
+    }
     if (model === "status-reader" && count === 0) actions[0] = ["nonllis_task", { action: "status" }];
     if (model === "solo" && count === 2 && soloClose) actions[count] = ["nonllis_task", soloClose];
     if (model === "independent" && last.role === "user" && count === 2 && independentClose) {
@@ -136,7 +139,7 @@ async function smoke(jiti) {
   const provider = {
     baseUrl: "http://127.0.0.1:" + server.address().port + "/v1",
     api: "openai-completions", apiKey: "offline",
-    models: ["lines", "plan-reader", "status-reader", "solo-init", "solo", "independent", "ok", "cli-global", "denied", "retry", "pause", "parent", "review-parent", "rpc-abort", "rpc-success", "length"].map(id => ({ id, reasoning: id === "cli-global" })),
+    models: ["lines", "plan-reader", "status-reader", "solo-init", "solo", "independent", "ok", "cli-global", "denied", "retry", "pause", "parent", "review-parent", "review-resume", "rpc-abort", "rpc-success", "length"].map(id => ({ id, reasoning: id === "cli-global" })),
   };
   writeFileSync(join(cwd, "marker.txt"), "RESUME_MARKER");
   writeFileSync(join(agentDir, "models.json"), JSON.stringify({ providers: { local: provider } }));
@@ -567,6 +570,8 @@ async function smoke(jiti) {
       assert(toolNames.includes("subagent_models"));
       assert(toolNames.includes("nonllis_init"));
       const tool = requests[first].tools.find(t => t.function.name === "acp_delegate");
+      assert(tool.function.parameters.required.includes("task"));
+      assert(!Object.hasOwn(tool.function.parameters.properties, "resumeFrom"));
       assert.match(tool.function.description, /仅用于达到独立评审条件时派发内置只读 reviewer/);
       assert.doesNotMatch(tool.function.description, /worker|researcher|planner|oracle/);
       const text = JSON.stringify(requests[first].messages);
@@ -586,6 +591,17 @@ async function smoke(jiti) {
     assert(!requests.slice(refusedStart).some(r => r.model === "ok"));
     assert.match(JSON.stringify(requests.at(-1).messages), /review 模式仅允许内置只读 reviewer/);
 
+    // 检查真实工具验证链，防止宿主静默丢弃不允许的参数后启动子会话。
+    const resumeStart = requests.length;
+    const deniedResume = promisify(execFile)(process.execPath, [
+      cli, ...args, "--mode", "json", "-p", "--no-session", "--model", "local/review-resume", "禁止续跑",
+    ], { cwd, timeout: 15000 });
+    deniedResume.child.stdin.end();
+    await deniedResume;
+    assert.equal(requests.length, resumeStart + 2);
+    assert(!requests.slice(resumeStart).some(r => r.model === "ok"));
+    assert.match(JSON.stringify(requests.at(-1).messages), /resumeFrom|禁止续跑/);
+
     const reviewStart = requests.length;
     const allowedReview = promisify(execFile)(process.execPath, [
       cli, ...args, "--mode", "json", "-p", "--no-session", "--model", "local/review-parent", "delegate reviewer",
@@ -596,6 +612,8 @@ async function smoke(jiti) {
     const reviewChild = requests.slice(reviewStart).find(r => r.model === "ok");
     assert(!names(reviewChild).some(n => /^(acp_delegate|nonllis_|subagent_models)/.test(n)));
     assert.match(JSON.stringify(requests.at(-1).messages), /本地成功|acp_delegate completed|独立 review/);
+    assert.match(JSON.stringify(requests.at(-1).messages), /完成通知不代表评审通过/);
+    assert.doesNotMatch(JSON.stringify(reviewChild.messages), /完成通知不代表评审通过/);
     console.log("Pi review 模式仅暴露并调度可信只读 reviewer，拒绝其他角色");
   } finally {
     hooks.get("session_shutdown")?.();

@@ -1,0 +1,29 @@
+--- a/extensions/nonllis/close-evidence.ts
++++ b/extensions/nonllis/close-evidence.ts
+@@ -218 +218 @@
+-  // 先消费零跳过的完整统计。后置零值要在同一字段末尾，不能借用下一项的 0。
++  // 先消费“零项跳过”，避免把这种完整的统计报告当作有测试未运行。
+@@ -220,2 +220 @@
+-    .replace(/\b(?:zero|no|0)\s+(?:tests?|checks?)\s+(?:(?:was|were)\s+)?(?:not run|skipped|failed)\b/gi, " ")
+-    .replace(/\b(?:tests?|checks?)\s+(?:not run|skipped)\s*[:=]\s*0(?=\s*(?:$|[.,;!?。]))/gi, " ")
++    .replace(/\b(?:zero|no|0)\s+(?:tests?|checks?)\s+(?:were\s+)?(?:not run|skipped|failed)\b/gi, " ")
+@@ -223 +221,0 @@
+-    .replace(/(?:校验|测试|检查)(?:未执行|未运行|已跳过)\s*[:=]?\s*0\s*[项个]?(?=\s*(?:$|[.,;!?。、]))/g, " ")
+@@ -227,4 +225,2 @@
+-  if (/\b(?:0|no|zero)\s+(?:tests?|checks?)\s+(?:(?:was|were)\s+)?(?:passed|run)\b/i.test(normalized) ||
+-      /\b(?:tests?|checks?)\s+(?:(?:was|were)\s+)?(?:not run|skipped)\b/i.test(normalized) ||
+-      /(?<!\d)0\s*[项个]?\s*(?:校验|测试|检查)通过(?=$|[.,!?;:。、\s])/.test(normalized) ||
+-      /(?:(?:校验|测试|检查)(?:未执行|未运行|已跳过)|(?:未执行|未运行|已跳过)(?:集成|单元|回归)?(?:测试|校验|检查))(?=$|[.,!?;:。、=\d\s])/.test(normalized)) return false;
++  if (/\b(?:(?:0|no|zero)\s+(?:tests?|checks?)\s+passed|(?:tests?|checks?)\s+(?:were\s+)?(?:not run|skipped))\b/i.test(normalized) ||
++      /(?:(?:校验|测试|检查)(?:未执行|未运行|已跳过)|(?:未执行|未运行|已跳过)(?:集成|单元|回归)?(?:测试|校验|检查))(?=$|[，,。.!！?？;；:、\s])/.test(normalized)) return false;
+--- a/test/unit/close-evidence.test.ts
++++ b/test/unit/close-evidence.test.ts
+@@ -147,3 +146,0 @@
+-    "lint passed, tests skipped: 0", "lint passed, checks not run = 0",
+-    "pytest: 21 tests passed, tests skipped: 0, 0 tests failed",
+-    "测试通过，检查未执行 0 项", "测试通过，测试已跳过：0 个", "测试通过，检查未运行0项",
+@@ -157,4 +153,0 @@
+-    "lint passed, 1 test was not run", "build passed, 0 tests were run", "lint passed, tests skipped: 10",
+-    "npm test 通过，0 项测试通过", "测试通过，检查未运行10项", "测试通过，检查未执行 10 项",
+-    "npm test passed, tests skipped: 0, 1 check was skipped", "lint passed, tests not run, 0 tests failed",
+-    "测试通过，检查未执行 0 项，1 个测试已跳过", "检查通过，测试未运行，0 项失败",

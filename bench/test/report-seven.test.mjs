@@ -167,7 +167,7 @@ test('billing includes every attempt, efficiency includes failures and timeouts,
   assert.equal(partial.usage.known.actualUsd, null);
   assert.equal(partial.usage.missing.actualUsd, 2);
   p.usage.actualUsd = 0;
-  assert.equal(statistics([p]).current.summary.usage.perSuccess.actualUsd, null);
+  assert.equal(statistics([{ ...p, model: 'group/light-models' }]).current.summary.usage.perSuccess.actualUsd, null);
   p.usage.total = 300;
   assert.equal(statistics([p]).current.summary.usage.perSuccess.total, null);
 });
@@ -554,9 +554,48 @@ test('a timeout cannot grant delivery and an audit or an exempt task cannot ente
   assert.throws(() => statistics([fix]), /eligibility/);
 });
 
-test('reported dollars require matching rates for each role and phase, and the route has no payment receipts', () => {
-  const a = set('a', 1, ['fix'], null).rows,
-    b = set('b', 1, ['fix'], null).rows;
+// 旧路由固定样本来自切换前的 plan，预期值不依赖当前报告的重建逻辑。
+function routedRows(version) {
+  return set(version, 1, ['fix'], null).rows.map(r => ({
+    ...r, model: 'group/light-models', configHash: 'fd6b4e45cefcbf15',
+    endpointHash: '5c4f4ad2a97383c627d6e5a6853e9054006d47f0ba27c3695ccc6028d416ffee',
+  }));
+}
+
+test('the retired route is readable, bound to its own settings and never paired with Qwen', () => {
+  const a = routedRows('a'), b = routedRows('b');
+  const now = set('c', 1, ['fix'], null).rows;
+  assert.equal(statistics(a, b).matches, 6);
+  assert.equal(statistics(now, a).matches, 0);
+  assert.equal(statistics(a, now).matches, 0);
+  assert.match(report(a), /group\/light-models/);
+  assert.match(report(now), /immvira-ai\/qwen4-35b-a3b/);
+  assert.equal(statistics(a, b.map(r => ({ ...r, timeout: 600000 }))).matches, 0);
+  assert.equal(statistics(a, b.map(r => ({ ...r, model: now[0].model }))).matches, 0);
+  assert.equal(statistics(now, a.map(r => ({ ...r, configHash: now[0].configHash }))).matches, 0);
+});
+
+test('only explicit zero charge from the self-hosted deployment survives every breakdown', () => {
+  const rows = set('a', 1, ['fix'], null).rows;
+  for (const r of rows) {
+    r.requests[0].backend = 'echo';
+    for (const u of [r.usage, r.usage.byRole.main, r.phases[0].usage]) u.actualUsd = 0;
+  }
+  const data = statistics(rows).current;
+  for (const u of [data.all, ...data.traffic.byRole, ...data.traffic.byPhase]) {
+    assert.equal(u.known.actualUsd, 0);
+    assert.equal(u.missing.actualUsd, 0);
+    assert.equal(u.known.estimatedUsd, null);
+  }
+  assert.equal(data.summary.usage.perSuccess.actualUsd, 0);
+  for (const value of [null, 0.1, '0', undefined]) {
+    rows[0].usage.actualUsd = value;
+    assert.equal(statistics(rows).current.summary.usage.perSuccess.actualUsd, null);
+  }
+});
+
+test('reported dollars require matching rates for each role and phase, and the retired route has no payment receipts', () => {
+  const a = routedRows('a'), b = routedRows('b');
   for (const r of a) Object.assign(r.usage, { estimatedUsd: 0.1, actualUsd: 0 });
   for (const r of b) r.usage.estimatedUsd = 0.9;
   const data = statistics(a, b);

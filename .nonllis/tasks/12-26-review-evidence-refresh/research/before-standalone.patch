@@ -1,0 +1,71 @@
+--- a/extensions/nonllis/close-evidence.ts
++++ b/extensions/nonllis/close-evidence.ts
+@@ -117 +117 @@
+-const flagValue = /("[^"\r\n\u2028\u2029]*"|'[^'\r\n\u2028\u2029]*'|\[[ \t]*\]|\{[ \t]*\}|-\d+|true\b|false\b|null\b|unknown\b|(?:yes|no|是|否)(?=[ \t]*(?:$|[,.;:!?。、}\]])))/;
++const flagValue = /(?:["']{2}|\[[ \t]*\]|\{[ \t]*\}|-\d+|["']?(true\b|false\b|null\b|unknown\b|(?:yes|no|是|否)(?=["']?[ \t]*(?:$|[,.;:!?。、}\]])))["']?)/;
+@@ -120,5 +120 @@
+-function flagResult(_field: string, key: string, raw: string): string {
+-  const value = raw.replace(/^["']|["']$/g, "").trim();
+-  // 引号内的数量仍由同一计数器核实。其他值只接受明确的真假，
+-  // 避免把 {"passed":"skipped"} 的键名或无意义的字符串当成成功。
+-  if (/^\d[\d ,.'’_٬]*(?:(?:[/⁄]|(?:out )?of) *\d[\d ,.'’_٬]*|%)?$/i.test(value)) return key + ": " + value;
++function flagResult(_field: string, key: string, value = ""): string {
+@@ -184,7 +179,0 @@
+-  // 独立结论、列表项和状态字段共用判定。带计数的跳过和未执行留给
+-  // remainingStatus 逐项核实，避免把“Skipped: 0”当作整项未执行。
+-  const unresolved = (state: string) => {
+-    if (/^(?:skipped|not run|已?跳过|未执行|未运行) *:? *\d/i.test(state)) return false;
+-    return cnState.test(state) || notReviewed.test(state) || enState.test(state) ||
+-      revisionCode.test(state) || (revision.test(state) && !numbered.test(state));
+-  };
+@@ -198 +187 @@
+-    if (isReview && (unresolved(text) || cnMissing.test(text) || enMissing.test(text) || noAction.test(text))) return true;
++    if (isReview && (cnMissing.test(text) || enMissing.test(text) || noAction.test(text))) return true;
+@@ -202 +191,3 @@
+-        if (unresolved(state) || (subject === field && (unfinishedMarker(state) || /^(?:none|n\/a|undefined|no|否)$/i.test(state)))) return true;
++        if (cnState.test(state) || notReviewed.test(state) || enState.test(state)) return true;
++        if (revisionCode.test(state) || (revision.test(state) && !numbered.test(state))) return true;
++        if (subject === field && unfinishedMarker(state)) return true;
+@@ -325,2 +315,0 @@
+-    // PASS 同时认 ok、approved 和 passed，计数也必须用同一个判据。
+-    .replace(/(?<![\w./-])(?:ok|approved)(?![\w/-]|\.\w)/gi, "passed")
+--- a/test/unit/close-evidence.test.ts
++++ b/test/unit/close-evidence.test.ts
+@@ -116 +115,0 @@
+-    "{\"approved\":0}", "Review status: OK",
+@@ -156,2 +154,0 @@
+-    "Checked the patch. {\"approved\":1}", "Checked the patch. {\"ok\":\"12/12\"}",
+-    "Reviewed patch passed.\n* Requested changes: 0", "Reviewed patch passed.\nRequested changes have been verified.",
+@@ -190,3 +186,0 @@
+-    "npm test {\"ok\":0}", "npm test {\"approved\":0}", "npm test passed. OK: 0", "npm test passed. {\"approved\":\"0\"}",
+-    "npm test passed. approved: 1/12", "npm test 0/12 checks OK",
+-    "npm test {\"approved\":\"skipped\"}", "npm test passed. {\"ok\":\"N/A\"}", "npm test passed. {\"passed\":\"not run\"}",
+@@ -221,2 +214,0 @@
+-    "npm test {\"ok\":1}", "npm test {\"approved\":12}", "npm test passed. {\"ok\":\"12/12\"}", "npm test 12/12 checks OK",
+-    "npm test {\"approved\":\"true\"}", "npm test {\"ok\":\"1,000\"}", "npm test {\"passed\":\"12 out of 12\"}",
+@@ -273,4 +264,0 @@
+-    "\nREQUEST_CHANGES - add coverage", "\nRequested changes: add coverage", "\n* Requested changes: add coverage",
+-    "\n- **REQUEST_CHANGES** - add coverage", "\nNEEDS_CHANGES", "\nCHANGES_REQUESTED",
+-    "{\"approved\":0}", "{\"ok\":0}", "OK: 0", "\nINCONCLUSIVE", "\nNOT_RUN",
+-    "{\"approved\":\"skipped\"}", "{\"reviewStatus\":\"N/A\"}", "{\"passed\":\"not run\"}",
+--- a/test/unit/omp-close.test.mjs
++++ b/test/unit/omp-close.test.mjs
+@@ -43,3 +42,0 @@
+-  'npm test {"ok":0}', 'npm test {"approved":0}', 'npm test passed. OK: 0', 'npm test passed. {"approved":"0"}',
+-  'npm test passed. approved: 1/12', 'npm test 0/12 checks OK',
+-  'npm test {"approved":"skipped"}', 'npm test passed. {"ok":"N/A"}', 'npm test passed. {"passed":"not run"}',
+@@ -63,2 +59,0 @@
+-  'npm test {"ok":1}', 'npm test {"approved":12}', 'npm test passed. {"ok":"12/12"}', 'npm test 12/12 checks OK',
+-  'npm test {"approved":"true"}', 'npm test {"ok":"1,000"}', 'npm test {"passed":"12 out of 12"}',
+--- a/test/unit/omp-review.test.mjs
++++ b/test/unit/omp-review.test.mjs
+@@ -36 +35,0 @@
+-    '{"approved":0}', 'Review status: OK',
+@@ -52,2 +50,0 @@
+-    'Checked the patch. {"approved":1}', 'Checked the patch. {"ok":"12/12"}',
+-    'Reviewed patch passed.\n* Requested changes: 0', 'Reviewed patch passed.\nRequested changes have been verified.',
+@@ -86,4 +82,0 @@
+-    'REQUEST_CHANGES - add coverage', 'Requested changes: add coverage', '* Requested changes: add coverage',
+-    '- **REQUEST_CHANGES** - add coverage', 'NEEDS_CHANGES', 'CHANGES_REQUESTED',
+-    '{"approved":0}', '{"ok":0}', 'OK: 0', 'INCONCLUSIVE', 'NOT_RUN',
+-    '{"approved":"skipped"}', '{"reviewStatus":"N/A"}', '{"passed":"not run"}',

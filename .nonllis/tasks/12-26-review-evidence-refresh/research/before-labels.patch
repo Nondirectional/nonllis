@@ -1,0 +1,106 @@
+--- a/extensions/nonllis/close-evidence.ts
++++ b/extensions/nonllis/close-evidence.ts
+@@ -133,4 +132,0 @@
+-// 结论标签用于定位状态，本身不能证明检查过什么。允许报告中常用的
+-// reviewStatus、review_status 等键，普通标题后仍须另核对状态值的边界。
+-const STATUS_FIELD = /(?:\b(?:(?:review|approval)[ _-]?)?(?:status|state|verdict|result|outcome|conclusion|decision)\b|\b(?:review|approval)\b|状态|结论|结果|评审|复审|复核|审查|审核|验收)/i;
+-
+@@ -154 +150 @@
+-  const field = new RegExp(STATUS_FIELD.source + /["']?: ["']?/.source, "gi");
++  const field = /(?:\b(?:status|state|verdict|result|outcome|conclusion|decision|review|approval)|状态|结论|结果|评审|复审|复核|审查|验收)["']?: ["']?/gi;
+@@ -158,2 +154 @@
+-  // 对象末字段与逗号前的字段采用相同边界，嵌套对象也不把右花括号算入状态。
+-  for (const clause of value.split(/[。.,!?;、\r\n\u2028\u2029()【】\[\]{}—–|]/)) {
++  for (const clause of value.split(/[。.,!?;、\r\n()【】\[\]—–|]/)) {
+@@ -167,2 +162,2 @@
+-        const state = text.slice(match.index + match[0].length).replace(/["']$/, "");
+-        if (status.test(state) || (subject === field && (unfinishedMarker(state) || cnState.test(state)))) return true;
++        const state = text.slice(match.index + match[0].length);
++        if (status.test(state) || (subject === field && unfinishedMarker(state))) return true;
+@@ -269,7 +264,3 @@
+-  // “Status checks passed” 的对象是状态检查。“Status: PASS” 只报告了结果。
+-  const label = new RegExp(STATUS_FIELD.source + /(?=["']?\s*(?:[:=]|(?:is|was|done|ok|pass(?:ed)?|approved)\b|(?:已|为)?通过))/.source, "gi");
+-  const detail = evidenceText(value)
+-    .replace(label, "")
+-    .replace(/(?:\bscope|范围)["']?\s*[:=]\s*["']?(?:none|null|n\/a|无|未填写)?["']?(?=\s*(?:$|[.,;。}\]]))/gi, "")
+-    .replace(/\b(?:the|all|has|have|was|is|done|pass(?:ed)?|ok|success(?:ful)?|approved|review(?:ed|er)?|self|check(?:ed|s)?|tests?|independent|no|issues?|findings|failed|failures?)\b/gi, "")
+-    .replace(/未发现|无(?:遗留)?问题|独立|评审|复审|审查|审核|复核|检查|自检|验证|校验|测试|验收|全部|已经|已|均|完成|通过|成功|启动|失败|项|个|条|次/g, "");
++  const detail = value
++    .replace(/\b(?:the|all|has|have|was|is|done|pass(?:ed)?|ok|success(?:ful)?|approved|review(?:er)?|self|check(?:ed)?|tests?|independent|no|issues?|findings|failed|failures?)\b/gi, "")
++    .replace(/未发现|无(?:遗留)?问题|独立|评审|审查|复核|检查|自检|验证|校验|测试|验收|全部|已经|已|均|完成|通过|成功|启动|失败|项|个|条|次/g, "");
+@@ -283,7 +273,0 @@
+-    // 带引号的计数字段也按同一规则核对，如 {"passed":0} 与 {"failed":"0"}。
+-    .replace(/(["'])([^"']+)\1 *: *["']?(?=\d)/g, "$2: ")
+-    // 先统一用例名称，再处理倒装、否定和数量。否则 “0/12 test cases
+-    // passed” 中的数量会与通过状态断开，正序和倒序还会产生不同结论。
+-    .replace(/\b(?:(?:unit|integration|regression|e2e|end[- ]to[- ]end)[ -])?(?:test[ -]?cases?|cases?|tests?)\b/gi, "tests")
+-    .replace(/\b(tests|checks?) (?:has|have|had)(?: been)? (?=passed|failed|skipped|not run)/gi, "$1 ")
+-    .replace(/(?:单元|集成|回归|端到端)?(?:测试 *用例|用例|测试)/g, "测试")
+--- a/test/unit/close-evidence.test.ts
++++ b/test/unit/close-evidence.test.ts
+@@ -109,9 +108,0 @@
+-    "Review status PASSED", "评审状态通过", "Review status: PASSED, scope: none",
+-    "{\"status\":\"PASSED\",\"scope\":\"\"}", "评审状态：通过，范围：无",
+-    "Review status: PASSED", "Review outcome=DONE PASS", "评审状态：通过", "独立复核结论：通过",
+-    "Review verdict: approved", "Status: **PASS**", "{\"reviewStatus\":\"PASSED\"}", "{\"status\":\"passed\"}",
+-  ])("通过状态字段本身不能充当检查范围 %s", conclusion => {
+-    expect(() => validInput({ conclusion })).toThrow(/review\.conclusion/);
+-  });
+-
+-  it.each([
+@@ -143 +133,0 @@
+-    "Approval tests passed", "Status checks passed", "状态检查通过", "结果校验通过",
+@@ -162,6 +151,0 @@
+-    "npm test: 0/12 test cases passed, 12/12 test cases skipped",
+-    "npm test：0/12 个测试用例通过，12/12 个测试用例跳过",
+-    "npm test: 7/12 unit tests passed", "npm test：1/12 项集成测试用例通过",
+-    "npm test: 12/12 cases passed, 1/12 cases skipped", "npm test：12/12 个用例通过，1/12 个用例未运行",
+-    "npm test passed. {\"passed\":0,\"skipped\":2}", "npm test passed. {\"Passed test cases\":\"0/12\"}",
+-    "npm test passed. {\"测试用例通过\":\"0/12\"}", "npm test passed. {\"skipped\":1}",
+@@ -186,5 +169,0 @@
+-    "npm test: 12/12 test cases passed, 0/12 test cases skipped",
+-    "npm test：12/12 个测试用例通过，0/12 个测试用例跳过",
+-    "npm test: Passed test cases: 12, Failed test cases: 0", "npm test：通过用例：12，失败用例：0",
+-    "npm test passed. {\"passed\":12,\"failed\":0}", "npm test passed. {\"Passed test cases\":\"12/12\",\"Skipped\":0}",
+-    "npm test passed. {\"测试用例通过\":\"12/12\",\"失败用例\":0}",
+@@ -205 +183,0 @@
+-    "{\"review\":{\"status\":\"PASSED\"}}", "{\"files\":2,\"status\":\"passed\"}", "{\"评审状态\":\"通过\"}",
+@@ -231,3 +208,0 @@
+-    "{\"status\":\"PARTIAL\"}", "{\"status\":\"PARTIAL\",\"files\":2}", "{\"files\":2,\"status\":\"expired\"}",
+-    "{\"review\":{\"status\":\"incomplete\"}}", "{\"reviewStatus\":\"NEEDS_DECISION\"}", "{\"review_state\":\"stale\"}",
+-    "{\"评审状态\":\"已过期\"}", "{\"review\":{\"outcome\":\"blocked\"}}",
+--- a/test/unit/omp-close.test.mjs
++++ b/test/unit/omp-close.test.mjs
+@@ -29,6 +28,0 @@
+-  'npm test: 0/12 test cases passed, 12/12 test cases skipped',
+-  'npm test：0/12 个测试用例通过，12/12 个测试用例跳过',
+-  'npm test: 7/12 unit tests passed', 'npm test：1/12 项集成测试用例通过',
+-  'npm test: 12/12 cases passed, 1/12 cases skipped', 'npm test：12/12 个用例通过，1/12 个用例未运行',
+-  'npm test passed. {"passed":0,"skipped":2}', 'npm test passed. {"Passed test cases":"0/12"}',
+-  'npm test passed. {"测试用例通过":"0/12"}', 'npm test passed. {"skipped":1}',
+@@ -42,5 +35,0 @@
+-  'npm test: 12/12 test cases passed, 0/12 test cases skipped',
+-  'npm test：12/12 个测试用例通过，0/12 个测试用例跳过',
+-  'npm test: Passed test cases: 12, Failed test cases: 0', 'npm test：通过用例：12，失败用例：0',
+-  'npm test passed. {"passed":12,"failed":0}', 'npm test passed. {"Passed test cases":"12/12","Skipped":0}',
+-  'npm test passed. {"测试用例通过":"12/12","失败用例":0}',
+--- a/test/unit/omp-review.test.mjs
++++ b/test/unit/omp-review.test.mjs
+@@ -29,11 +28,0 @@
+-    'Review status PASSED', '评审状态通过', 'Review status: PASSED, scope: none',
+-    '{"status":"PASSED","scope":""}', '评审状态：通过，范围：无',
+-    'Review status: PASSED', 'Review outcome=DONE PASS', '评审状态：通过', '独立复核结论：通过',
+-    'Review verdict: approved', 'Status: **PASS**', '{"reviewStatus":"PASSED"}', '{"status":"passed"}',
+-  ])('只有状态的回执仍然缺少范围 %j', conclusion => {
+-    const output = 'DONE PASS\n' + conclusion;
+-    expect(() => verdict({ ...run, final: output }, event({ output }))).toThrow();
+-  });
+-
+-  it.each([
+-    'Approval tests passed', 'Status checks passed', '状态检查通过', '结果校验通过',
+@@ -63,3 +51,0 @@
+-    '{"status":"PARTIAL"}', '{"status":"PARTIAL","files":2}', '{"files":2,"status":"expired"}',
+-    '{"review":{"status":"incomplete"}}', '{"reviewStatus":"NEEDS_DECISION"}', '{"review_state":"stale"}',
+-    '{"评审状态":"已过期"}', '{"review":{"outcome":"blocked"}}',
+@@ -101 +86,0 @@
+-    '{"review":{"status":"PASSED"}}', '{"files":2,"status":"passed"}', '{"评审状态":"通过"}',

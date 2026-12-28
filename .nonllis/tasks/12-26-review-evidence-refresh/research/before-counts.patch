@@ -1,0 +1,44 @@
+--- a/extensions/nonllis/close-evidence.ts
++++ b/extensions/nonllis/close-evidence.ts
+@@ -113 +113 @@
+-  const cnState = /^[已仍为是尚均暂:\s]*(?:过期|失效|无效|缺失|不明|不确定|未知|未定|未确认|未返回|未执行|未进行|未做|未核实|未验证|未收到|未出|不完整|不可用|不通过)(?:$|但|需|且|并需)/;
++  const cnState = /^[已仍为是尚均暂:\s]*(?:过期|失效|无效|缺失|不明|不确定|未知|未定|未确认|未返回|未执行|未进行|未做|未核实|未验证|未收到|未出|不完整|不可用|不通过)(?:$|但|需)/;
+@@ -116,2 +116,2 @@
+-  const enSubject = /\b(?:(?:re-?)?review|approval|verdict|evidence)(?: (?:status|evidence|result|verdict|outcome))?(?: is| was| has)?(?: still)?:? /gi;
+-  const enState = /^(?:inconclusive|unknown|absent|unavailable|unconfirmed|unverified|missing|stale|expired|invalid|incomplete|required|skipped|not (?:been )?(?:run|done|performed|confirmed|received|available|completed))(?:$| (?:and|but|so) )/i;
++  const enSubject = /\b(?:(?:re-?)?review|approval|verdict|evidence)(?: (?:status|evidence|result|verdict|outcome))?(?: is| was)?(?: still)?:? /gi;
++  const enState = /^(?:inconclusive|unknown|absent|unavailable|unconfirmed|unverified|missing|stale|expired|invalid|incomplete|required|skipped|not (?:run|done|performed|confirmed|received|available|completed))$/i;
+@@ -213 +212,0 @@
+-  // 先消费“零项跳过”，避免把这种完整的统计报告当作有测试未运行。
+@@ -215,2 +213,0 @@
+-    .replace(/\b(?:zero|no|0)\s+(?:tests?|checks?)\s+(?:were\s+)?(?:not run|skipped|failed)\b/gi, " ")
+-    .replace(/(?<!\d)0\s*[项个]?\s*(?:校验|测试|检查)(?:未执行|未运行|已跳过)/g, " ")
+@@ -220,2 +217,2 @@
+-  if (/\b(?:(?:0|no|zero)\s+(?:tests?|checks?)\s+passed|(?:tests?|checks?)\s+(?:were\s+)?(?:not run|skipped))\b/i.test(normalized) ||
+-      /(?:(?:校验|测试|检查)(?:未执行|未运行|已跳过)|(?:未执行|未运行|已跳过)(?:集成|单元|回归)?(?:测试|校验|检查))(?=$|[，,。.!！?？;；:、\s])/.test(normalized)) return false;
++  if (/\b(?:0\s+(?:tests?|checks?)\s+passed|(?:tests?|checks?)\s+(?:were\s+)?(?:not run|skipped))\b/i.test(normalized) ||
++      /(?:校验|测试|检查)(?:未执行|未运行|已跳过)(?=$|[，,。.!！?？;；:、\s])/.test(normalized)) return false;
+--- a/test/unit/close-evidence.test.ts
++++ b/test/unit/close-evidence.test.ts
+@@ -143,21 +142,0 @@
+-  it.each([
+-    "npm test passed, 0 tests skipped", "lint passed, no checks were skipped",
+-    "pytest: 21 tests passed, 0 tests failed, 0 tests skipped",
+-    "npm test 通过，0 项检查未执行", "npm test 通过，0 个测试已跳过",
+-  ])("明确零项跳过的报告仍可通过 %s", test => {
+-    expect(validateCloseInput({ ...validParams(), tests: [test] }).tests).toEqual([test]);
+-  });
+-
+-  it.each([
+-    "npm test passed, 10 tests skipped", "npm test 通过，10 项检查未执行",
+-    "lint passed but no tests passed", "校验通过，未执行集成测试", "lint passed, zero checks passed",
+-  ])("不能将未执行或零通过当成有效校验 %s", test => {
+-    expect(() => validateCloseInput({ ...validParams(), tests: [test] })).toThrow(/tests/);
+-  });
+-
+-  it.each(["测试通过，复审结论缺失且需要补充", "Build passed, review has not been completed",
+-    "Build passed but review has expired", "Tests passed, review is missing and needs attention",
+-  ])("配套项通过仍需核实本次评审 %s", conclusion => {
+-    expect(() => validInput({ conclusion })).toThrow(/review\.conclusion/);
+-  });
+-

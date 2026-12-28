@@ -2600,6 +2600,7 @@ describe("start 的下一步提示服从项目工作流", () => {
         expect(text).toContain("nonllis-check prepare");
         expect(text).not.toContain("按风险选反例");
         if (host === "omp") expect(text).toContain("选择性提交");
+        expect(text.includes("真实线程或报告标识")).toBe(host !== "omp" && delegation !== "off" && tier !== "trivial");
         if (delegation === "off" || tier === "trivial") {
           expect(text).toContain("every diff line");
           expect(text).not.toMatch(/DONE PASS|Always require independent|no added test coverage/);

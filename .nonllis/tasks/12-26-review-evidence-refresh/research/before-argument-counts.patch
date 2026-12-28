@@ -1,0 +1,431 @@
+--- a/extensions/nonllis/close-evidence.ts
++++ b/extensions/nonllis/close-evidence.ts
+@@ -291,34 +291,6 @@
+-// -t "handles exit code 1" 是筛选的测试名，不能充当成功或失败结果。
+-// 只在已知命令中逐个读取参数。前置选项用等号、空格、引号以及多次
+-// 筛选时都保留边界。遇到其他语句或未闭合的引号就停止，不执行命令。
+-const testCommand = /(?<![\w./-])(?:(?:npm|pnpm|yarn|bun)(?: run)? test(?::[\w.-]+)?|node --test|(?:[\w./-]+\/)?(?:vitest|jest|mocha|pytest))\b/.source;
+-const selector = /^(?:-t|-k|-g|--testNamePattern|--test-name-pattern|--grep)(?:=|$)/i;
+-const commandWord = /[ \t]+((?:[^\s"'\\;|&,，。；：]|\\.|"(?:[^"\\\r\n\u2028\u2029]|\\.)*"|'[^'\r\n\u2028\u2029]*')+)(?=$|[\s;|&,，。；：])/uy;
+-
+-function withoutSelectors(value: string): string {
+-  const commands = new RegExp(testCommand, "gi");
+-  let kept = "", start = 0;
+-  while (commands.exec(value)) {
+-    let awaitingName = false;
+-    for (;;) {
+-      const from = commands.lastIndex;
+-      commandWord.lastIndex = from;
+-      const word = commandWord.exec(value);
+-      if (!word) {
+-        // 不能把不完整参数内的 passed 当作结果。
+-        if (awaitingName || /^ +(?:-t|-k|-g|--testNamePattern|--test-name-pattern|--grep)=["']/i.test(value.slice(from))) {
+-          kept += value.slice(start, from) + ", failed,";
+-          start = from;
+-        }
+-        break;
+-      }
+-      commands.lastIndex = commandWord.lastIndex;
+-      const flag = selector.exec(word[1]);
+-      if (!awaitingName && !flag) continue;
+-      kept += value.slice(start, from);
+-      start = commands.lastIndex;
+-      awaitingName = !awaitingName && flag?.[0] === word[1];
+-    }
+-  }
+-  return kept + value.slice(start);
+-}
++// -t "handles exit code 1" 是筛选的测试名，参数里的通过词也不是结果。
++// 只消去已识别测试命令的完整参数。缺右引号、真实退出码、其他字段仍按原文核对。
++const testCommand = /(?<![\w./-])(?:(?:npm|pnpm|yarn|bun)(?: run)? test(?::[\w.-]+)?|node --test|vitest|jest|mocha|pytest)\b/.source;
++const testArgument = /(?:-t|-k|-g|--testNamePattern|--test-name-pattern|--grep)(?:[ \t]+|=)/.source;
++const quotedArgument = /"(?:[^"\\\r\n\u2028\u2029]|\\.)*"|'[^'\r\n\u2028\u2029]*'/.source;
++const selector = new RegExp(String.raw`(${testCommand}(?:[ \t]+[\w./:@-]+)*)[ \t]+${testArgument}(?:${quotedArgument})(?=$|[\s.,;:)。，；：])`, "gimu");
+@@ -331,17 +303,3 @@
+-// 动作和检查项之间可以有数量及限定词。把主动句的数量带到同一
+-// 计数器，不能因为识别了 did not run 就把后面的 0 或 2 吞掉。
+-const determiner = /(?:(?:all|any|the|our|my|remaining|these|those|of|a|an|single|several|some|other|more|additional|automated|manual|relevant) )*/.source;
+-const quantity = String.raw`(?:${amount}|[1-9]\d*(?:[,_]\d{3})+|zero|one|two|three|four|five|six|seven|eight|nine|ten)`;
+-const checkObject = String.raw`${determiner}(?:(${quantity}) ${determiner})?(?:(${suiteKey})|${testCommand})`;
+-const skipAction = /skip(?:ped)? (?:running|executing|performing)/.source;
+-const unrunChecks = new RegExp(String.raw`(${suiteKey}) *(?:[:=] *)?${unperformed}|\b(?:${unperformed}|${skipAction}) ${checkObject}`, "giu");
+-const partialChecks = new RegExp(String.raw`\bnot all (?:of )?(?:the )?(?:${amount} )?${checkType} (?:(?:have|has|been|were|are|had) )*(?:${action}|passed)\b`, "gi");
+-
+-// 只需区分零与非零。英文、中文量词不用于还原精确的报告数值。
+-function omitted(check: string, n?: string): string {
+-  const statement = check + (/\p{Script=Han}/u.test(check) ? "未执行" : " not run");
+-  if (!n) return statement;
+-  const zero = /^(?:zero|零)$/i.test(n) || (/^\d/.test(n) && validCount(n.replace(/[,_]/g, ""), false));
+-  return zero ? ", 0 " + statement : ", failed,";
+-}
+-
++const determiner = /(?:(?:all|any|the|our|my|remaining|these|those|of|a|an) )*/.source;
++const unrunChecks = new RegExp(String.raw`(${suiteKey}) *(?:[:=] *)?${unperformed}|\b${unperformed} ${determiner}(?:(${suiteKey})|${testCommand})`, "giu");
++const skippedRun = new RegExp(String.raw`\bskip(?:ped)? (?:running|executing|performing) ${determiner}(${checkType})\b`, "gi");
+@@ -354 +312 @@
+-  const plain = value.normalize("NFKC")
++  return value.normalize("NFKC")
+@@ -360,2 +318,2 @@
+-    .replace(/[ \t]+/g, " ");
+-  return withoutSelectors(plain)
++    .replace(/[ \t]+/g, " ")
++    .replace(selector, "$1")
+@@ -363,8 +321,3 @@
+-    .replace(unrunChecks, (_value, first, n, last) => omitted(first ?? last ?? "tests", n))
+-    // 中文“没有执行 0 项测试”含有与“没有执行评审”相同的前缀。
+-    // 在检查未决评审前，先将明确的测试对象和数量一并识别。
+-    .replace(/单测/g, "单元测试")
+-    // 保留尾部分隔，防止“未执行 测试通过”倒装后把两项拼成“未执行通过”。
+-    .replace(cnUnrun, (match, first, n, last, at, text) => {
+-      const joined = last && /\p{L}/u.test(text[at + match.length] ?? "");
+-      return omitted(first ?? last, n) + (joined ? " " : "");
++    .replace(unrunChecks, (_value, first, last) => {
++      const subject: string = first ?? last ?? "tests";
++      return subject + (/\p{Script=Han}/u.test(subject) ? "未执行" : " not run");
+@@ -372 +325 @@
+-    .replace(partialChecks, ", failed,")
++    .replace(skippedRun, "$1 skipped")
+@@ -618,3 +571 @@
+-const cnQuantifier = /(?:(?:任何|相关|全部|所有|另|其余的?|剩余的?) *)*/.source;
+-const cnObject = String.raw`${cnQuantifier}(?:(${amount}|零|[一二两三四五六七八九十百千]+)${unit} *)?(${cnSuite})`;
+-const cnUnrun = new RegExp(String.raw`(${cnSuite}) *(?:均|都)?${cnMissed}${cnCondition}|${cnMissed} *${cnObject}${cnCondition}`, "g");
++const cnUnrun = new RegExp(String.raw`(${cnSuite}) *(?:均|都)?${cnMissed}${cnCondition}|${cnMissed}(?:任何|相关|全部|所有)? *(${cnSuite})${cnCondition}`, "g");
+@@ -634,0 +586,2 @@
++    .replace(/单测/g, "单元测试")
++    .replace(cnUnrun, (_value, first, last) => (first ?? last) + "未执行")
+--- a/test/unit/close-evidence.test.ts
++++ b/test/unit/close-evidence.test.ts
+@@ -198,17 +197,0 @@
+-    "Checked patch. npx vitest run --config=vitest.config.ts -t \"passed\"",
+-    "Checked patch. npx vitest run --config=vitest.config.ts -t \"approved\"",
+-    "Checked patch. npx vitest run --config=vitest.config.ts -t \"通过\"",
+-    "Checked patch. npx vitest run --config=vitest.config.ts -t \"passed\" exit code 0",
+-    "Checked patch. npx vitest run --config=vitest.config.ts -t \"exit code 0\" passed. exit code 1",
+-    "Checked patch. npx vitest run --config=vitest.config.ts -t \"handles return code 1\" passed. 1 test failed",
+-    "Checked patch. npx vitest run --config vitest.config.ts -t \"passed\"",
+-    "Checked patch. npx vitest run --config=\"test config.ts\" -t \"passed\"",
+-    "Checked patch. npx vitest run -t \"ok\" -t \"passed\"",
+-    "Checked patch. npm test -- -t passed",
+-    "Checked patch. npm test -- -t \"foo\" --testNamePattern \"passed\"",
+-    "Checked patch. npm test -- -t \"title\" --testNamePattern=passed",
+-    "Checked patch. ./node_modules/.bin/vitest run -t \"passed\"",
+-    "Checked patch. npm test -- -t \"passed\" && npm run build exit code 1 OK",
+-    "Checked patch. npm test -- -t \"passed\" && echo \"exit code 1\" passed",
+-    "Checked patch. npm test -- -t \"title\" failed. -t \"passed\"",
+-    "Checked patch. npx vitest run --config=vitest.config.ts -t \"unclosed passed",
+@@ -441,30 +423,0 @@
+-    "Checked patch passed. 0 tests have not been run.",
+-    "Checked patch passed. 0 integration tests did not run.",
+-    "Checked patch passed. We did not execute 0 tests.",
+-    "Checked patch passed. I did not run 0 tests.",
+-    "Checked patch passed. We skipped running 0 of 12 tests.",
+-    "Checked patch passed. We did not skip any tests.",
+-    "Checked patch passed. I executed all 12 unit tests.",
+-    "Checked patch passed. All tests were run.",
+-    "Checked patch passed. All 12 tests passed.",
+-    "Checked patch passed. 我没有执行 0 项测试",
+-    "Checked patch passed. 未运行 0 项测试",
+-    "Checked patch passed. 没有执行0个回归测试",
+-    "Checked patch passed. 未跑 0/12 项单元测试",
+-    "Checked patch passed. 0 项单元测试没有执行",
+-    "Checked patch passed. 已运行全部 12 项检查",
+-    "Checked patch. npx vitest run --config=vitest.config.ts -t \"handles return code 1\" passed",
+-    "Checked patch. npx vitest run --config=vitest.config.ts -t \"处理退出状态码 1\" 通过",
+-    "Checked patch. npx vitest run --config=\"test config.ts\" -t \"handles return code 1\" passed",
+-    "Checked patch. npx vitest run --config vitest.config.ts -t \"handles return code 1\" passed",
+-    "Checked patch. npx vitest run --config='some config.ts' -t 'handles exit code 1' passed",
+-    "Checked patch. npm test -- --config=vitest.config.ts -t \"handles return code 1\" passed",
+-    "Checked patch. npx vitest run --config=test/foo.ts -t \"foo\" -t \"rc 1\" passed",
+-    "Checked patch. npx vitest run --config=vitest.config.ts --testNamePattern=\"rc 1\" passed",
+-    "Checked patch. node --test --test-reporter=spec --test-name-pattern=\"exit code 1\" OK",
+-    "Checked patch. pytest -q --maxfail=1 -k 'handles exit code 1' passed",
+-    "Checked patch. npx vitest run -t passed OK",
+-    "Checked patch. npm test -- -t \"exit code 1\" -t \"exit code 2\" passed",
+-    "Checked patch. npx vitest run -t \"handles \\\"exit code 1\\\"\" passed",
+-    "Checked patch. npm test -- -t \"handles exit code 1\": passed",
+-    "Checked patch. ./node_modules/.bin/vitest run -t \"handles exit code 1\" passed",
+@@ -809,50 +761,0 @@
+-    "npm run build passed. I did not execute 2 tests.",
+-    "npm run build passed. We didn't run 2 integration tests.",
+-    "npm run build passed. I did not run all 12 tests.",
+-    "npm run build passed. I did not run one test.",
+-    "npm run build passed. I didn't run any of the 4 checks.",
+-    "npm run build passed. We skipped running 2 tests.",
+-    "npm run build passed. I could not execute 1 of 2 tests.",
+-    "npm run build passed. I did not run a single test.",
+-    "npm run build passed. We did not run three of the tests.",
+-    "npm run build passed. We did not run all of the automated tests.",
+-    "npm run build passed. I was unable to run 12 unit tests",
+-    "npm run build passed. I have not yet executed 1/12 checks",
+-    "npm run build passed. Not all tests were run.",
+-    "npm run build passed. Not all 12 tests have been executed.",
+-    "npm run build passed. Not all tests passed.",
+-    "npm run build passed. We didn't run 1,000 tests.",
+-    "npm run build passed. We have not run 5 more tests.",
+-    "npm run build passed. Did not run 2 additional unit tests.",
+-    "npm run build passed. 没有执行 2 项单元测试",
+-    "npm run build passed. 未跑 2 项单元测试",
+-    "npm run build passed. 没有执行2项测试",
+-    "npm run build passed. 没跑 2 个单元测试",
+-    "npm run build passed. 没有运行三个测试",
+-    "npm run build passed. 没有执行另两个测试",
+-    "npm run build passed. 尚未执行 1/12 项集成测试",
+-    "npm run build passed. 未能执行任何 2 项测试",
+-    "npm run build passed. 未跑一个测试",
+-    "npm run build passed. 没有执行其余的单元测试",
+-    "npm run build passed. 没能跑 3 条回归测试用例",
+-    "npm run build passed. 未执行全部 12 项检查",
+-    "npm run build passed. 并未运行 2 项测试",
+-    "npm run build passed. 无法执行 1 项单元测试",
+-    "npm run build passed. 未完成全部测试",
+-    "npx vitest run --config=vitest.config.ts -t \"passed\"",
+-    "npx vitest run --config=vitest.config.ts -t \"approved\"",
+-    "npx vitest run --config=vitest.config.ts -t \"通过\"",
+-    "npx vitest run --config=vitest.config.ts -t \"passed\" exit code 0",
+-    "npx vitest run --config=vitest.config.ts -t \"exit code 0\" passed. exit code 1",
+-    "npx vitest run --config=vitest.config.ts -t \"handles return code 1\" passed. 1 test failed",
+-    "npx vitest run --config vitest.config.ts -t \"passed\"",
+-    "npx vitest run --config=\"test config.ts\" -t \"passed\"",
+-    "npx vitest run -t \"ok\" -t \"passed\"",
+-    "npm test -- -t passed",
+-    "npm test -- -t \"foo\" --testNamePattern \"passed\"",
+-    "npm test -- -t \"title\" --testNamePattern=passed",
+-    "./node_modules/.bin/vitest run -t \"passed\"",
+-    "npm test -- -t \"passed\" && npm run build exit code 1 OK",
+-    "npm test -- -t \"passed\" && echo \"exit code 1\" passed",
+-    "npm test -- -t \"title\" failed. -t \"passed\"",
+-    "npx vitest run --config=vitest.config.ts -t \"unclosed passed",
+@@ -1102,30 +1004,0 @@
+-    "npm run build passed. 0 tests have not been run.",
+-    "npm run build passed. 0 integration tests did not run.",
+-    "npm run build passed. We did not execute 0 tests.",
+-    "npm run build passed. I did not run 0 tests.",
+-    "npm run build passed. We skipped running 0 of 12 tests.",
+-    "npm run build passed. We did not skip any tests.",
+-    "npm run build passed. I executed all 12 unit tests.",
+-    "npm run build passed. All tests were run.",
+-    "npm run build passed. All 12 tests passed.",
+-    "npm run build passed. 我没有执行 0 项测试",
+-    "npm run build passed. 未运行 0 项测试",
+-    "npm run build passed. 没有执行0个回归测试",
+-    "npm run build passed. 未跑 0/12 项单元测试",
+-    "npm run build passed. 0 项单元测试没有执行",
+-    "npm run build passed. 已运行全部 12 项检查",
+-    "npx vitest run --config=vitest.config.ts -t \"handles return code 1\" passed",
+-    "npx vitest run --config=vitest.config.ts -t \"处理退出状态码 1\" 通过",
+-    "npx vitest run --config=\"test config.ts\" -t \"handles return code 1\" passed",
+-    "npx vitest run --config vitest.config.ts -t \"handles return code 1\" passed",
+-    "npx vitest run --config='some config.ts' -t 'handles exit code 1' passed",
+-    "npm test -- --config=vitest.config.ts -t \"handles return code 1\" passed",
+-    "npx vitest run --config=test/foo.ts -t \"foo\" -t \"rc 1\" passed",
+-    "npx vitest run --config=vitest.config.ts --testNamePattern=\"rc 1\" passed",
+-    "node --test --test-reporter=spec --test-name-pattern=\"exit code 1\" OK",
+-    "pytest -q --maxfail=1 -k 'handles exit code 1' passed",
+-    "npx vitest run -t passed OK",
+-    "npm test -- -t \"exit code 1\" -t \"exit code 2\" passed",
+-    "npx vitest run -t \"handles \\\"exit code 1\\\"\" passed",
+-    "npm test -- -t \"handles exit code 1\": passed",
+-    "./node_modules/.bin/vitest run -t \"handles exit code 1\" passed",
+@@ -1403,33 +1275,0 @@
+-    "I did not execute 2 tests.",
+-    "We didn't run 2 integration tests.",
+-    "I did not run all 12 tests.",
+-    "I did not run one test.",
+-    "I didn't run any of the 4 checks.",
+-    "We skipped running 2 tests.",
+-    "I could not execute 1 of 2 tests.",
+-    "I did not run a single test.",
+-    "We did not run three of the tests.",
+-    "We did not run all of the automated tests.",
+-    "I was unable to run 12 unit tests",
+-    "I have not yet executed 1/12 checks",
+-    "Not all tests were run.",
+-    "Not all 12 tests have been executed.",
+-    "Not all tests passed.",
+-    "We didn't run 1,000 tests.",
+-    "We have not run 5 more tests.",
+-    "Did not run 2 additional unit tests.",
+-    "没有执行 2 项单元测试",
+-    "未跑 2 项单元测试",
+-    "没有执行2项测试",
+-    "没跑 2 个单元测试",
+-    "没有运行三个测试",
+-    "没有执行另两个测试",
+-    "尚未执行 1/12 项集成测试",
+-    "未能执行任何 2 项测试",
+-    "未跑一个测试",
+-    "没有执行其余的单元测试",
+-    "没能跑 3 条回归测试用例",
+-    "未执行全部 12 项检查",
+-    "并未运行 2 项测试",
+-    "无法执行 1 项单元测试",
+-    "未完成全部测试",
+--- a/test/unit/omp-close.test.mjs
++++ b/test/unit/omp-close.test.mjs
+@@ -349,50 +348,0 @@
+-  'npm run build passed. I did not execute 2 tests.',
+-  'npm run build passed. We didn\'t run 2 integration tests.',
+-  'npm run build passed. I did not run all 12 tests.',
+-  'npm run build passed. I did not run one test.',
+-  'npm run build passed. I didn\'t run any of the 4 checks.',
+-  'npm run build passed. We skipped running 2 tests.',
+-  'npm run build passed. I could not execute 1 of 2 tests.',
+-  'npm run build passed. I did not run a single test.',
+-  'npm run build passed. We did not run three of the tests.',
+-  'npm run build passed. We did not run all of the automated tests.',
+-  'npm run build passed. I was unable to run 12 unit tests',
+-  'npm run build passed. I have not yet executed 1/12 checks',
+-  'npm run build passed. Not all tests were run.',
+-  'npm run build passed. Not all 12 tests have been executed.',
+-  'npm run build passed. Not all tests passed.',
+-  'npm run build passed. We didn\'t run 1,000 tests.',
+-  'npm run build passed. We have not run 5 more tests.',
+-  'npm run build passed. Did not run 2 additional unit tests.',
+-  'npm run build passed. 没有执行 2 项单元测试',
+-  'npm run build passed. 未跑 2 项单元测试',
+-  'npm run build passed. 没有执行2项测试',
+-  'npm run build passed. 没跑 2 个单元测试',
+-  'npm run build passed. 没有运行三个测试',
+-  'npm run build passed. 没有执行另两个测试',
+-  'npm run build passed. 尚未执行 1/12 项集成测试',
+-  'npm run build passed. 未能执行任何 2 项测试',
+-  'npm run build passed. 未跑一个测试',
+-  'npm run build passed. 没有执行其余的单元测试',
+-  'npm run build passed. 没能跑 3 条回归测试用例',
+-  'npm run build passed. 未执行全部 12 项检查',
+-  'npm run build passed. 并未运行 2 项测试',
+-  'npm run build passed. 无法执行 1 项单元测试',
+-  'npm run build passed. 未完成全部测试',
+-  'npx vitest run --config=vitest.config.ts -t "passed"',
+-  'npx vitest run --config=vitest.config.ts -t "approved"',
+-  'npx vitest run --config=vitest.config.ts -t "通过"',
+-  'npx vitest run --config=vitest.config.ts -t "passed" exit code 0',
+-  'npx vitest run --config=vitest.config.ts -t "exit code 0" passed. exit code 1',
+-  'npx vitest run --config=vitest.config.ts -t "handles return code 1" passed. 1 test failed',
+-  'npx vitest run --config vitest.config.ts -t "passed"',
+-  'npx vitest run --config="test config.ts" -t "passed"',
+-  'npx vitest run -t "ok" -t "passed"',
+-  'npm test -- -t passed',
+-  'npm test -- -t "foo" --testNamePattern "passed"',
+-  'npm test -- -t "title" --testNamePattern=passed',
+-  './node_modules/.bin/vitest run -t "passed"',
+-  'npm test -- -t "passed" && npm run build exit code 1 OK',
+-  'npm test -- -t "passed" && echo "exit code 1" passed',
+-  'npm test -- -t "title" failed. -t "passed"',
+-  'npx vitest run --config=vitest.config.ts -t "unclosed passed',
+@@ -631,30 +580,0 @@
+-  'npm run build passed. 0 tests have not been run.',
+-  'npm run build passed. 0 integration tests did not run.',
+-  'npm run build passed. We did not execute 0 tests.',
+-  'npm run build passed. I did not run 0 tests.',
+-  'npm run build passed. We skipped running 0 of 12 tests.',
+-  'npm run build passed. We did not skip any tests.',
+-  'npm run build passed. I executed all 12 unit tests.',
+-  'npm run build passed. All tests were run.',
+-  'npm run build passed. All 12 tests passed.',
+-  'npm run build passed. 我没有执行 0 项测试',
+-  'npm run build passed. 未运行 0 项测试',
+-  'npm run build passed. 没有执行0个回归测试',
+-  'npm run build passed. 未跑 0/12 项单元测试',
+-  'npm run build passed. 0 项单元测试没有执行',
+-  'npm run build passed. 已运行全部 12 项检查',
+-  'npx vitest run --config=vitest.config.ts -t "handles return code 1" passed',
+-  'npx vitest run --config=vitest.config.ts -t "处理退出状态码 1" 通过',
+-  'npx vitest run --config="test config.ts" -t "handles return code 1" passed',
+-  'npx vitest run --config vitest.config.ts -t "handles return code 1" passed',
+-  'npx vitest run --config=\'some config.ts\' -t \'handles exit code 1\' passed',
+-  'npm test -- --config=vitest.config.ts -t "handles return code 1" passed',
+-  'npx vitest run --config=test/foo.ts -t "foo" -t "rc 1" passed',
+-  'npx vitest run --config=vitest.config.ts --testNamePattern="rc 1" passed',
+-  'node --test --test-reporter=spec --test-name-pattern="exit code 1" OK',
+-  'pytest -q --maxfail=1 -k \'handles exit code 1\' passed',
+-  'npx vitest run -t passed OK',
+-  'npm test -- -t "exit code 1" -t "exit code 2" passed',
+-  'npx vitest run -t "handles \\"exit code 1\\"" passed',
+-  'npm test -- -t "handles exit code 1": passed',
+-  './node_modules/.bin/vitest run -t "handles exit code 1" passed',
+--- a/test/unit/omp-review.test.mjs
++++ b/test/unit/omp-review.test.mjs
+@@ -121,17 +120,0 @@
+-    'Checked patch. npx vitest run --config=vitest.config.ts -t "passed"',
+-    'Checked patch. npx vitest run --config=vitest.config.ts -t "approved"',
+-    'Checked patch. npx vitest run --config=vitest.config.ts -t "通过"',
+-    'Checked patch. npx vitest run --config=vitest.config.ts -t "passed" exit code 0',
+-    'Checked patch. npx vitest run --config=vitest.config.ts -t "exit code 0" passed. exit code 1',
+-    'Checked patch. npx vitest run --config=vitest.config.ts -t "handles return code 1" passed. 1 test failed',
+-    'Checked patch. npx vitest run --config vitest.config.ts -t "passed"',
+-    'Checked patch. npx vitest run --config="test config.ts" -t "passed"',
+-    'Checked patch. npx vitest run -t "ok" -t "passed"',
+-    'Checked patch. npm test -- -t passed',
+-    'Checked patch. npm test -- -t "foo" --testNamePattern "passed"',
+-    'Checked patch. npm test -- -t "title" --testNamePattern=passed',
+-    'Checked patch. ./node_modules/.bin/vitest run -t "passed"',
+-    'Checked patch. npm test -- -t "passed" && npm run build exit code 1 OK',
+-    'Checked patch. npm test -- -t "passed" && echo "exit code 1" passed',
+-    'Checked patch. npm test -- -t "title" failed. -t "passed"',
+-    'Checked patch. npx vitest run --config=vitest.config.ts -t "unclosed passed',
+@@ -337,30 +319,0 @@
+-    'Checked patch passed. 0 tests have not been run.',
+-    'Checked patch passed. 0 integration tests did not run.',
+-    'Checked patch passed. We did not execute 0 tests.',
+-    'Checked patch passed. I did not run 0 tests.',
+-    'Checked patch passed. We skipped running 0 of 12 tests.',
+-    'Checked patch passed. We did not skip any tests.',
+-    'Checked patch passed. I executed all 12 unit tests.',
+-    'Checked patch passed. All tests were run.',
+-    'Checked patch passed. All 12 tests passed.',
+-    'Checked patch passed. 我没有执行 0 项测试',
+-    'Checked patch passed. 未运行 0 项测试',
+-    'Checked patch passed. 没有执行0个回归测试',
+-    'Checked patch passed. 未跑 0/12 项单元测试',
+-    'Checked patch passed. 0 项单元测试没有执行',
+-    'Checked patch passed. 已运行全部 12 项检查',
+-    'Checked patch. npx vitest run --config=vitest.config.ts -t "handles return code 1" passed',
+-    'Checked patch. npx vitest run --config=vitest.config.ts -t "处理退出状态码 1" 通过',
+-    'Checked patch. npx vitest run --config="test config.ts" -t "handles return code 1" passed',
+-    'Checked patch. npx vitest run --config vitest.config.ts -t "handles return code 1" passed',
+-    'Checked patch. npx vitest run --config=\'some config.ts\' -t \'handles exit code 1\' passed',
+-    'Checked patch. npm test -- --config=vitest.config.ts -t "handles return code 1" passed',
+-    'Checked patch. npx vitest run --config=test/foo.ts -t "foo" -t "rc 1" passed',
+-    'Checked patch. npx vitest run --config=vitest.config.ts --testNamePattern="rc 1" passed',
+-    'Checked patch. node --test --test-reporter=spec --test-name-pattern="exit code 1" OK',
+-    'Checked patch. pytest -q --maxfail=1 -k \'handles exit code 1\' passed',
+-    'Checked patch. npx vitest run -t passed OK',
+-    'Checked patch. npm test -- -t "exit code 1" -t "exit code 2" passed',
+-    'Checked patch. npx vitest run -t "handles \\"exit code 1\\"" passed',
+-    'Checked patch. npm test -- -t "handles exit code 1": passed',
+-    'Checked patch. ./node_modules/.bin/vitest run -t "handles exit code 1" passed',
+@@ -620,33 +572,0 @@
+-    'I did not execute 2 tests.',
+-    'We didn\'t run 2 integration tests.',
+-    'I did not run all 12 tests.',
+-    'I did not run one test.',
+-    'I didn\'t run any of the 4 checks.',
+-    'We skipped running 2 tests.',
+-    'I could not execute 1 of 2 tests.',
+-    'I did not run a single test.',
+-    'We did not run three of the tests.',
+-    'We did not run all of the automated tests.',
+-    'I was unable to run 12 unit tests',
+-    'I have not yet executed 1/12 checks',
+-    'Not all tests were run.',
+-    'Not all 12 tests have been executed.',
+-    'Not all tests passed.',
+-    'We didn\'t run 1,000 tests.',
+-    'We have not run 5 more tests.',
+-    'Did not run 2 additional unit tests.',
+-    '没有执行 2 项单元测试',
+-    '未跑 2 项单元测试',
+-    '没有执行2项测试',
+-    '没跑 2 个单元测试',
+-    '没有运行三个测试',
+-    '没有执行另两个测试',
+-    '尚未执行 1/12 项集成测试',
+-    '未能执行任何 2 项测试',
+-    '未跑一个测试',
+-    '没有执行其余的单元测试',
+-    '没能跑 3 条回归测试用例',
+-    '未执行全部 12 项检查',
+-    '并未运行 2 项测试',
+-    '无法执行 1 项单元测试',
+-    '未完成全部测试',

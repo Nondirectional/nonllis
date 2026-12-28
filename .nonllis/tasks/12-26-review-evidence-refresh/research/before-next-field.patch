@@ -1,0 +1,142 @@
+--- a/extensions/nonllis/close-evidence.ts
++++ b/extensions/nonllis/close-evidence.ts
+@@ -114,22 +113,0 @@
+-// 数量可以出现在四种表头的任一侧。识别状态、范围和数量时不能各列一份同义词。
+-const CHANGE_COUNT = /\b(?:(?:further|additional|more) )?(?:changes? (?:required|requested)|(?:required|requested) changes?)\b/i;
+-// 先统一解析计数，再区分“结果是否通过”和“是否写明了对象”。
+-// 两处各列一遍数量格式会把退出码或零项失败当成测试名或评审对象。
+-const EXIT_CODE = /(?:(?<![\w./-])(?:exit(?:[ _-]?(?:code|status))?|return[ _-]?code|rc)\b|退出(?:码|状态码?))["']?[ \t]*[:=]?[ \t]*["']?([+-]?\d+)/gi;
+-function countPatterns() {
+-  const status = [
+-    CHANGE_COUNT,
+-    /(?:校验|测试|检查)(?:通过|失败|未执行|未运行|已?被?跳过)|通过|失败(?:用例)?|错误|未执行|未运行|已?跳过/,
+-    /\b(?:tests?|checks?) (?:(?:was|were) )?(?:pass(?:ed)?|run|not run|skip(?:ped)?|fail(?:ed)?)\b/,
+-    /(?<![\w./-])(?:pass(?:ed)?|fail(?:ed|ures?)?|errors?|skip(?:ped)?|not run)\b/,
+-  ].map(pattern => pattern.source).join("|");
+-  const amount = /\d+(?:(?: ?[/⁄] ?| (?:out )?of )\d+|(?:\.\d+)? ?%)?/.source;
+-  const unit = / ?[项个条次]?/.source;
+-  // “passed: 12 / 0 failed” 用斜线分隔两个已标注的字段。先保留后一项的数量。
+-  const separate = String.raw`\d+(?= / \d+${unit} ?(?:${status})(?! ?[:=\d]))`;
+-  const counts = new RegExp(String.raw`(?<!\d)(${amount})${unit} ?(${status})|(${status}) ?[:=]? ?(${separate}|${amount})${unit}`, "gi");
+-  const label = new RegExp(`^(?:${status})`, "i");
+-  return { counts, label, status };
+-}
+-const { counts, label: countLabel, status: countStatus } = countPatterns();
+-
+@@ -141,4 +119 @@
+-const flagSeparator = /(?:(?![ \t]*[\p{L}\p{N}_])|(?=[ \t]+(?:because|since|due to|reason|but|until)\b|[ \t]*(?:因|原因|理由|但)|[ \t]+[\p{L}_][\p{L}\p{N}_-]*(?:[ \t]+[\p{L}_][\p{L}\p{N}_-]*)*[ \t]*[:=]))/u;
+-// “failed=no 12 passed” 与 “failed=no skipped 0” 都有下一个数值字段。
+-// 复用数量表头，避免把前一个 no 当成后面数量的否定词。
+-const flagEnd = "(?:" + flagSeparator.source + String.raw`|(?=[ \t]+(?:\d|(?:${countStatus})[ \t]+\d)))`;
++const flagEnd = /(?:(?![ \t]*[\p{L}\p{N}_])|(?=[ \t]+(?:because|since|due to|reason|but|until)\b|[ \t]*(?:因|原因|理由|但)|[ \t]+[\p{L}_]+[ \t]*[:=]))/u;
+@@ -146,2 +121,2 @@
+-const flag = new RegExp(flagKey.source + "(" + flagValue + "|(?:yes|no|是|否)" + flagEnd + ")", "gimu");
+-const negativeFlag = new RegExp("^(?:no|否)" + flagEnd, "iu");
++const flag = new RegExp(flagKey.source + "(" + flagValue + "|(?:yes|no|是|否)" + flagEnd.source + ")", "gimu");
++const negativeFlag = new RegExp("^(?:no|否)" + flagEnd.source, "iu");
+@@ -155,3 +130,2 @@
+-  // 保留字段边界。避免与前一字段的零拼成“0 failed”，也避免在
+-  // “passed=yes 0 failed” 中把后面的零当作通过数量。
+-  if (/^(?:true|yes|是)$/i.test(value)) return positive ? "passed," : ", failed,";
++  // 分隔失败标志，避免与前一字段的零拼成“0 failed”。
++  if (/^(?:true|yes|是)$/i.test(value)) return positive ? "passed" : ", failed,";
+@@ -162 +136 @@
+-/** 只在检查副本上归一排版、退出码与显式真假值。宿主首行、回执原文、日志和恢复请求都保持原值。 */
++/** 只在检查副本上归一排版与显式真假值。宿主首行、回执原文、日志和恢复请求都保持原值。 */
+@@ -172,4 +145,0 @@
+-    // 先将独立退出码换成明确边界，让 “passed=no exit-code=0” 中的 no
+-    // 一次归给它自己的键。后续范围和状态检查使用同一份归一结果。
+-    .replace(EXIT_CODE,
+-      (_field, code: string) => /[1-9]/.test(code) ? ", failed," : ",")
+@@ -189,0 +160,22 @@
++// 数量可以出现在四种表头的任一侧。识别状态、范围和数量时不能各列一份同义词。
++const CHANGE_COUNT = /\b(?:(?:further|additional|more) )?(?:changes? (?:required|requested)|(?:required|requested) changes?)\b/i;
++// 先统一解析计数，再区分“结果是否通过”和“是否写明了对象”。
++// 两处各列一遍数量格式会把退出码或零项失败当成测试名或评审对象。
++const EXIT_CODE = /(?:(?<![\w./-])(?:exit(?:[ _-]?(?:code|status))?|return[ _-]?code|rc)\b|退出(?:码|状态码?))["']?[ \t]*[:=]?[ \t]*["']?([+-]?\d+)/gi;
++function countPatterns() {
++  const status = [
++    CHANGE_COUNT,
++    /(?:校验|测试|检查)(?:通过|失败|未执行|未运行|已?被?跳过)|通过|失败(?:用例)?|错误|未执行|未运行|已?跳过/,
++    /\b(?:tests?|checks?) (?:(?:was|were) )?(?:pass(?:ed)?|run|not run|skip(?:ped)?|fail(?:ed)?)\b/,
++    /(?<![\w./-])(?:pass(?:ed)?|fail(?:ed|ures?)?|errors?|skip(?:ped)?|not run)\b/,
++  ].map(pattern => pattern.source).join("|");
++  const amount = /\d+(?:(?: ?[/⁄] ?| (?:out )?of )\d+|(?:\.\d+)? ?%)?/.source;
++  const unit = / ?[项个条次]?/.source;
++  // “passed: 12 / 0 failed” 用斜线分隔两个已标注的字段。先保留后一项的数量。
++  const separate = String.raw`\d+(?= / \d+${unit} ?(?:${status})(?! ?[:=\d]))`;
++  const counts = new RegExp(String.raw`(?<!\d)(${amount})${unit} ?(${status})|(${status}) ?[:=]? ?(${separate}|${amount})${unit}`, "gi");
++  const label = new RegExp(`^(?:${status})`, "i");
++  return { counts, label };
++}
++const { counts, label: countLabel } = countPatterns();
++
+@@ -357,0 +350 @@
++    .replace(EXIT_CODE, ",")
+@@ -459,0 +453,4 @@
++    // 退出码独立核对。移除零值并留下边界，否则 “exit code 0 OK”
++    // 会被当作零项通过，或者前一条通过声明会盖住非零退出码。
++    .replace(EXIT_CODE,
++      (_field, code: string) => /[1-9]/.test(code) ? ", failed," : ",")
+--- a/test/unit/close-evidence.test.ts
++++ b/test/unit/close-evidence.test.ts
+@@ -144 +143,0 @@
+-    "Checked patch. approved=no exit-code=0", "Checked patch. **Approved:** **no** **exit code:** **0**",
+@@ -189,5 +187,0 @@
+-    "Checked patch. approved=yes exit-code=0", "Checked patch passed. failed=no exit code 0",
+-    "Checked patch passed. failed=no exit-code=0", "Checked patch passed. failed=no exit_code=0",
+-    "Checked patch. Approved: no issues found. Exit-code=0",
+-    "Checked patch passed. failed=no 0 errors", "Checked patch passed. failed=no skipped 0",
+-    "Checked patch. approved=yes 0 errors", "已检查补丁，通过：是 0 项跳过",
+@@ -253,7 +246,0 @@
+-    "npm test passed=no exit-code=0", "npm test passed=no exit code=0", "npm test passed=no exit_code=0",
+-    "npm test **passed:** **no** **exit code:** **0**", "npm test 通过：否 退出码 0",
+-    "npm test passed=no return code 0", "npm test ok=no exit status 0", "npm test passed. failed=yes exit-code=0",
+-    "npm test passed. approved=no review-status=OK", "npm test passed=no tests passed: 12",
+-    "npm test passed=no 0 failed", "npm test approved=no 12/12 tests passed", "npm test 通过：否 0 项跳过",
+-    "npm test passed. skipped=yes 0 failures", "npm test approved=no skipped 0", "npm test passed=no failed 0",
+-    "npm test passed=yes 1 failed", "npm test approved=yes 10/12 tests passed",
+@@ -307,6 +293,0 @@
+-    "npm test passed. failed=no exit-code=0", "npm test passed. failed=no exit code=0", "npm test passed. failed=no exit_code=0",
+-    "npm test passed. **failed:** **no** **exit code:** **0**", "npm test 通过，失败：否 退出码 0",
+-    "npm test passed: no issues found, exit code 0", "npm test passed. skipped=no return code 0",
+-    "npm test passed. failed=no 0 errors", "npm test passed. skipped=no 12/12 tests passed",
+-    "npm test passed. failed=no skipped 0", "npm test 通过，未运行：否 0 项失败",
+-    "npm test passed=yes 0 failed", "npm test approved=yes 0 errors", "npm test 通过：是 0 项跳过",
+@@ -380,4 +360,0 @@
+-    "approved=no exit-code=0", "approved=no exit code=0", "approved=no exit_code=0", "Approved: no return code 0",
+-    "**approved:** **no** **exit code:** **0**", "Failed: yes exit status 0", "通过：否 退出码 0",
+-    "approved=no 0 errors", "passed=no 12/12 tests passed", "通过：否 0 项失败", "approved=no skipped 0",
+-    "approved=yes 1 failed",
+--- a/test/unit/omp-close.test.mjs
++++ b/test/unit/omp-close.test.mjs
+@@ -70,7 +69,0 @@
+-  'npm test passed=no exit-code=0', 'npm test passed=no exit code=0', 'npm test passed=no exit_code=0',
+-  'npm test **passed:** **no** **exit code:** **0**', 'npm test 通过：否 退出码 0',
+-  'npm test passed=no return code 0', 'npm test ok=no exit status 0', 'npm test passed. failed=yes exit-code=0',
+-  'npm test passed. approved=no review-status=OK', 'npm test passed=no tests passed: 12',
+-  'npm test passed=no 0 failed', 'npm test approved=no 12/12 tests passed', 'npm test 通过：否 0 项跳过',
+-  'npm test passed. skipped=yes 0 failures', 'npm test approved=no skipped 0', 'npm test passed=no failed 0',
+-  'npm test passed=yes 1 failed', 'npm test approved=yes 10/12 tests passed',
+@@ -113,6 +105,0 @@
+-  'npm test passed. failed=no exit-code=0', 'npm test passed. failed=no exit code=0', 'npm test passed. failed=no exit_code=0',
+-  'npm test passed. **failed:** **no** **exit code:** **0**', 'npm test 通过，失败：否 退出码 0',
+-  'npm test passed: no issues found, exit code 0', 'npm test passed. skipped=no return code 0',
+-  'npm test passed. failed=no 0 errors', 'npm test passed. skipped=no 12/12 tests passed',
+-  'npm test passed. failed=no skipped 0', 'npm test 通过，未运行：否 0 项失败',
+-  'npm test passed=yes 0 failed', 'npm test approved=yes 0 errors', 'npm test 通过：是 0 项跳过',
+--- a/test/unit/omp-review.test.mjs
++++ b/test/unit/omp-review.test.mjs
+@@ -51 +50,0 @@
+-    'Checked patch. approved=no exit-code=0', 'Checked patch. **Approved:** **no** **exit code:** **0**',
+@@ -85,5 +83,0 @@
+-    'Checked patch. approved=yes exit-code=0', 'Checked patch passed. failed=no exit code 0',
+-    'Checked patch passed. failed=no exit-code=0', 'Checked patch passed. failed=no exit_code=0',
+-    'Checked patch. Approved: no issues found. Exit-code=0',
+-    'Checked patch passed. failed=no 0 errors', 'Checked patch passed. failed=no skipped 0',
+-    'Checked patch. approved=yes 0 errors', '已检查补丁，通过：是 0 项跳过',
+@@ -139,4 +132,0 @@
+-    'approved=no exit-code=0', 'approved=no exit code=0', 'approved=no exit_code=0', 'Approved: no return code 0',
+-    '**approved:** **no** **exit code:** **0**', 'Failed: yes exit status 0', '通过：否 退出码 0',
+-    'approved=no 0 errors', 'passed=no 12/12 tests passed', '通过：否 0 项失败', 'approved=no skipped 0',
+-    'approved=yes 1 failed',

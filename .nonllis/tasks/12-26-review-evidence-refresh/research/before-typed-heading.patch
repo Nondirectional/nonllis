@@ -1,0 +1,227 @@
+--- a/extensions/nonllis/close-evidence.ts
++++ b/extensions/nonllis/close-evidence.ts
+@@ -51,4 +51 @@
+-  // 宿主协议状态、是否执行的声明也可能跟在角色名之后。无论怎样
+-  // 排版，这些词本身都不提供线程号或报告位置。
+-  const state = /done|pass(?:ed)?|ok|approved|fail(?:ed)?|blocked|partial|needsdecision|pending|expired|stale|incomplete|skipped|cancel(?:led|ed)|timeout|inprogress|通过|失败|阻塞|取消|过期|暂缓|失效|待/.source;
+-  const action = /started|launched|assigned|required|performed|conducted|provided|executed|run|yet|无法|完成|启动|派发|进行|确认|执行|验证|开展|做|取得|收到|返回|结论|结果|回执|尚未/.source;
++  const state = /done|pass(?:ed)?|ok|approved|fail(?:ed)?|blocked|pending|started|launched|assigned|required|performed|conducted|provided|通过|完成|启动|失败|阻塞|派发|进行|确认/.source;
+@@ -56 +53 @@
+-  return !id.replace(new RegExp(`${roles}|${state}|${action}|${empty}`, "gi"), "");
++  return !id.replace(new RegExp(`${roles}|${state}|${empty}`, "gi"), "");
+@@ -149 +146 @@
+-const flagKey = /(?<![\w./-])["']?(pass(?:ed)?|ok|approved|fail(?:ed|ures?)?|skip(?:ped)?|errors?|not (?:run|passed|approved)|(?:未|没有|没|不|无法|不能|并非)?通过|失败|已?跳过|未执行|未运行|错误)["']?[ \t]*[:=][ \t]*/;
++const flagKey = /(?<![\w./-])["']?(pass(?:ed)?|ok|approved|fail(?:ed)?|skip(?:ped)?|errors?|not (?:run|passed|approved)|(?:未|没有|没|不|无法|不能|并非)?通过|失败|跳过|未执行|未运行|错误)(?: (?:tests?|checks?|test cases?)|测试(?:用例)?)?["']?[ \t]*[:=][ \t]*/;
+@@ -156,4 +153 @@
+-const checkKind = /(?:unit|integration|regression|e2e|end[- ]to[- ]end)[ -]/.source;
+-const checkName = /(?:test[ -]?cases?|cases?|tests?|checks?)/.source;
+-const checkType = `(?:${checkKind})?${checkName}`;
+-const typedCheck = new RegExp(String.raw`\b(${checkKind})?(${checkName})\b`, "gi");
++const checkType = /(?:(?:unit|integration|regression|e2e|end[- ]to[- ]end)[ -])?(?:test[ -]?cases?|cases?|tests?|checks?)/.source;
+@@ -161,21 +154,0 @@
+-// 倒装只在显式赋值前交换。“Passed unit checks: false” 和正序
+-// 进入同一套计数与真假值处理，并保留单元、集成等检查范围。
+-// 紧邻的上一字段可能以结果词结尾。保留 “status=ERROR tests=passed”
+-// 与 “no tests skipped tests=passed” 的第一项，不能把它换到下一项里。
+-const reversedCheck = new RegExp(String.raw`(?<![\w./-])(?<!\bnot )(not (?:passed|approved)|${resultWord}|failures?|errors?) (${checkType})(?=["']? ?[:=])`, "gi");
+-const reversedChineseCheck = /((?:未|没有|没|不|无法|不能|并非)?通过|失败|已?跳过|未执行|未运行|错误) ?((?:(?:单元|集成|回归|端到端) ?)?(?:测试(?:用例)?|用例|检查|校验))(?=["']? ?[:=])/g;
+-const precedingStatus = new RegExp(String.raw`${STATUS_FIELD.source}["']? ?[:=] ?["']?$`, "i");
+-
+-function orderCheck(field: string, result: string, suite: string, index: number, text: string): string {
+-  const before = text.slice(0, index);
+-  const after = text.slice(index + field.length);
+-  if (/^["']? ?[:=] ?["']?(?:(?:pass(?:ed)?|approved|ok)\b|通过)/i.test(after)) return field;
+-  // “no tests skipped” 否定整个短语。“failed=no Failed tests: 0”
+-  // 的 no 有自己的键，不能吞掉后面的倒装表头。
+-  if (/\b(?:no|without) (?:tests? |checks? )?$/i.test(before) && !/[:=] ?no $/i.test(before)) return field;
+-  // “Review: Passed unit tests: false” 是标题和一个复合表头。
+-  // “review_status=ERROR tests=0” 的 tests 是另一个独立键。
+-  if (precedingStatus.test(before) && /^(?:tests?|checks?|测试|检查|校验)$/i.test(suite) &&
+-    (/= ?["']?$/.test(before) || /^["']? ?=/.test(after))) return field;
+-  return suite + (/^[a-z]/i.test(result) ? " " : "") + result;
+-}
+@@ -240,3 +212,0 @@
+-    .replace(/[ \t]+/g, " ")
+-    .replace(reversedCheck, orderCheck)
+-    .replace(reversedChineseCheck, orderCheck)
+@@ -474,2 +444 @@
+-    .replace(typedCheck, (_, kind: string | undefined, name: string) =>
+-      (retainSuite ? kind ?? "" : "") + (/^checks?$/i.test(name) ? "checks" : "tests"))
++    .replace(/\b((?:unit|integration|regression|e2e|end[- ]to[- ]end)[ -])?(?:test[ -]?cases?|cases?|tests?)\b/gi, retainSuite ? "$1tests" : "tests")
+@@ -477 +446 @@
+-    .replace(/(单元|集成|回归|端到端)?(?:测试 *用例|用例|测试|检查|校验)/g, retainSuite ? "$1测试" : "测试")
++    .replace(/(单元|集成|回归|端到端)?(?:测试 *用例|用例|测试)/g, retainSuite ? "$1测试" : "测试")
+@@ -485,0 +455,4 @@
++    // “Failed tests: 0” 与 “Tests failed: 0” 表达相同的字段。只交换
++    // 紧接显式数量的词，避免修改 “0 failed tests passed: 5” 的边界。
++    .replace(/(?<![\w./-])(pass(?:ed)?|fail(?:ed)?|skip(?:ped)?|not run) (tests?|checks?)(?= ?[:=] ?\d)/gi, "$2 $1")
++    .replace(/(通过|失败|已?跳过|未执行|未运行) *(测试|检查|校验)(?= ?[:=] ?\d)/g, "$2$1")
+--- a/test/unit/close-evidence.test.ts
++++ b/test/unit/close-evidence.test.ts
+@@ -215,16 +214,0 @@
+-    "Checked patch passed. Failed unit tests: false", "Checked patch passed. {\"Failed unit tests\":false}",
+-    "Checked patch passed. Skipped integration checks: false", "Checked patch passed. Unit checks failed: no",
+-    "Checked patch passed. Not run end-to-end tests: 0", "Checked patch passed. Skipped unit checks: 0",
+-    "Checked patch passed. Failed e2e tests: none", "Checked patch passed. failed regression test cases: 0",
+-    "Checked patch passed. 失败单元测试：否", "Checked patch passed. 跳过集成检查：否",
+-    "Checked patch passed. 已跳过单元测试：否", "Checked patch passed. 未执行回归测试：否",
+-    "Passed unit tests: true", "Approved regression checks: 12",
+-    "OK end-to-end test cases: yes", "Passed integration checks: 12/12",
+-    "Unit tests passed: true", "通过单元测试：是",
+-    "通过回归检查：12",
+-    "Checked patch passed. Not passed unit checks: false", "Checked patch passed. Not approved regression tests: no",
+-    "Checked patch passed. 未通过单元测试：否", "Checked patch passed. 失败 集成 测试：否",
+-    "Checked patch passed. Failed  unit  checks: false",
+-    "Checked patch passed. Review: Failed unit checks: false", "Checked patch. Review: Passed unit tests: true",
+-    "Checked patch passed. failed=no Failed tests: 0", "Checked patch passed. skipped=no Failed unit tests: false",
+-    "Checked patch. approved: no failures tests=passed",
+@@ -336,19 +319,0 @@
+-    "npm test passed. Passed unit tests: false", "npm test passed. Unit tests passed: false",
+-    "npm test passed. {\"Passed unit tests\":false}", "npm test passed. {\"Failed unit tests\":true}",
+-    "npm test passed. Failed integration checks: true", "npm test passed. Skipped end-to-end tests: yes",
+-    "npm test passed. Passed integration checks: 0", "npm test passed. Integration checks passed: 0",
+-    "npm test passed. Passed integration checks: zero", "npm test passed. Approved e2e test cases: no",
+-    "npm test passed. Not run regression tests: true", "npm test passed. Unit checks passed: 0/12",
+-    "npm test passed. Passed end to end checks: 0", "npm test passed. 通过单元测试：否",
+-    "npm test passed. 失败集成检查：是", "npm test passed. 通过端到端检查：0",
+-    "npm test passed. 通过回归测试：0/12", "npm test passed. 已跳过单元测试：是",
+-    "npm test passed. 跳过回归检查：是", "npm test. Passed unit tests: false",
+-    "npm test {\"Passed unit tests\":false}", "npm test. Passed integration checks: 0",
+-    "npm test passed. Not passed unit checks: true", "npm test passed. Unit checks not passed: true",
+-    "npm test passed. Not approved unit tests: yes", "npm test passed. 未通过单元测试：是",
+-    "npm test passed. 单元测试未通过：是", "npm test passed. 通过 集成 测试：否",
+-    "npm test passed. Passed  unit  checks: false", "npm test passed. Passed  integration  checks: 0",
+-    "npm test passed. Passed unit checks: false", "npm test passed. 未通过回归测试：是",
+-    "npm test passed. Status: Passed unit tests: false", "npm test passed. 评审：通过单元测试：否",
+-    "npm test passed. review_status: ERROR tests=passed", "npm test passed. status=ERROR tests=0",
+-    "npm test passed=no Failed tests: 0", "npm test passed. failed=no Failed tests: 1",
+@@ -431,16 +395,0 @@
+-    "npm test passed. Failed unit tests: false", "npm test passed. {\"Failed unit tests\":false}",
+-    "npm test passed. Skipped integration checks: false", "npm test passed. Unit checks failed: no",
+-    "npm test passed. Not run end-to-end tests: 0", "npm test passed. Skipped unit checks: 0",
+-    "npm test passed. Failed e2e tests: none", "npm test passed. failed regression test cases: 0",
+-    "npm test passed. 失败单元测试：否", "npm test passed. 跳过集成检查：否",
+-    "npm test passed. 已跳过单元测试：否", "npm test passed. 未执行回归测试：否",
+-    "npm test. Passed unit tests: true", "npm test. Approved regression checks: 12",
+-    "npm test. OK end-to-end test cases: yes", "npm test. Passed integration checks: 12/12",
+-    "npm test. Unit tests passed: true", "npm test. 通过单元测试：是",
+-    "npm test. 通过回归检查：12",
+-    "npm test passed. Not passed unit checks: false", "npm test passed. Not approved regression tests: no",
+-    "npm test passed. 未通过单元测试：否", "npm test passed. 失败 集成 测试：否",
+-    "npm test passed. Failed  unit  checks: false",
+-    "npm test passed. Review: Failed unit checks: false", "npm test. Review: Passed unit tests: true",
+-    "npm test passed. failed=no Failed tests: 0", "npm test passed. failed=no Failed checks: zero",
+-    "npm test passed. skipped=no Failed unit tests: false", "npm test passed: no failures tests=passed",
+@@ -555,18 +503,0 @@
+-    "Passed unit tests: false", "Unit tests passed: false",
+-    "{\"Passed unit tests\":false}", "{\"Failed unit tests\":true}",
+-    "Failed integration checks: true", "Skipped end-to-end tests: yes",
+-    "Passed integration checks: 0", "Integration checks passed: 0",
+-    "Passed integration checks: zero", "Approved e2e test cases: no",
+-    "Not run regression tests: true", "Unit checks passed: 0/12",
+-    "Passed end to end checks: 0", "通过单元测试：否",
+-    "失败集成检查：是", "通过端到端检查：0",
+-    "通过回归测试：0/12", "已跳过单元测试：是",
+-    "跳过回归检查：是",
+-    "Not passed unit checks: true", "Unit checks not passed: true",
+-    "Not approved unit tests: yes", "未通过单元测试：是",
+-    "单元测试未通过：是", "通过 集成 测试：否",
+-    "Passed  unit  checks: false", "Passed  integration  checks: 0",
+-    "Passed unit checks: false", "未通过回归测试：是",
+-    "Review: Passed unit tests: false", "Review: Passed unit tests: 0", "评审：通过单元测试：否",
+-    "review_status: ERROR tests=passed", "status=ERROR tests=0",
+-    "passed=no Failed tests: 0", "failed=no Failed tests: 1",
+@@ -884,9 +814,0 @@
+-    "PARTIAL", "BLOCKED", "BLOCKED 无法验证", "NEEDS_DECISION",
+-    "DONE PASS", "DONE FAIL", "review expired", "review incomplete",
+-    "review not run", "independent review not performed", "not reviewed", "Cancelled",
+-    "reviewer cancelled", "review skipped", "review not started", "Review not yet conducted",
+-    "No review was executed", "没有执行独立评审", "未执行独立评审", "未做独立评审",
+-    "未开展独立评审", "独立评审未执行", "没有做独立复核", "独立复核未开展",
+-    "尚未进行独立评审", "独立审查未完成", "待评审", "未派发",
+-    "已取消", "已过期", "暂缓", "未取得独立评审结论",
+-    "未收到评审结果", "没有独立评审回执", "未返回复核结论",
+@@ -902,2 +823,0 @@
+-    "BLOCKED-report.md", "./PARTIAL.md", "/root/partial-1", "reviewer: NEEDS_DECISION-17",
+-    "reviewer #1034", "报告：审批未执行-2026",
+@@ -1004,2 +924 @@
+-    for (const source of ["?", "{}", "null", "undefined", "No independent review", "未进行独立评审",
+-      "PARTIAL", "BLOCKED 无法验证", "NEEDS_DECISION", "未执行独立评审", "未做独立评审"]) {
++    for (const source of ["?", "{}", "null", "undefined", "No independent review", "未进行独立评审"]) {
+--- a/test/unit/omp-close.test.mjs
++++ b/test/unit/omp-close.test.mjs
+@@ -116,19 +115,0 @@
+-  'npm test passed. Passed unit tests: false', 'npm test passed. Unit tests passed: false',
+-  'npm test passed. {"Passed unit tests":false}', 'npm test passed. {"Failed unit tests":true}',
+-  'npm test passed. Failed integration checks: true', 'npm test passed. Skipped end-to-end tests: yes',
+-  'npm test passed. Passed integration checks: 0', 'npm test passed. Integration checks passed: 0',
+-  'npm test passed. Passed integration checks: zero', 'npm test passed. Approved e2e test cases: no',
+-  'npm test passed. Not run regression tests: true', 'npm test passed. Unit checks passed: 0/12',
+-  'npm test passed. Passed end to end checks: 0', 'npm test passed. 通过单元测试：否',
+-  'npm test passed. 失败集成检查：是', 'npm test passed. 通过端到端检查：0',
+-  'npm test passed. 通过回归测试：0/12', 'npm test passed. 已跳过单元测试：是',
+-  'npm test passed. 跳过回归检查：是', 'npm test. Passed unit tests: false',
+-  'npm test {"Passed unit tests":false}', 'npm test. Passed integration checks: 0',
+-  'npm test passed. Not passed unit checks: true', 'npm test passed. Unit checks not passed: true',
+-  'npm test passed. Not approved unit tests: yes', 'npm test passed. 未通过单元测试：是',
+-  'npm test passed. 单元测试未通过：是', 'npm test passed. 通过 集成 测试：否',
+-  'npm test passed. Passed  unit  checks: false', 'npm test passed. Passed  integration  checks: 0',
+-  'npm test passed. Passed unit checks: false', 'npm test passed. 未通过回归测试：是',
+-  'npm test passed. Status: Passed unit tests: false', 'npm test passed. 评审：通过单元测试：否',
+-  'npm test passed. review_status: ERROR tests=passed', 'npm test passed. status=ERROR tests=0',
+-  'npm test passed=no Failed tests: 0', 'npm test passed. failed=no Failed tests: 1',
+@@ -200,16 +180,0 @@
+-  'npm test passed. Failed unit tests: false', 'npm test passed. {"Failed unit tests":false}',
+-  'npm test passed. Skipped integration checks: false', 'npm test passed. Unit checks failed: no',
+-  'npm test passed. Not run end-to-end tests: 0', 'npm test passed. Skipped unit checks: 0',
+-  'npm test passed. Failed e2e tests: none', 'npm test passed. failed regression test cases: 0',
+-  'npm test passed. 失败单元测试：否', 'npm test passed. 跳过集成检查：否',
+-  'npm test passed. 已跳过单元测试：否', 'npm test passed. 未执行回归测试：否',
+-  'npm test. Passed unit tests: true', 'npm test. Approved regression checks: 12',
+-  'npm test. OK end-to-end test cases: yes', 'npm test. Passed integration checks: 12/12',
+-  'npm test. Unit tests passed: true', 'npm test. 通过单元测试：是',
+-  'npm test. 通过回归检查：12',
+-  'npm test passed. Not passed unit checks: false', 'npm test passed. Not approved regression tests: no',
+-  'npm test passed. 未通过单元测试：否', 'npm test passed. 失败 集成 测试：否',
+-  'npm test passed. Failed  unit  checks: false',
+-  'npm test passed. Review: Failed unit checks: false', 'npm test. Review: Passed unit tests: true',
+-  'npm test passed. failed=no Failed tests: 0', 'npm test passed. failed=no Failed checks: zero',
+-  'npm test passed. skipped=no Failed unit tests: false', 'npm test passed: no failures tests=passed',
+--- a/test/unit/omp-review.test.mjs
++++ b/test/unit/omp-review.test.mjs
+@@ -111,16 +110,0 @@
+-    'Checked patch passed. Failed unit tests: false', 'Checked patch passed. {"Failed unit tests":false}',
+-    'Checked patch passed. Skipped integration checks: false', 'Checked patch passed. Unit checks failed: no',
+-    'Checked patch passed. Not run end-to-end tests: 0', 'Checked patch passed. Skipped unit checks: 0',
+-    'Checked patch passed. Failed e2e tests: none', 'Checked patch passed. failed regression test cases: 0',
+-    'Checked patch passed. 失败单元测试：否', 'Checked patch passed. 跳过集成检查：否',
+-    'Checked patch passed. 已跳过单元测试：否', 'Checked patch passed. 未执行回归测试：否',
+-    'Passed unit tests: true', 'Approved regression checks: 12',
+-    'OK end-to-end test cases: yes', 'Passed integration checks: 12/12',
+-    'Unit tests passed: true', '通过单元测试：是',
+-    '通过回归检查：12',
+-    'Checked patch passed. Not passed unit checks: false', 'Checked patch passed. Not approved regression tests: no',
+-    'Checked patch passed. 未通过单元测试：否', 'Checked patch passed. 失败 集成 测试：否',
+-    'Checked patch passed. Failed  unit  checks: false',
+-    'Checked patch passed. Review: Failed unit checks: false', 'Checked patch. Review: Passed unit tests: true',
+-    'Checked patch passed. failed=no Failed tests: 0', 'Checked patch passed. skipped=no Failed unit tests: false',
+-    'Checked patch. approved: no failures tests=passed',
+@@ -217,18 +200,0 @@
+-    'Passed unit tests: false', 'Unit tests passed: false',
+-    '{"Passed unit tests":false}', '{"Failed unit tests":true}',
+-    'Failed integration checks: true', 'Skipped end-to-end tests: yes',
+-    'Passed integration checks: 0', 'Integration checks passed: 0',
+-    'Passed integration checks: zero', 'Approved e2e test cases: no',
+-    'Not run regression tests: true', 'Unit checks passed: 0/12',
+-    'Passed end to end checks: 0', '通过单元测试：否',
+-    '失败集成检查：是', '通过端到端检查：0',
+-    '通过回归测试：0/12', '已跳过单元测试：是',
+-    '跳过回归检查：是',
+-    'Not passed unit checks: true', 'Unit checks not passed: true',
+-    'Not approved unit tests: yes', '未通过单元测试：是',
+-    '单元测试未通过：是', '通过 集成 测试：否',
+-    'Passed  unit  checks: false', 'Passed  integration  checks: 0',
+-    'Passed unit checks: false', '未通过回归测试：是',
+-    'Review: Passed unit tests: false', 'Review: Passed unit tests: 0', '评审：通过单元测试：否',
+-    'review_status: ERROR tests=passed', 'status=ERROR tests=0',
+-    'passed=no Failed tests: 0', 'failed=no Failed tests: 1',

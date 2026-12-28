@@ -1,0 +1,76 @@
+--- a/extensions/nonllis/close-evidence.ts
++++ b/extensions/nonllis/close-evidence.ts
+@@ -229 +229 @@
+-    const state = left ?? right;
++    // 无测试名的汇总可写 “1 skipped”，但不要把 “Skipped 2 files” 算成跳过测试。
+@@ -231,7 +231,3 @@
+-    // 只豁免明确的文件等对象，数量放在前后均可。不能把下一个字段或原因
+-    // 当成对象，否则 “skipped: 1 passed: 5” 的首项会被当作无关描述删掉。
+-    if (!/[:=]/.test(match[0]) && (
+-      (/^skipped$/i.test(state) && /^(?:(?:generated|temporary|ignored|untracked) )?(?:files?|director(?:y|ies)|folders?|lines?)\b/i.test(tail)) ||
+-      (/^已?跳过$/.test(state) && /^(?:的 *)?(?:临时|生成的?|无关)?(?:文件夹?|目录|代码行)(?=$|[ \t.,;!?。、])/.test(tail))
+-    )) continue;
+-    const success = /通过$|\bpassed$|^(?:tests?|checks?) (?:(?:was|were) )?run$/i.test(state);
++    if (left && /^(?:skipped|not run|未执行|未运行|已?跳过)$/i.test(left) && /^\p{L}/u.test(tail) &&
++        !/^(?:(?:(?:integration|unit|regression) )?(?:tests?|checks?)\b|(?:集成|单元|回归)?(?:校验|测试|检查))/i.test(tail)) continue;
++    const success = /通过$|\bpassed$|^(?:tests?|checks?) (?:(?:was|were) )?run$/i.test(left ?? right);
+--- a/test/unit/close-evidence.test.ts
++++ b/test/unit/close-evidence.test.ts
+@@ -208,42 +207,0 @@
+-  it.each([
+-    "pytest: skipped: 0 passed: 5",
+-    "npm test 通过，跳过：0 失败：0",
+-    "npm test passed. Skipped 2 files",
+-    "npm test 通过，跳过 2 个目录",
+-    "npm test passed. Skipped 2 generated files",
+-    "npm test 通过，跳过 2 个临时文件",
+-    "npm test passed. 2 skipped files.",
+-    "npm test 通过，2 个已跳过的目录",
+-    "npm test 通过，已跳过 2 个文件",
+-    "npm test passed. 2 skipped directories.",
+-    "lint passed. 2 skipped generated files.",
+-    "npm test passed, 2 skipped lines.",
+-    "npm test 通过，2 项已跳过的文件。",
+-    "npm test passed. 2 skipped files. 0 skipped",
+-    "npm test passed. 0 skipped tests, 0 failed",
+-  ])("保留零值、文件或目录跳过说明 %s", test => {
+-    expect(() => validateCloseInput({ ...validParams(), tests: [test] })).not.toThrow();
+-  });
+-
+-  it.each([
+-    "pytest: skipped: 1 passed: 5",
+-    "npm test 通过，跳过：1 失败：0",
+-    "pytest: skipped 1 passed 5",
+-    "npm test 通过，跳过 1 失败 0",
+-    "npm test: skipped 1 due to dependency; lint passed",
+-    "pytest: skipped: 2 remaining unverified, passed: 5",
+-    "npm test 通过，未运行 2 项因文件缺失",
+-    "npm test passed. 2 skipped tests.",
+-    "npm test 通过，2 个已跳过的检查",
+-    "npm test passed. 2 tests skipped: 0",
+-    "npm test passed. 2 skipped files. 1 skipped",
+-    "npm test passed. 1 skipped tests, 0 failed",
+-    "npm test 通过，跳过 2 个测试，0 个失败",
+-    "npm test 通过，跳过 2 个文件，1 项检查未执行",
+-    "npm test passed. 2 skipped files and 1 skipped test",
+-    "npm test passed. Tests skipped: 1 files checked: 2",
+-    "npm test 通过，检查已跳过：2 文件数：0",
+-  ])("后续字段与原因不能抹掉非零跳过数 %s", test => {
+-    expect(() => validateCloseInput({ ...validParams(), tests: [test] })).toThrow(/tests/);
+-  });
+-
+--- a/test/unit/omp-close.test.mjs
++++ b/test/unit/omp-close.test.mjs
+@@ -40,12 +39,0 @@
+-it.each(['pytest: skipped: 1 passed: 5', 'npm test 通过，跳过：1 失败：0',
+-  'npm test passed. 2 skipped tests.', 'npm test 通过，2 个已跳过的检查'])(
+-  '预览核对裸汇总中的非零跳过数 %j', test => {
+-    expect(() => validatePreview({ ...spec, tests: [test] })).toThrow(/passing checks/);
+-  });
+-
+-it.each(['pytest: skipped: 0 passed: 5', 'npm test 通过，跳过：0 失败：0',
+-  'npm test passed. 2 skipped files.', 'npm test 通过，2 个已跳过的目录'])(
+-  '预览保留零跳过和不相关的文件统计 %j', test => {
+-    expect(() => validatePreview({ ...spec, tests: [test] })).not.toThrow();
+-  });
+-

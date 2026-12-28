@@ -1,0 +1,407 @@
+--- a/extensions/nonllis/close-evidence.ts
++++ b/extensions/nonllis/close-evidence.ts
+@@ -41 +41 @@
+-const LAUNCH = /\b(?:started|launched|spawned)\b/i;
++const LAUNCH = /(?:评审|复核|审查)(?:已|刚)?(?:启动|开始|派发)|(?:启动|开始|派发)(?:独立)?(?:评审|复核|审查)|\b(?:started|launched|spawned)\b/i;
+@@ -45,5 +45,3 @@
+-const reviewName = /(?:评审|审核|审查|复审|复核|初审|自检|验收)(?:员|人|者|任务)?(?:结果|结论|意见|回执|状态|证据)?/.source;
+-const dispatch = /(?:启动|开始|发起|派发|分配|指派)/.source;
+-const reviewAction = String.raw`(?:${dispatch}|获得?|做|进行|开展|执行|安排|完成|提交|取得|确认|返回|核实|验证|收到|出具|出)(?:过|完毕)?(?:结果|结论|意见|回执|证据)?`;
+-const reviewMissing = String.raw`(?:没有|没|未|不曾) *(?:能|曾|被)? *${reviewAction}`;
+-const assignment = /(?:initiated|assigned|dispatched|requested|scheduled|launched|started|spawned)/.source;
++const reviewName = /(?:评审|审核|审查|复审|复核|初审|自检|验收)(?:结果|结论|意见|回执|状态|证据)?/.source;
++const reviewAction = /(?:获得?|做|发起|启动|开始|进行|开展|执行|安排|完成|提交|取得|确认|返回|核实|验证|收到|出具|出)(?:过|完毕)?(?:结果|结论|意见|回执|证据)?/.source;
++const reviewMissing = String.raw`(?:没有|没|未|不曾) *(?:能|曾)? *${reviewAction}`;
+@@ -75 +73 @@
+-  const action = /attempted|finished|performed|conducted|provided|executed|run|yet|received|completed?|tookplace|takenplace|happened|carriedout|confirmed|available|accepted|verified|无法|结论|结果|回执|证据|意见|状态|尚未/.source;
++  const action = /started|launched|spawned|attempted|finished|assigned|performed|conducted|provided|executed|run|yet|received|completed?|tookplace|takenplace|happened|carriedout|confirmed|available|accepted|verified|无法|派发|结论|结果|回执|证据|意见|状态|尚未/.source;
+@@ -78 +76 @@
+-    stopped, uncertain, noStatus, roles, state, action, assignment, empty];
++    stopped, uncertain, noStatus, roles, state, action, empty];
+@@ -297,13 +295,2 @@
+-const inlineCommand = new RegExp(testCommand, "i");
+-const selector = /[ \t]+(?:-[tkg]|--testNamePattern|--test-name-pattern|--grep)(?:=|[ \t]+|(?=["']|$))/iy;
+-const quotedWord = /"(?:[^"\\\r\n\u2028\u2029]|\\.)*"|'[^'\r\n\u2028\u2029]*'/.source;
+-const commandWord = new RegExp(String.raw`[ \t]+(?:[^\s"'\\;|&,。]|\\.|${quotedWord})+(?=$|[\s;|&,。])`, "uy");
+-// 参数只取一个值。引号内允许标点，右引号外或命令结束后的状态另行核对。
+-const selectorValue = new RegExp(String.raw`(?:${quotedWord}|(?:[^\s"'\\;|&,:。()[\]{}【】!?—–]|\\.)+)`, "uy");
+-// 行内代码已有明确的外边界，未加引号的 foo:passed 仍是同一个筛选值。
+-const codeSelectorValue = new RegExp(String.raw`(?:${quotedWord}|(?:[^\s"'\\;|&,。()[\]{}【】!?—–]|\\.)+)`, "uy");
+-
+-function inlineText(_span: string, _mark: string, body: string): string {
+-  // 标识符和字段名仍原样拼接，行内命令与紧贴的中文结论之间要有边界。
+-  return inlineCommand.test(body) ? withoutSelectors(body, true) + " " : body;
+-}
++const selector = /^(?:-t|-k|-g|--testNamePattern|--test-name-pattern|--grep)(?:=|$)/i;
++const commandWord = /[ \t]+((?:[^\s"'\\;|&,，。；：]|\\.|"(?:[^"\\\r\n\u2028\u2029]|\\.)*"|'[^'\r\n\u2028\u2029]*')+)(?=$|[\s;|&,，。；：])/uy;
+@@ -311,2 +298 @@
+-function withoutSelectors(value: string, inCode = false): string {
+-  const name = inCode ? codeSelectorValue : selectorValue;
++function withoutSelectors(value: string): string {
+@@ -315,0 +302 @@
++    let awaitingName = false;
+@@ -318,7 +305,6 @@
+-      selector.lastIndex = from;
+-      if (selector.test(value)) {
+-        kept += value.slice(start, from) + " ";
+-        name.lastIndex = selector.lastIndex;
+-        if (!name.test(value)) {
+-          // 缺值或引号未闭合，不能把后面的 passed 当作证据。
+-          kept += ", failed,";
++      commandWord.lastIndex = from;
++      const word = commandWord.exec(value);
++      if (!word) {
++        // 不能把不完整参数内的 passed 当作结果。
++        if (awaitingName || /^ +(?:-t|-k|-g|--testNamePattern|--test-name-pattern|--grep)=["']/i.test(value.slice(from))) {
++          kept += value.slice(start, from) + ", failed,";
+@@ -326 +311,0 @@
+-          break;
+@@ -328,2 +313 @@
+-        start = commands.lastIndex = name.lastIndex;
+-        continue;
++        break;
+@@ -331,2 +314,0 @@
+-      commandWord.lastIndex = from;
+-      if (!commandWord.test(value)) break;
+@@ -333,0 +316,5 @@
++      const flag = selector.exec(word[1]);
++      if (!awaitingName && !flag) continue;
++      kept += value.slice(start, from);
++      start = commands.lastIndex;
++      awaitingName = !awaitingName && flag?.[0] === word[1];
+@@ -369,2 +356,2 @@
+-    .replace(/(?<!\x60)(\x60{1,3})([^\x60\r\n\u2028\u2029]+)\1(?!\x60)/g, inlineText)
+-    .replace(/(?<!\*)(\*{1,3})(?![\s*])([^*\r\n\u2028\u2029]+)(?<!\s)\1(?!\*)/g, inlineText)
++    .replace(/(?<!\x60)(\x60{1,3})([^\x60\r\n\u2028\u2029]+)\1(?!\x60)/g, "$2")
++    .replace(/(?<!\*)(\*{1,3})(?![\s*])([^*\r\n\u2028\u2029]+)(?<!\s)\1(?!\*)/g, "$2")
+@@ -372,2 +359,3 @@
+-    .replace(/(?<![\p{L}\p{N}_])(_{1,3})(?![_\s])([^\r\n\u2028\u2029]+?)(?<![\s_])\1(?![\p{L}\p{N}_])/gu, inlineText);
+-  return withoutSelectors(plain.replace(/[ \t]+/g, " ")).replace(/[ \t]+/g, " ")
++    .replace(/(?<![\p{L}\p{N}_])(_{1,3})(?![_\s])([^\r\n\u2028\u2029]+?)(?<![\s_])\1(?![\p{L}\p{N}_])/gu, "$2")
++    .replace(/[ \t]+/g, " ");
++  return withoutSelectors(plain)
+@@ -441,5 +428,0 @@
+-  // 只说明派发或启动不能证明取得了结论。两种语序共用动作和右边界，
+-  // 保留“检查未派发评审的处理”等以该情形为检查对象的说明。
+-  const launched = String.raw`(?:已经|刚刚|刚|已|待|正在|还未|未|没有|没)? *(?:被 *)?${dispatch}(?:了|中)?`;
+-  const launchEnd = `(?:${boundary}|(?=给|至|到|并|后续|(?:测试|构建|检查)通过))`;
+-  const cnLaunch = new RegExp(String.raw`(?:${review}[:\s]*${launched}|${launched} *(?:独立 *)?${review})${launchEnd}`);
+@@ -471 +453,0 @@
+-  const enLaunch = new RegExp(String.raw`\b(?:re-?)?review(?:er)?s?(?:[ _-]?(?:status|state))?:? (?:(?:was|is|were|are|has|had|have|never|not|just|yet|already|been)[ _-])*${assignment}(?! changes?\b)(?:${boundaryAfter}|(?= to\b))`, "iu");
+@@ -497,2 +479 @@
+-    if (unresolved(text) || (isReview && (cnMissing.test(text) || enMissing.test(text) || noAction.test(text) ||
+-        cnLaunch.test(text) || enLaunch.test(text)))) return true;
++    if (unresolved(text) || (isReview && (cnMissing.test(text) || enMissing.test(text) || noAction.test(text)))) return true;
+@@ -512 +493 @@
+-  const absent = String.raw`(?:没有|未|没) *(?:被 *)?(?:进行|开展|执行|做|${dispatch})(?:过)?`;
++  const absent = /(?:没有|未|没) *(?:进行|开展|执行|做)(?:过)?/.source;
+@@ -518,2 +499,2 @@
+-    if (/^no independent review(?: (?:(?:was|is) )?(?:done|conducted|performed|carried out|assigned|dispatched|required|needed|necessary))?$/i.test(text) ||
+-        /^(?:an )?independent review was not (?:done|conducted|performed|carried out|assigned|dispatched)$/i.test(text)) return "";
++    if (/^no independent review(?: (?:(?:was|is) )?(?:done|conducted|performed|carried out|required|needed|necessary))?$/i.test(text) ||
++        /^(?:an )?independent review was not (?:done|conducted|performed|carried out)$/i.test(text)) return "";
+--- a/test/unit/close-evidence.test.ts
++++ b/test/unit/close-evidence.test.ts
+@@ -215,24 +214,0 @@
+-    "Checked patch. `npm test -- -t \"foo\"`：失败，构建通过",
+-    "Checked patch. `npm test -- -t \"foo\"`（退出码1），构建通过",
+-    "Checked patch. `npm test -- -t \"foo\"`:FAIL, build passed",
+-    "Checked patch. `npm test -- -t \"foo\"`(exit code 1), lint passed",
+-    "Checked patch. npm test -- -t \"foo\"：失败，构建通过",
+-    "Checked patch. npm test -- -t \"foo\"(exit code 1), lint passed",
+-    "Checked patch. npm test -- -t \"foo\"失败，构建通过",
+-    "Checked patch. `npm test -- -t \"foo\"`失败，构建通过",
+-    "Checked patch. `npm test -- -t \"foo\"`[FAIL], lint passed",
+-    "Checked patch. `npm test -- -t \"foo\"` (exit code 1) OK",
+-    "Checked patch. `npm test -- -t \"foo\"`—失败，构建通过",
+-    "Checked patch. `npm test -- -t \"foo\"`退出码 1，构建通过",
+-    "Checked patch. `npm test -- -t foo`失败，构建通过",
+-    "Checked patch. **npm test -- -t foo**：失败，构建通过",
+-    "Checked patch. npm test -- -t=foo:failed, lint passed",
+-    "Checked patch. npm test -- -t\"passed\"",
+-    "Checked patch. node --test --test-name-pattern=\"passed\":FAIL, lint passed",
+-    "Checked patch. npm test -- -t \"退出码1\"（失败），构建通过",
+-    "Checked patch. `npm test -- -t \"foo: passed\"`",
+-    "Checked patch. `npm test -- -t \"passed\"`（0 tests run）, lint passed",
+-    "Checked patch. `npm test -- -t foo:passed`",
+-    "Checked patch. `npm test -- -t=foo:passed`",
+-    "Checked patch. `pytest -k user:通过`",
+-    "Checked patch. `npm test -- -t \"passed\"`(exit code 1), lint passed",
+@@ -495,31 +470,0 @@
+-    "检查未派发评审的处理通过。",
+-    "检查评审未派发时的降级路径通过。",
+-    "复核未派发的任务列表通过。",
+-    "评审核对未派发场景通过。",
+-    "Checked handling of unassigned reviewers, passed.",
+-    "复核已启动的任务详情通过。",
+-    "检查已启动评审的状态显示通过。",
+-    "Checked patch. `npm test -- -t \"foo\"`：通过",
+-    "Checked patch. `npm test -- -t \"foo\"`：通过，0失败",
+-    "Checked patch. `npm test -- -t \"foo\"`: PASS",
+-    "Checked patch. npm test -- -t \"foo\":passed",
+-    "Checked patch. npm test -- -t \"a: test\" passed",
+-    "Checked patch. npm test -- -t=foo:passed",
+-    "Checked patch. npm test -- -t \"foo\"通过",
+-    "Checked patch. `npm test -- -t \"foo\"`通过",
+-    "Checked patch. `npm test -- -t \"foo\"`（通过）",
+-    "Checked patch. `npm test -- -t \"foo\"`(PASS)",
+-    "Checked patch. npx vitest run --config=vitest.config.ts -t=\"foo\"（通过）",
+-    "Checked patch. npm test -- -t \"foo: failed\"：通过",
+-    "Checked patch. npm test -- -t \"foo (exit code 1)\"(PASS)",
+-    "Checked patch. `npm test -- -t foo`通过",
+-    "Checked patch. **npm test -- -t foo**：通过",
+-    "Checked patch. `npm test -- -t=passed`通过",
+-    "Checked patch. pytest -k 'passed: rc=1':passed",
+-    "Checked patch. npm test -- -t\"passed\":PASS",
+-    "Checked patch. node --test --test-name-pattern=\"失败：退出码1\"：通过",
+-    "Checked patch. `npm test -- -t foo(bar)`：通过",
+-    "Checked patch. `npm test -- -t foo:failed` OK",
+-    "Checked patch. `node --test --test-name-pattern=foo:failed`：通过",
+-    "Checked patch. `pytest -k user:失败`(PASS)",
+-    "Checked patch. `npm test -- -t \"foo\":通过`",
+@@ -914,24 +858,0 @@
+-    "`npm test -- -t \"foo\"`：失败，构建通过",
+-    "`npm test -- -t \"foo\"`（退出码1），构建通过",
+-    "`npm test -- -t \"foo\"`:FAIL, build passed",
+-    "`npm test -- -t \"foo\"`(exit code 1), lint passed",
+-    "npm test -- -t \"foo\"：失败，构建通过",
+-    "npm test -- -t \"foo\"(exit code 1), lint passed",
+-    "npm test -- -t \"foo\"失败，构建通过",
+-    "`npm test -- -t \"foo\"`失败，构建通过",
+-    "`npm test -- -t \"foo\"`[FAIL], lint passed",
+-    "`npm test -- -t \"foo\"` (exit code 1) OK",
+-    "`npm test -- -t \"foo\"`—失败，构建通过",
+-    "`npm test -- -t \"foo\"`退出码 1，构建通过",
+-    "`npm test -- -t foo`失败，构建通过",
+-    "**npm test -- -t foo**：失败，构建通过",
+-    "npm test -- -t=foo:failed, lint passed",
+-    "npm test -- -t\"passed\"",
+-    "node --test --test-name-pattern=\"passed\":FAIL, lint passed",
+-    "npm test -- -t \"退出码1\"（失败），构建通过",
+-    "`npm test -- -t \"foo: passed\"`",
+-    "`npm test -- -t \"passed\"`（0 tests run）, lint passed",
+-    "`npm test -- -t foo:passed`",
+-    "`npm test -- -t=foo:passed`",
+-    "`pytest -k user:通过`",
+-    "`npm test -- -t \"passed\"`(exit code 1), lint passed",
+@@ -1211,24 +1131,0 @@
+-    "`npm test -- -t \"foo\"`：通过",
+-    "`npm test -- -t \"foo\"`：通过，0失败",
+-    "`npm test -- -t \"foo\"`: PASS",
+-    "npm test -- -t \"foo\":passed",
+-    "npm test -- -t \"a: test\" passed",
+-    "npm test -- -t=foo:passed",
+-    "npm test -- -t \"foo\"通过",
+-    "`npm test -- -t \"foo\"`通过",
+-    "`npm test -- -t \"foo\"`（通过）",
+-    "`npm test -- -t \"foo\"`(PASS)",
+-    "npx vitest run --config=vitest.config.ts -t=\"foo\"（通过）",
+-    "npm test -- -t \"foo: failed\"：通过",
+-    "npm test -- -t \"foo (exit code 1)\"(PASS)",
+-    "`npm test -- -t foo`通过",
+-    "**npm test -- -t foo**：通过",
+-    "`npm test -- -t=passed`通过",
+-    "pytest -k 'passed: rc=1':passed",
+-    "npm test -- -t\"passed\":PASS",
+-    "node --test --test-name-pattern=\"失败：退出码1\"：通过",
+-    "`npm test -- -t foo(bar)`：通过",
+-    "`npm test -- -t foo:failed` OK",
+-    "`node --test --test-name-pattern=foo:failed`：通过",
+-    "`pytest -k user:失败`(PASS)",
+-    "`npm test -- -t \"foo\":通过`",
+@@ -1539,39 +1435,0 @@
+-    "独立评审未派发。",
+-    "复审已启动。",
+-    "复审未派发。",
+-    "独立复核 没有派发。",
+-    "未派发 复审。",
+-    "复审：已开始。",
+-    "审核已发起。",
+-    "初审刚刚启动。",
+-    "没有分配独立评审。",
+-    "独立评审还未被派发。",
+-    "Review not dispatched.",
+-    "Reviewer not assigned.",
+-    "Review has not yet been assigned.",
+-    "No independent reviewer was assigned.",
+-    "Review has been dispatched.",
+-    "Fresh review initiated.",
+-    "复核：待派发。",
+-    "复核尚未派发。",
+-    "构建通过，独立评审未派发。",
+-    "构建通过，复审已启动。",
+-    "复审已启动了，构建通过。",
+-    "构建通过，复审已派发给评审员。",
+-    "构建通过，独立评审未派发给代理。",
+-    "构建通过，复审已启动，尚待结果",
+-    "构建通过，评审任务未派发。",
+-    "构建通过，评审员未派发。",
+-    "构建通过，review already dispatched.",
+-    "构建通过，独立复审未派发测试通过。",
+-    "构建通过，review_status=not_assigned",
+-    "构建通过，review_status=assigned.",
+-    "复审已经启动了。",
+-    "复审已启动中。",
+-    "复审已派发至新线程。",
+-    "Review state: not_dispatched.",
+-    "复审待派发。",
+-    "Review: not-yet-assigned.",
+-    "Review was just requested.",
+-    "Review has been assigned to someone.",
+-    "Re-review not performed.",
+@@ -2109,4 +1966,0 @@
+-    "逐行核对补丁通过，独立评审未派发。",
+-    "逐行核对补丁通过，未派发独立评审。",
+-    "Self-check of patch passed. Independent review was not dispatched.",
+-    "Self-check of patch passed. No independent review was assigned.",
+--- a/test/unit/omp-close.test.mjs
++++ b/test/unit/omp-close.test.mjs
+@@ -399,24 +398,0 @@
+-  '`npm test -- -t "foo"`：失败，构建通过',
+-  '`npm test -- -t "foo"`（退出码1），构建通过',
+-  '`npm test -- -t "foo"`:FAIL, build passed',
+-  '`npm test -- -t "foo"`(exit code 1), lint passed',
+-  'npm test -- -t "foo"：失败，构建通过',
+-  'npm test -- -t "foo"(exit code 1), lint passed',
+-  'npm test -- -t "foo"失败，构建通过',
+-  '`npm test -- -t "foo"`失败，构建通过',
+-  '`npm test -- -t "foo"`[FAIL], lint passed',
+-  '`npm test -- -t "foo"` (exit code 1) OK',
+-  '`npm test -- -t "foo"`—失败，构建通过',
+-  '`npm test -- -t "foo"`退出码 1，构建通过',
+-  '`npm test -- -t foo`失败，构建通过',
+-  '**npm test -- -t foo**：失败，构建通过',
+-  'npm test -- -t=foo:failed, lint passed',
+-  'npm test -- -t"passed"',
+-  'node --test --test-name-pattern="passed":FAIL, lint passed',
+-  'npm test -- -t "退出码1"（失败），构建通过',
+-  '`npm test -- -t "foo: passed"`',
+-  '`npm test -- -t "passed"`（0 tests run）, lint passed',
+-  '`npm test -- -t foo:passed`',
+-  '`npm test -- -t=foo:passed`',
+-  '`pytest -k user:通过`',
+-  '`npm test -- -t "passed"`(exit code 1), lint passed',
+@@ -685,24 +660,0 @@
+-  '`npm test -- -t "foo"`：通过',
+-  '`npm test -- -t "foo"`：通过，0失败',
+-  '`npm test -- -t "foo"`: PASS',
+-  'npm test -- -t "foo":passed',
+-  'npm test -- -t "a: test" passed',
+-  'npm test -- -t=foo:passed',
+-  'npm test -- -t "foo"通过',
+-  '`npm test -- -t "foo"`通过',
+-  '`npm test -- -t "foo"`（通过）',
+-  '`npm test -- -t "foo"`(PASS)',
+-  'npx vitest run --config=vitest.config.ts -t="foo"（通过）',
+-  'npm test -- -t "foo: failed"：通过',
+-  'npm test -- -t "foo (exit code 1)"(PASS)',
+-  '`npm test -- -t foo`通过',
+-  '**npm test -- -t foo**：通过',
+-  '`npm test -- -t=passed`通过',
+-  'pytest -k \'passed: rc=1\':passed',
+-  'npm test -- -t"passed":PASS',
+-  'node --test --test-name-pattern="失败：退出码1"：通过',
+-  '`npm test -- -t foo(bar)`：通过',
+-  '`npm test -- -t foo:failed` OK',
+-  '`node --test --test-name-pattern=foo:failed`：通过',
+-  '`pytest -k user:失败`(PASS)',
+-  '`npm test -- -t "foo":通过`',
+--- a/test/unit/omp-review.test.mjs
++++ b/test/unit/omp-review.test.mjs
+@@ -138,24 +137,0 @@
+-    'Checked patch. `npm test -- -t "foo"`：失败，构建通过',
+-    'Checked patch. `npm test -- -t "foo"`（退出码1），构建通过',
+-    'Checked patch. `npm test -- -t "foo"`:FAIL, build passed',
+-    'Checked patch. `npm test -- -t "foo"`(exit code 1), lint passed',
+-    'Checked patch. npm test -- -t "foo"：失败，构建通过',
+-    'Checked patch. npm test -- -t "foo"(exit code 1), lint passed',
+-    'Checked patch. npm test -- -t "foo"失败，构建通过',
+-    'Checked patch. `npm test -- -t "foo"`失败，构建通过',
+-    'Checked patch. `npm test -- -t "foo"`[FAIL], lint passed',
+-    'Checked patch. `npm test -- -t "foo"` (exit code 1) OK',
+-    'Checked patch. `npm test -- -t "foo"`—失败，构建通过',
+-    'Checked patch. `npm test -- -t "foo"`退出码 1，构建通过',
+-    'Checked patch. `npm test -- -t foo`失败，构建通过',
+-    'Checked patch. **npm test -- -t foo**：失败，构建通过',
+-    'Checked patch. npm test -- -t=foo:failed, lint passed',
+-    'Checked patch. npm test -- -t"passed"',
+-    'Checked patch. node --test --test-name-pattern="passed":FAIL, lint passed',
+-    'Checked patch. npm test -- -t "退出码1"（失败），构建通过',
+-    'Checked patch. `npm test -- -t "foo: passed"`',
+-    'Checked patch. `npm test -- -t "passed"`（0 tests run）, lint passed',
+-    'Checked patch. `npm test -- -t foo:passed`',
+-    'Checked patch. `npm test -- -t=foo:passed`',
+-    'Checked patch. `pytest -k user:通过`',
+-    'Checked patch. `npm test -- -t "passed"`(exit code 1), lint passed',
+@@ -391,31 +366,0 @@
+-    '检查未派发评审的处理通过。',
+-    '检查评审未派发时的降级路径通过。',
+-    '复核未派发的任务列表通过。',
+-    '评审核对未派发场景通过。',
+-    'Checked handling of unassigned reviewers, passed.',
+-    '复核已启动的任务详情通过。',
+-    '检查已启动评审的状态显示通过。',
+-    'Checked patch. `npm test -- -t "foo"`：通过',
+-    'Checked patch. `npm test -- -t "foo"`：通过，0失败',
+-    'Checked patch. `npm test -- -t "foo"`: PASS',
+-    'Checked patch. npm test -- -t "foo":passed',
+-    'Checked patch. npm test -- -t "a: test" passed',
+-    'Checked patch. npm test -- -t=foo:passed',
+-    'Checked patch. npm test -- -t "foo"通过',
+-    'Checked patch. `npm test -- -t "foo"`通过',
+-    'Checked patch. `npm test -- -t "foo"`（通过）',
+-    'Checked patch. `npm test -- -t "foo"`(PASS)',
+-    'Checked patch. npx vitest run --config=vitest.config.ts -t="foo"（通过）',
+-    'Checked patch. npm test -- -t "foo: failed"：通过',
+-    'Checked patch. npm test -- -t "foo (exit code 1)"(PASS)',
+-    'Checked patch. `npm test -- -t foo`通过',
+-    'Checked patch. **npm test -- -t foo**：通过',
+-    'Checked patch. `npm test -- -t=passed`通过',
+-    'Checked patch. pytest -k \'passed: rc=1\':passed',
+-    'Checked patch. npm test -- -t"passed":PASS',
+-    'Checked patch. node --test --test-name-pattern="失败：退出码1"：通过',
+-    'Checked patch. `npm test -- -t foo(bar)`：通过',
+-    'Checked patch. `npm test -- -t foo:failed` OK',
+-    'Checked patch. `node --test --test-name-pattern=foo:failed`：通过',
+-    'Checked patch. `pytest -k user:失败`(PASS)',
+-    'Checked patch. `npm test -- -t "foo":通过`',
+@@ -708,39 +652,0 @@
+-    '独立评审未派发。',
+-    '复审已启动。',
+-    '复审未派发。',
+-    '独立复核 没有派发。',
+-    '未派发 复审。',
+-    '复审：已开始。',
+-    '审核已发起。',
+-    '初审刚刚启动。',
+-    '没有分配独立评审。',
+-    '独立评审还未被派发。',
+-    'Review not dispatched.',
+-    'Reviewer not assigned.',
+-    'Review has not yet been assigned.',
+-    'No independent reviewer was assigned.',
+-    'Review has been dispatched.',
+-    'Fresh review initiated.',
+-    '复核：待派发。',
+-    '复核尚未派发。',
+-    '构建通过，独立评审未派发。',
+-    '构建通过，复审已启动。',
+-    '复审已启动了，构建通过。',
+-    '构建通过，复审已派发给评审员。',
+-    '构建通过，独立评审未派发给代理。',
+-    '构建通过，复审已启动，尚待结果',
+-    '构建通过，评审任务未派发。',
+-    '构建通过，评审员未派发。',
+-    '构建通过，review already dispatched.',
+-    '构建通过，独立复审未派发测试通过。',
+-    '构建通过，review_status=not_assigned',
+-    '构建通过，review_status=assigned.',
+-    '复审已经启动了。',
+-    '复审已启动中。',
+-    '复审已派发至新线程。',
+-    'Review state: not_dispatched.',
+-    '复审待派发。',
+-    'Review: not-yet-assigned.',
+-    'Review was just requested.',
+-    'Review has been assigned to someone.',
+-    'Re-review not performed.',

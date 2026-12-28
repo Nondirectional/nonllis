@@ -39,7 +39,10 @@ export async function snapshot(binding, exclude = []) {
   if ((await git(binding, 'rev-parse', '--show-toplevel')).trimEnd() !== root) throw Error('Wrong Git root');
   const filter = exclude.map(path => ':(exclude,literal)' + path);
   const head = (await git(binding, 'rev-parse', 'HEAD')).trim();
-  const branch = (await git(binding, 'symbolic-ref', '--short', 'HEAD')).trim();
+  // 同名标签会让 --short 返回 heads/ 前缀，不能将无关标签的变化当成切换分支。
+  const ref = (await git(binding, 'symbolic-ref', 'HEAD')).trimEnd();
+  const branch = /^refs\/heads\/([^\r\n]+)$/.exec(ref)?.[1];
+  if (!branch) throw Error('Require a local branch for selective commits');
   const staged = await git(binding, 'diff', '--cached', '--no-ext-diff', '--no-textconv', '--binary', '--no-renames', '--', ...filter);
   const changes = await dependencies(binding, head, filter);
   return { head, branch, staged: digest(staged), changes, hash: digest(head + branch + staged + changes) };

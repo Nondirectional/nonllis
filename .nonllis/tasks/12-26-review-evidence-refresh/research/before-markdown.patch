@@ -1,0 +1,97 @@
+--- a/extensions/nonllis/close-evidence.ts
++++ b/extensions/nonllis/close-evidence.ts
+@@ -114,17 +113,0 @@
+-/** 只对检查副本移除行内排版。宿主首行、回执原文、日志和恢复请求都保持原值。 */
+-export function evidenceText(value: string): string {
+-  return value.normalize("NFKC")
+-    .replace(/(\x60{1,3})([^\x60\r\n]+)\1/g, "$2")
+-    .replace(/(\*{1,3})([^*\r\n]+)\1/g, "$2")
+-    // 单下划线只能在词外配对，保留 NEEDS_DECISION 中的分隔符。
+-    .replace(/(?<![\p{L}\p{N}_])(_{1,3})([^\r\n]+?)\1(?![\p{L}\p{N}_])/gu, "$2")
+-    .replace(/^[ \t]*(?:[-+*]|\d+[.)])[ \t]+(?=(?:DONE|PARTIAL|BLOCKED|NEEDS_DECISION)\b)/gim, "");
+-}
+-
+-// 协议的未完成状态可单独占行，也可用作字段值。普通英文首词不是状态。
+-function unfinishedMarker(marker: string): boolean {
+-  return /^PARTIAL(?=$|\s|[:.,。!?])/.test(marker) || /^(?:BLOCKED|NEEDS_DECISION)\b/i.test(marker) ||
+-    /^partial(?:$| *[:.,。!?–—]| +- )/i.test(marker) ||
+-    /^partial (?:review|delivery|result)(?: only)?(?:$|[.,:;!])/i.test(marker);
+-}
+-
+@@ -134 +117,7 @@
+-  if (value.split(/[\r\n\u2028\u2029]/).some(line => unfinishedMarker(line.trim()))) return true;
++  // 协议的未完成状态可单独占行。普通英文首词不是状态，例如 Partial staging。
++  for (const line of value.normalize("NFKC").split(/[\r\n\u2028\u2029]/)) {
++    const marker = line.trim();
++    if (/^PARTIAL(?=$|\s|[:.,。!?])/.test(marker) || /^(?:BLOCKED|NEEDS_DECISION)\b/i.test(marker) ||
++        /^partial(?:$| *[:.,。!?–—]| +- )/i.test(marker) ||
++        /^partial (?:review|delivery|result)(?: only)?(?:$|[.,:;!])/i.test(marker)) return true;
++  }
+@@ -146,4 +135,3 @@
+-  // Review: 可以引出检查对象。仅当状态词有明确结束边界时才按结论处理，
+-  // 否则 “Review: expired session handling passed” 会被误读为评审已过期。
+-  const field = /(?:\b(?:status|state|verdict|result|outcome|conclusion|decision|review|approval)|状态|结论|结果|评审|复审|复核|审查|验收)["']?: ["']?/gi;
+-  const fieldState = /^(?:partial|needs[ _-]decision|changes_requested|done fail|blocked|incomplete|not[ _-]run|unverified|unknown|invalid|stale|expired|missing|部分完成|待决策|需要?决策)["']?(?=$|[:/]| -| (?:only|because|since|after|for|due to)\b|但|且|因)/i;
++  // 协议状态也会出现在字段值中。只在明确的标签和取值边界核对，
++  // 避免把 “Partial staging” 或 “按评审状态=PARTIAL的记录筛选” 当成判定。
++  const field = /(?:\b(?:status|state|verdict|result|outcome|conclusion|decision|review|approval)|状态|结论|结果|评审|复审|复核|审查|验收)[*`"']*: [*`"']*(?:partial|needs[ _-]decision|changes_requested|done fail|blocked|incomplete|not[ _-]run|unverified|unknown|invalid|stale|expired|missing|部分完成|待决策|需要?决策)[*`"']*(?=$|[:\s/]|但|且|因)/i;
+@@ -152 +140 @@
+-  for (const clause of value.split(/[。.,!?;、\r\n()【】\[\]—–|]/)) {
++  for (const clause of value.normalize("NFKC").split(/[。.,!?;、\r\n()【】\[\]—–|]/)) {
+@@ -157,2 +145,2 @@
+-    if (cnMissing.test(text) || enMissing.test(text) || noAction.test(text)) return true;
+-    for (const [subject, status] of [[cnSubject, cnState], [enSubject, enState], [field, fieldState]] as const) {
++    if (field.test(text) || cnMissing.test(text) || enMissing.test(text) || noAction.test(text)) return true;
++    for (const [subject, status] of [[cnSubject, cnState], [enSubject, enState]] as const) {
+@@ -160,2 +148 @@
+-        const state = text.slice(match.index + match[0].length);
+-        if (status.test(state) || (subject === field && unfinishedMarker(state))) return true;
++        if (status.test(text.slice(match.index + match[0].length))) return true;
+@@ -185,2 +172 @@
+-  const plain = evidenceText(value);
+-  const conclusion = kind === "self" ? selfReport(plain) : plain;
++  const conclusion = kind === "self" ? selfReport(value) : value;
+@@ -345 +331 @@
+-  const normalized = evidenceText(value)
++  const normalized = value.normalize("NFKC")
+--- a/omp/reviewer.mjs
++++ b/omp/reviewer.mjs
+@@ -4 +4 @@
+-import { conclusionProblem, evidenceText } from '../extensions/nonllis/close-evidence.ts';
++import { conclusionProblem } from '../extensions/nonllis/close-evidence.ts';
+@@ -24 +24 @@
+-  return evidenceText(text).split(/[\r\n\u2028\u2029]/).some(line => {
++  return text.split(/[\r\n\u2028\u2029]/).some(line => {
+--- a/test/unit/close-evidence.test.ts
++++ b/test/unit/close-evidence.test.ts
+@@ -150 +149,0 @@
+-    "npm test: **Passed tests:** 0", "npm test: **Passed tests**: 0", "npm test: Passed tests: **0**",
+@@ -167 +165,0 @@
+-    "npm test: **Passed tests:** 12, **Failed tests:** 0, Skipped tests: **0**",
+@@ -179,3 +176,0 @@
+-    "Review: Partial staging checks passed.", "Review: expired session handling passed.",
+-    "Review: missing evidence handling passed.", "**Review:** Partial staging checks passed.",
+-    "**Review status:** PASSED", "**Changes requested:** 0", "**Requested changes:** 0",
+@@ -202,3 +196,0 @@
+-    "**Review status:** PARTIAL", "**Review status:** NEEDS_DECISION", "**Review status**: PARTIAL",
+-    "Review status: **PARTIAL**", "Review: PARTIAL - changed scope", "**Requested changes:** 1",
+-    "\n**PARTIAL**", "\n**NEEDS_DECISION**", "\n- **PARTIAL**",
+--- a/test/unit/omp-close.test.mjs
++++ b/test/unit/omp-close.test.mjs
+@@ -27,2 +27 @@
+-it.each(['npm test: **Passed tests:** 0', 'npm test: **Passed tests**: 0', 'npm test: Passed tests: **0**',
+-  'npm test: Passed tests: 0', 'npm test: 0/12 tests passed', 'npm test: 12/12 tests passed, 1/12 tests skipped',
++it.each(['npm test: Passed tests: 0', 'npm test: 0/12 tests passed', 'npm test: 12/12 tests passed, 1/12 tests skipped',
+@@ -34 +33 @@
+-it.each(['npm test: **Passed tests:** 12, **Failed tests:** 0', 'npm test: Passed tests: 12, Failed tests: 0', 'npm test: 12/12 tests passed, 0/12 tests skipped', 'npm test: 0/12 tests failed 12/12 tests passed'])(
++it.each(['npm test: Passed tests: 12, Failed tests: 0', 'npm test: 12/12 tests passed, 0/12 tests skipped', 'npm test: 0/12 tests failed 12/12 tests passed'])(
+--- a/test/unit/omp-review.test.mjs
++++ b/test/unit/omp-review.test.mjs
+@@ -48,3 +47,0 @@
+-    '**Review status:** PARTIAL', '**Review status:** NEEDS_DECISION', '**Review status**: PARTIAL',
+-    'Review status: **PARTIAL**', 'Review: PARTIAL - changed scope', '**Requested changes:** 1',
+-    '**PARTIAL**', '**NEEDS_DECISION**', '**DONE PASS**', '- **DONE PASS**', '- **PARTIAL**',
+@@ -82,3 +78,0 @@
+-    'Review: Partial staging checks passed.', 'Review: expired session handling passed.',
+-    'Review: missing evidence handling passed.', '**Review:** Partial staging checks passed.',
+-    '**Review status:** PASSED', '**Changes requested:** 0', '**Requested changes:** 0',

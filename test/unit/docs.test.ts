@@ -377,6 +377,8 @@ describe("派发手册与收尾门禁", () => {
     expect(check).toContain("`reviewer` 只读");
     expect(check).toContain("交实现者修复并复验");
     expect(check).toContain("不可用自检替代");
+    expect(check).toMatch(/基点.*部分暂存.*依赖.*命令.*实测/);
+    expect(check).toMatch(/收到回执和提交前.*核对/);
     expect(check).not.toContain("发现问题直接修复");
     const spec = check.split("## spec")[1];
     expect(spec).toMatch(/Delegation: off.*逐行自检.*完整验证/);
@@ -398,6 +400,8 @@ describe("自动收尾与小改免任务的双端契约", () => {
     expect(finish).toContain("`review.source` 必填");
     expect(finish).toContain("主会话负责核对宿主中的真实评审身份和内容，工具不独立认证线程身份");
     expect(finish).toContain("仅用于异常手动恢复");
+    expect(finish).toMatch(/部分暂存.*依赖.*复验.*复审/);
+    expect(finish).toContain("结论未知");
     expect(finish).toContain("不重复执行 `close` 已完成的步骤");
   });
 

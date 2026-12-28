@@ -1,0 +1,160 @@
+--- a/extensions/nonllis/close-evidence.ts
++++ b/extensions/nonllis/close-evidence.ts
+@@ -117,7 +116,0 @@
+-  // 协议的未完成状态可单独占行。普通英文首词不是状态，例如 Partial staging。
+-  for (const line of value.normalize("NFKC").split(/[\r\n\u2028\u2029]/)) {
+-    const marker = line.trim();
+-    if (/^PARTIAL(?=$|\s|[:.,。!?])/.test(marker) || /^(?:BLOCKED|NEEDS_DECISION)\b/i.test(marker) ||
+-        /^partial(?:$| *[:.,。!?–—]| +- )/i.test(marker) ||
+-        /^partial (?:review|delivery|result)(?: only)?(?:$|[.,:;!])/i.test(marker)) return true;
+-  }
+@@ -135,3 +127,0 @@
+-  // 协议状态也会出现在字段值中。只在明确的标签和取值边界核对，
+-  // 避免把 “Partial staging” 或 “按评审状态=PARTIAL的记录筛选” 当成判定。
+-  const field = /(?:\b(?:status|state|verdict|result|outcome|conclusion|decision|review|approval)|状态|结论|结果|评审|复审|复核|审查|验收)[*`"']*: [*`"']*(?:partial|needs[ _-]decision|changes_requested|done fail|blocked|incomplete|not[ _-]run|unverified|unknown|invalid|stale|expired|missing|部分完成|待决策|需要?决策)[*`"']*(?=$|[:\s/]|但|且|因)/i;
+@@ -139 +129 @@
+-  const enState = /^(?:(?:not|never) (?:(?:yet|been|ever|actually) )*(?:started|run|done|performed|conducted|carried out|happened|confirmed|received|available|completed|provided)\b|(?:partial|needs[ _-]decision|inconclusive|unknown|absent|unavailable|unconfirmed|unverified|missing|stale|expired|invalid|incomplete|required|needed|necessary|overdue|skipped)(?=$|[:/]| -| (?:and|but|so|after|before|since|because|for|as|due to|on|at|by|until)\b))/i;
++  const enState = /^(?:(?:not|never) (?:(?:yet|been|ever|actually) )*(?:started|run|done|performed|conducted|carried out|happened|confirmed|received|available|completed|provided)\b|(?:inconclusive|unknown|absent|unavailable|unconfirmed|unverified|missing|stale|expired|invalid|incomplete|required|needed|necessary|overdue|skipped)(?=$|[:/]| -| (?:and|but|so|after|before|since|because|for|as|due to|on|at|by|until)\b))/i;
+@@ -145 +135,2 @@
+-    if (field.test(text) || cnMissing.test(text) || enMissing.test(text) || noAction.test(text)) return true;
++    const changes = text.replace(/\b(?:no|zero|0) (?:(?:further|additional|more) )?changes requested\b/gi, "");
++    if (cnMissing.test(text) || enMissing.test(text) || noAction.test(text) || /\bchanges requested\b/i.test(changes)) return true;
+@@ -259,5 +249,0 @@
+-    // “Changes requested: 0” 和 “0 changes requested” 复用同一个数量校验，
+-    // 不能删掉相邻的非零修改要求，也不能从其他字段借用零。
+-    .replace(/\b(?:requested|required) (changes?)(?= ?[:=] ?(?:\d|none\b|zero\b))/gi, "$1 requested")
+-    .replace(/\b(?:no|zero) (?=(?:(?:further|additional|more) )?changes? requested\b)/gi, ", 0 ")
+-    .replace(/\b(changes? requested) ?[:=] ?(?:none|zero)\b/gi, "$1: 0")
+@@ -287 +272,0 @@
+-    /\b(?:(?:further|additional|more) )?changes? requested\b/,
+@@ -323 +307,0 @@
+-  if (/\bchanges? requested\b/i.test(rest)) return undefined;
+--- a/test/unit/close-evidence.test.ts
++++ b/test/unit/close-evidence.test.ts
+@@ -176,51 +175,0 @@
+-  it.each([
+-    "Requested changes: 0", "Required changes = 0", "All previously requested changes were verified.",
+-    "Changes requested: 0.",
+-    "Changes requested = 0",
+-    "Changes requested: 0/12",
+-    "Changes requested: none.",
+-    "Changes requested: zero",
+-    "0 further changes requested.",
+-    "No changes requested.",
+-    "Review status: PASSED",
+-    "Review outcome=DONE PASS",
+-    "Partial staging checks passed.",
+-    "Review partial staging checks passed.",
+-    "Review status: PASSED. Partial staging was verified.",
+-    "按评审状态=PARTIAL的记录进行筛选，校验通过",
+-  ])("明确的通过状态、零项修改及说明可交付 %s", detail => {
+-    const conclusion = "Reviewed patch passed. " + detail;
+-    expect(validInput({ conclusion }).review.conclusion).toBe(conclusion);
+-  });
+-
+-  it.each([
+-    "Requested changes: 1", "Required changes = 2", "\nPARTIAL", "\nPARTIAL missing cases", "\nNEEDS_DECISION",
+-    "\nneeds_decision with user", "\nPartial: no decision", "\nPartial review only.",
+-    "Review status: PARTIAL",
+-    "Review status=NEEDS_DECISION",
+-    "Review status: incomplete",
+-    "Review status: PARTIAL - changed scope",
+-    "Review outcome: NEEDS_DECISION",
+-    "Verdict: partial",
+-    "Status: PARTIAL",
+-    "独立评审状态：PARTIAL",
+-    "评审结果=NEEDS_DECISION",
+-    "评审结论：部分完成",
+-    "评审状态：需要决策",
+-    "Review status: `PARTIAL`",
+-    "Review status: **NEEDS_DECISION**",
+-    "Review status: changes_requested",
+-    "Changes requested: 0. Review expired.",
+-    "Changes requested: 1.",
+-    "Changes requested = 10",
+-    "1 change requested.",
+-    "Changes requested: 0. Changes requested: 1",
+-    "0 changes requested: 1",
+-    "No changes requested: 1",
+-    "Changes requested: 1,000",
+-    "Changes requested: 0. Review status: PARTIAL",
+-    "Changes requested: 0. Review status: NEEDS_DECISION",
+-  ])("评审状态未决或仍有修改请求时不可交付 %s", detail => {
+-    expect(() => validInput({ conclusion: "Reviewed patch passed. " + detail })).toThrow(/review\.conclusion/);
+-  });
+-
+--- a/test/unit/omp-review.test.mjs
++++ b/test/unit/omp-review.test.mjs
+@@ -47,48 +47 @@
+-  it.each([
+-    'Requested changes: 1', 'Required changes = 2',
+-    'Review status: PARTIAL',
+-    'Review status=NEEDS_DECISION',
+-    'Review status: incomplete',
+-    'Review status: PARTIAL - changed scope',
+-    'Review outcome: NEEDS_DECISION',
+-    'Verdict: partial',
+-    'Status: PARTIAL',
+-    '独立评审状态：PARTIAL',
+-    '评审结果=NEEDS_DECISION',
+-    '评审结论：部分完成',
+-    '评审状态：需要决策',
+-    'Review status: `PARTIAL`',
+-    'Review status: **NEEDS_DECISION**',
+-    'Review status: changes_requested',
+-    'Changes requested: 0. Review expired.',
+-    'Changes requested: 1.',
+-    'Changes requested = 10',
+-    '1 change requested.',
+-    'Changes requested: 0. Changes requested: 1',
+-    '0 changes requested: 1',
+-    'No changes requested: 1',
+-    'Changes requested: 1,000',
+-    'Changes requested: 0. Review status: PARTIAL',
+-    'Changes requested: 0. Review status: NEEDS_DECISION',
+-  ])('明确的未决状态或非零修改请求阻止受管通过 %j', detail => {
+-    const output = 'DONE PASS\nReviewed patch passed.\n' + detail;
+-    expect(() => verdict({ ...run, final: output }, event({ output }))).toThrow();
+-  });
+-
+-  it.each([
+-    'Requested changes: 0', 'Required changes = 0', 'All previously requested changes were verified.',
+-    'Changes requested: 0.',
+-    'Changes requested = 0',
+-    'Changes requested: 0/12',
+-    'Changes requested: none.',
+-    'Changes requested: zero',
+-    '0 further changes requested.',
+-    'No changes requested.',
+-    'Review status: PASSED',
+-    'Review outcome=DONE PASS',
+-    'Partial staging checks passed.',
+-    'Review partial staging checks passed.',
+-    'Review status: PASSED. Partial staging was verified.',
+-    '按评审状态=PARTIAL的记录进行筛选，校验通过',
+-    'No further changes requested.', '0 changes requested.',
+-  ])('保留肯定结论 %s', detail => {
++  it.each(['No further changes requested.', '0 changes requested.'])('保留肯定结论 %s', detail => {
+--- a/test/unit/close-recovery.test.ts
++++ b/test/unit/close-recovery.test.ts
+@@ -191,2 +190,0 @@
+-    // 旧版接受的零修改结论必须原样恢复，改写原参会失去请求绑定。
+-    params.review.conclusion = "Reviewed patch passed. Changes requested" + (written ? ": 0." : " = 0");
+@@ -215,4 +212,0 @@
+-    const before = fx.read(PENDING);
+-    const other = { ...params, review: { ...params.review, conclusion: "Reviewed patch passed. No changes requested." } };
+-    expect((await fx.close(other)).ok).toBe(false);
+-    expect(fx.read(PENDING)).toBe(before);
+--- a/omp/reviewer.mjs
++++ b/omp/reviewer.mjs
+@@ -22 +22,2 @@
+-// 未完成状态由共享校验拒绝。受管入口另要求首行只能出现一次 DONE 判定。
++// 状态词要按协议读。正文中的 “Partial staging” 只是英文说明。大写状态、
++// 重复判定及带分隔符的显式状态仍须拒绝，包括带缩进的后续行。
+@@ -26,2 +27,4 @@
+-    return /^DONE(?=$|\s|[:：.,，。!?])/.test(value) ||
+-      /^done(?:$|\s+(?:PASS|FAIL)\b| *[:：.,，。!?–—]| +- )/i.test(value);
++    return /^(?:DONE|PARTIAL)(?=$|\s|[:：.,，。!?])/.test(value) ||
++      /^(?:BLOCKED|NEEDS_DECISION|DONE\s+(?:PASS|FAIL))\b/i.test(value) ||
++      /^(?:DONE|PARTIAL)(?:$| *[:：.,，。!?–—]| +- )/i.test(value) ||
++      /^partial (?:review|delivery|result)(?: only)?(?:$|[.,:;!])/i.test(value);

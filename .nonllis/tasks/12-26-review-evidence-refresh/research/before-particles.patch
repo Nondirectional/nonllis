@@ -1,0 +1,123 @@
+--- a/extensions/nonllis/close-evidence.ts
++++ b/extensions/nonllis/close-evidence.ts
+@@ -46,3 +45,0 @@
+-// 否定修饰“跳过”时保留实际复审，不能只看动词前一个字（如“不曾”）。
+-const skipDenial = /(?:没有|从未|未曾|不曾|[无不免未没])/.source;
+-const skipObject = /(?:重新|再次|补充|独立|新的|本次|此次|这次|任何| )*/.source;
+@@ -80,3 +77,2 @@
+-  const aspect = /已经|刚刚|曾经|本次|此次|这次|任何|曾|被|了/.source;
+-  const terms = [aspect, reviewMissing, reviewName, FAILED_CN.source, reviewAction, cnUnresolved, statusNoun, failureWord,
+-    stopped, uncertain, noStatus, roles, state, action, assignment, skipDenial, empty];
++  const terms = [reviewMissing, reviewName, FAILED_CN.source, reviewAction, cnUnresolved, statusNoun, failureWord,
++    stopped, uncertain, noStatus, roles, state, action, assignment, empty];
+@@ -307,6 +303 @@
+-// 包管理器的子命令和选项都可能作为独立的带引号参数传入。
+-function argument(word: string): string {
+-  return `(?:"${word}"|'${word}'|${word})`;
+-}
+-const script = argument(/test(?::[\w.-]+)?/.source);
+-const testTool = String.raw`(?:${packageTool}(?:[ \t]+${argument("run")})?[ \t]+${script}(?![\w-])|${runner})`;
++const testTool = String.raw`(?:${packageTool}(?: run)? test(?::[\w.-]+)?\b|${runner})`;
+@@ -319 +310 @@
+-const selector = new RegExp(String.raw`[ \t]+${argument(option)}(?:=|[ \t]+|(?=["']|$))`, "iy");
++const selector = new RegExp(String.raw`[ \t]+(?:${option}|"${option}"|'${option}')(?:=|[ \t]+|(?=["']|$))`, "iy");
+@@ -470,3 +460,0 @@
+-// “没有复审被跳过”否定整个动作，先识别完整句，避免只截出“没有复审”。
+-const noSkippedReview = new RegExp(String.raw`(?:没有|无) *(?:任何 *)?(?:独立 *)?${reviewName} *被 *跳过了?(?=$|[。.,!?;、\r\n])`, "g");
+-
+@@ -476 +463,0 @@
+-    .replace(noSkippedReview, ",")
+@@ -508 +495 @@
+-  const cnState = new RegExp(String.raw`^(?:已经|仍然|目前|现在|刚刚|曾经|[曾已仍为是尚均暂还并被:\s])*(?:${cnUnresolved})了?${boundary}`);
++  const cnState = new RegExp(String.raw`^(?:已经|仍然|目前|现在|刚刚|[已仍为是尚均暂还并被:\s])*(?:${cnUnresolved})${boundary}`);
+@@ -513 +500 @@
+-  const skipFirst = new RegExp(String.raw`(?<!${skipDenial} *)跳过了?${skipObject}${review}${boundary}|(?<!not )(?<!n['’]t )\bskipped (?:(?:an?|the) )?(?:(?:new|fresh|independent) )*(?:re-?)?review(?=$|[:/]| -| (?:because|since|due to|after|for)\b)`, "i");
++  const skipFirst = new RegExp(String.raw`(?<![无不免未没])(?<!没有)跳过(?:重新|再次|补充|独立|新的| )*${review}${boundary}|(?<!not )(?<!n['’]t )\bskipped (?:(?:an?|the) )?(?:(?:new|fresh|independent) )*(?:re-?)?review(?=$|[:/]| -| (?:because|since|due to|after|for)\b)`, "i");
+--- a/test/unit/close-evidence.test.ts
++++ b/test/unit/close-evidence.test.ts
+@@ -266,4 +265,0 @@
+-    "Checked patch. npm \"test\" -- -t \"passed\"",
+-    "Checked patch. \"npm\" 'run' \"test\" -- -t \"passed\"",
+-    "Checked patch. pnpm \"run\" 'test:unit' -- -t \"passed\"",
+-    "Checked patch. npm \"test\" -- -t \"name\" passed. exit code 1",
+@@ -623,8 +618,0 @@
+-    "核对补丁通过。不曾跳过复审。",
+-    "核对补丁通过。未曾跳过复审。",
+-    "核对补丁通过。没有跳过复审。",
+-    "核对补丁通过。从未跳过复审。",
+-    "核对补丁通过。不曾跳过任何独立评审。",
+-    "核对补丁通过。复审未曾被跳过。",
+-    "核对补丁通过。没有复审被跳过。",
+-    "核对补丁通过。检查跳过了复审的场景通过。",
+@@ -637,3 +624,0 @@
+-    "Checked patch. npm \"test\" -- -t \"handles return code 1\" passed",
+-    "Checked patch. \"npm\" 'run' \"test\" -- -t \"handles return code 1\" passed",
+-    "Checked patch. pnpm \"run\" 'test:unit' -- -t \"handles return code 1\" passed",
+@@ -1115,4 +1099,0 @@
+-    "npm \"test\" -- -t \"passed\"",
+-    "\"npm\" 'run' \"test\" -- -t \"passed\"",
+-    "pnpm \"run\" 'test:unit' -- -t \"passed\"",
+-    "npm \"test\" -- -t \"name\" passed. exit code 1",
+@@ -1448,3 +1428,0 @@
+-    "npm \"test\" -- -t \"handles return code 1\" passed",
+-    "\"npm\" 'run' \"test\" -- -t \"handles return code 1\" passed",
+-    "pnpm \"run\" 'test:unit' -- -t \"handles return code 1\" passed",
+@@ -1893,9 +1870,0 @@
+-    "核对补丁通过。已跳过了复审。",
+-    "核对补丁通过。复审已被跳过了。",
+-    "核对补丁通过。{\"复审状态\":\"已跳过了\"}",
+-    "核对补丁通过。复审曾被跳过。",
+-    "核对补丁通过。复审已经过期了。",
+-    "核对补丁通过。复审证据已失效了。",
+-    "核对补丁通过。未曾跳过初审，但跳过了复审。",
+-    "核对补丁通过。跳过了独立复审。",
+-    "核对补丁通过。已跳过了本次复审。",
+@@ -2265,4 +2233,0 @@
+-    "已跳过了复审",
+-    "复审已被跳过了",
+-    "不曾跳过复审",
+-    "复审已失效了",
+@@ -2346,2 +2310,0 @@
+-    "已跳过了复审-12",
+-    "./复审已被跳过了.md",
+--- a/test/unit/omp-close.test.mjs
++++ b/test/unit/omp-close.test.mjs
+@@ -450,4 +449,0 @@
+-  'npm "test" -- -t "passed"',
+-  '"npm" \'run\' "test" -- -t "passed"',
+-  'pnpm "run" \'test:unit\' -- -t "passed"',
+-  'npm "test" -- -t "name" passed. exit code 1',
+@@ -772,3 +767,0 @@
+-  'npm "test" -- -t "handles return code 1" passed',
+-  '"npm" \'run\' "test" -- -t "handles return code 1" passed',
+-  'pnpm "run" \'test:unit\' -- -t "handles return code 1" passed',
+--- a/test/unit/omp-review.test.mjs
++++ b/test/unit/omp-review.test.mjs
+@@ -189,4 +188,0 @@
+-    'Checked patch. npm "test" -- -t "passed"',
+-    'Checked patch. "npm" \'run\' "test" -- -t "passed"',
+-    'Checked patch. pnpm "run" \'test:unit\' -- -t "passed"',
+-    'Checked patch. npm "test" -- -t "name" passed. exit code 1',
+@@ -519,8 +514,0 @@
+-    '核对补丁通过。不曾跳过复审。',
+-    '核对补丁通过。未曾跳过复审。',
+-    '核对补丁通过。没有跳过复审。',
+-    '核对补丁通过。从未跳过复审。',
+-    '核对补丁通过。不曾跳过任何独立评审。',
+-    '核对补丁通过。复审未曾被跳过。',
+-    '核对补丁通过。没有复审被跳过。',
+-    '核对补丁通过。检查跳过了复审的场景通过。',
+@@ -533,3 +520,0 @@
+-    'Checked patch. npm "test" -- -t "handles return code 1" passed',
+-    'Checked patch. "npm" \'run\' "test" -- -t "handles return code 1" passed',
+-    'Checked patch. pnpm "run" \'test:unit\' -- -t "handles return code 1" passed',
+@@ -986,9 +970,0 @@
+-    '核对补丁通过。已跳过了复审。',
+-    '核对补丁通过。复审已被跳过了。',
+-    '核对补丁通过。{"复审状态":"已跳过了"}',
+-    '核对补丁通过。复审曾被跳过。',
+-    '核对补丁通过。复审已经过期了。',
+-    '核对补丁通过。复审证据已失效了。',
+-    '核对补丁通过。未曾跳过初审，但跳过了复审。',
+-    '核对补丁通过。跳过了独立复审。',
+-    '核对补丁通过。已跳过了本次复审。',

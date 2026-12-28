@@ -1,0 +1,184 @@
+--- a/extensions/nonllis/close-evidence.ts
++++ b/extensions/nonllis/close-evidence.ts
+@@ -148,14 +148 @@
+-// 键值在按标点拆句前读取，避免 “passed=?” 或空数组只剩下通过的键名。
+-// 独占一行的标题后可以接正文。字段明确留空时才拒绝。
+-const counter = String.raw`(?<![\w./-])(?:${testLabel}|${countStatus}|${resultWord})(?!\w)`;
+-const placeholder = /(?:\[\s*\]|\{\s*\}|["'][ \t]*(?:[?.…—–_-]+[ \t]*)?["']|[?.…—–_-]+(?=$|[\s,;!|}\]])|(?=$|[,;。|}\]]))/.source;
+-// “Tests passed: zero” 和 “Errors: none” 都是数量。只在计数表头后
+-// 归一，保留 “reviewStatus=none” 的未决含义。后接完整的零项说明
+-// （如 “Passed: zero errors”）时，数量属于后一个表头。
+-const zeroCount = new RegExp(String.raw`(${counter})["']?(?:[ \t]*[:=][ \t]*|[ \t]+)["']?(?:zero|none)\b["']?`, "giu");
+-const zeroSubject = new RegExp(String.raw`^[ \t]+${counter}(?!["']?[ \t]*[:=\d])`, "iu");
+-const zeroPrefix = new RegExp(String.raw`\b(?:none|zero) (?=(?:(?:out )?of \d+ )?${counter})`, "giu");
+-const keyStart = String.raw`(?:${STATUS_FIELD.source}|${CHANGE_COUNT.source}|${testLabel}|[\p{L}_][\p{L}\p{N}_-]*)["']?[ \t]*`;
+-const nextKey = keyStart + "[:=]";
+-// “passed= yes: reason” 已给出真假值。空赋值后只把另一项明确的赋值当成新字段。
+-const emptyResult = new RegExp(String.raw`(?:${STATUS_FIELD.source}|${counter})["']?[ \t]*(?:[:=]\s*${placeholder}|=[ \t]+(?=${keyStart}=))`, "giu");
++const nextKey = String.raw`(?:${STATUS_FIELD.source}|${CHANGE_COUNT.source}|${testLabel}|[\p{L}_][\p{L}\p{N}_-]*)["']?[ \t]*[:=]`;
+@@ -163 +150 @@
+-const nextCount = String.raw`(?:\d|(?:zero|none)[ \t]+${counter}|(?:${countStatus}|${resultWord}|${testLabel})[ \t]+\d)`;
++const nextCount = String.raw`(?:\d|(?:${countStatus}|${resultWord}|${testLabel})[ \t]+\d)`;
+@@ -202,7 +189 @@
+-    .replace(emptyResult, ", failed,")
+-    .replace(zeroCount, (field, key: string, offset: number, text: string) => {
+-      const explanation = !field.includes("=") && /^(?:pass(?:ed)?|approved|ok)$/i.test(key) &&
+-        zeroSubject.test(text.slice(offset + field.length));
+-      return key + (explanation ? ", 0" : ": 0");
+-    })
+-    // 在真假值之前将独立退出码换成明确边界，让 “passed=no exit-code=0” 中的 no
++    // 先将独立退出码换成明确边界，让 “passed=no exit-code=0” 中的 no
+@@ -248,0 +230 @@
++  const emptyField = new RegExp(STATUS_FIELD.source + /["']?: (["']) *\1(?=$| )/.source, "i");
+@@ -268 +250 @@
+-  const noValue = new RegExp(String.raw`^(?:none|zero|n\/?a|undefined|unset|unspecified|maybe|unk|tbd|not[ _-](?:applicable|set|specified))${boundaryAfter}`, "iu");
++  const noValue = new RegExp(String.raw`^(?:none|n\/a|undefined|not[ _-]applicable)${boundaryAfter}`, "iu");
+@@ -286 +268,2 @@
+-    // 字段值内外留白等价，显式空值已在分句前处理。
++    // 字段值内外留白等价。剥掉引号前识别显式空串，保留单独成行的标题。
++    if (emptyField.test(keyed)) return true;
+@@ -442,2 +425,2 @@
+-    .replace(zeroPrefix, ", 0 ")
+-    .replace(new RegExp(String.raw`\bno (?=${CHANGE_COUNT.source})`, "gi"), ", 0 ")
++    .replace(new RegExp(String.raw`\b(?:no|zero) (?=${CHANGE_COUNT.source})`, "gi"), ", 0 ")
++    .replace(new RegExp(String.raw`(${CHANGE_COUNT.source}) ?[:=] ?(?:none|zero)\b`, "gi"), "$1: 0")
+--- a/test/unit/close-evidence.test.ts
++++ b/test/unit/close-evidence.test.ts
+@@ -131,3 +130,0 @@
+-    "Review outcome=DONE PASS 0 errors, Skipped: zero", "Errors: none",
+-    "Skipped: zero", "Tests skipped: none",
+-    "{\"errors\":\"zero\"}", "NOT RUN: zero",
+@@ -207,5 +203,0 @@
+-    "Checked patch. Approved: none failed", "Checked patch. OK: zero errors",
+-    "Review: error handling passed. Errors: none", "Reviewed patch passed. Skipped: zero",
+-    "Reviewed patch passed. Errors: none", "Reviewed patch passed. Tests skipped: none",
+-    "Reviewed patch passed. {\"errors\":\"zero\"}", "Checked patch. Approved: no errors",
+-    "Checked patch. approved= yes: reason", "Checked patch. **passed=** **yes**：理由",
+@@ -292,22 +283,0 @@
+-    "npm test passed. Tests passed: zero", "npm test passed. Passed tests: none",
+-    "npm test passed. Passed test cases = zero", "npm test passed. Checks passed: none",
+-    "npm test passed. zero passed", "npm test passed. none passed",
+-    "npm test passed. passed zero", "npm test passed. passed: \"zero\"",
+-    "npm test passed. OK=zero", "npm test passed. approved=zero",
+-    "npm test passed. Zero tests passed", "npm test passed. Zero checks passed",
+-    "npm test passed. none of 12 passed", "npm test passed. status=none",
+-    "npm test passed. status=zero", "npm test passed. passed=?",
+-    "npm test passed. passed=", "npm test passed. status = ",
+-    "npm test passed. status= ?", "npm test passed. approved: --",
+-    "npm test passed. review_status: -", "npm test passed. Review outcome: …",
+-    "npm test passed. {\"reviewStatus\":[]}", "npm test passed. {\"reviewStatus\":{}}",
+-    "npm test passed. {\"status\":\"?\"}", "npm test passed. {\"review\":{\"verdict\":[ ]}}",
+-    "npm test passed. {\"状态\":{ }}", "npm test passed. passed: zero, failed: 0",
+-    "npm test passed. approved=unknown", "npm test: Tests passed: zero",
+-    "npm test passed=?", "npm test passed: zero",
+-    "npm test passed. status=expired zero errors", "npm test passed. status=expired none skipped",
+-    "npm test passed. approved=no zero errors", "npm test passed. status=expired skipped none",
+-    "npm test passed. passed= approved=yes", "npm test passed. reviewStatus= passed=true",
+-    "npm test passed. approved=unk", "npm test passed. passed=maybe",
+-    "npm test passed. result=unset", "npm test passed. {\"reviewStatus\":\n[]}",
+-    "npm test passed. reviewStatus=NA",
+@@ -375,11 +344,0 @@
+-    "npm test passed. Errors: none", "npm test passed. Skipped: zero",
+-    "npm test passed. Failed: none", "npm test passed. Failures: zero",
+-    "npm test passed. Skipped tests: none", "npm test passed. Tests skipped: zero",
+-    "npm test passed. Not run: none", "npm test passed. Tests not run: zero",
+-    "npm test passed. none skipped", "npm test passed. zero errors",
+-    "npm test passed. none failed", "npm test passed. 0 skipped",
+-    "npm test passed. Errors: \"zero\"", "npm test passed. {\"skipped\":\"none\"}",
+-    "npm test passed. {\"errors\":\"zero\"}", "npm test passed. passed: no issues found",
+-    "npm test passed. passed: zero failures", "npm test passed. passed: none failed",
+-    "npm test passed. {\"review\":{\"status\":\"PASSED\"}}", "npm test passed. Review: expired token handling passed",
+-    "npm test passed= yes: reason", "npm test **passed=** **yes**：理由", "npm test passed. failed= no: reason",
+@@ -471,21 +429,0 @@
+-    "Tests passed: zero", "Passed tests: none",
+-    "Passed test cases = zero", "Checks passed: none",
+-    "zero passed", "none passed",
+-    "passed zero", "passed: \"zero\"",
+-    "OK=zero", "approved=zero",
+-    "Zero tests passed", "Zero checks passed",
+-    "none of 12 passed", "status=none",
+-    "status=zero", "passed=?",
+-    "passed=", "status = ",
+-    "status= ?", "approved: --",
+-    "review_status: -", "Review outcome: …",
+-    "{\"reviewStatus\":[]}", "{\"reviewStatus\":{}}",
+-    "{\"status\":\"?\"}", "{\"review\":{\"verdict\":[ ]}}",
+-    "{\"状态\":{ }}", "passed: zero, failed: 0",
+-    "approved=unknown",
+-    "status=expired zero errors", "status=expired none skipped",
+-    "approved=no zero errors", "status=expired skipped none",
+-    "passed= approved=yes", "reviewStatus= passed=true",
+-    "approved=unk", "passed=maybe",
+-    "result=unset", "{\"reviewStatus\":\n[]}",
+-    "reviewStatus=NA",
+--- a/test/unit/omp-close.test.mjs
++++ b/test/unit/omp-close.test.mjs
+@@ -91,22 +90,0 @@
+-  'npm test passed. Tests passed: zero', 'npm test passed. Passed tests: none',
+-  'npm test passed. Passed test cases = zero', 'npm test passed. Checks passed: none',
+-  'npm test passed. zero passed', 'npm test passed. none passed',
+-  'npm test passed. passed zero', 'npm test passed. passed: "zero"',
+-  'npm test passed. OK=zero', 'npm test passed. approved=zero',
+-  'npm test passed. Zero tests passed', 'npm test passed. Zero checks passed',
+-  'npm test passed. none of 12 passed', 'npm test passed. status=none',
+-  'npm test passed. status=zero', 'npm test passed. passed=?',
+-  'npm test passed. passed=', 'npm test passed. status = ',
+-  'npm test passed. status= ?', 'npm test passed. approved: --',
+-  'npm test passed. review_status: -', 'npm test passed. Review outcome: …',
+-  'npm test passed. {"reviewStatus":[]}', 'npm test passed. {"reviewStatus":{}}',
+-  'npm test passed. {"status":"?"}', 'npm test passed. {"review":{"verdict":[ ]}}',
+-  'npm test passed. {"状态":{ }}', 'npm test passed. passed: zero, failed: 0',
+-  'npm test passed. approved=unknown', 'npm test: Tests passed: zero',
+-  'npm test passed=?', 'npm test passed: zero',
+-  'npm test passed. status=expired zero errors', 'npm test passed. status=expired none skipped',
+-  'npm test passed. approved=no zero errors', 'npm test passed. status=expired skipped none',
+-  'npm test passed. passed= approved=yes', 'npm test passed. reviewStatus= passed=true',
+-  'npm test passed. approved=unk', 'npm test passed. passed=maybe',
+-  'npm test passed. result=unset', 'npm test passed. {"reviewStatus":\n[]}',
+-  'npm test passed. reviewStatus=NA',
+@@ -163,11 +140,0 @@
+-  'npm test passed. Errors: none', 'npm test passed. Skipped: zero',
+-  'npm test passed. Failed: none', 'npm test passed. Failures: zero',
+-  'npm test passed. Skipped tests: none', 'npm test passed. Tests skipped: zero',
+-  'npm test passed. Not run: none', 'npm test passed. Tests not run: zero',
+-  'npm test passed. none skipped', 'npm test passed. zero errors',
+-  'npm test passed. none failed', 'npm test passed. 0 skipped',
+-  'npm test passed. Errors: "zero"', 'npm test passed. {"skipped":"none"}',
+-  'npm test passed. {"errors":"zero"}', 'npm test passed. passed: no issues found',
+-  'npm test passed. passed: zero failures', 'npm test passed. passed: none failed',
+-  'npm test passed. {"review":{"status":"PASSED"}}', 'npm test passed. Review: expired token handling passed',
+-  'npm test passed= yes: reason', 'npm test **passed=** **yes**：理由', 'npm test passed. failed= no: reason',
+--- a/test/unit/omp-review.test.mjs
++++ b/test/unit/omp-review.test.mjs
+@@ -54,3 +53,0 @@
+-    'Review outcome=DONE PASS 0 errors, Skipped: zero', 'Errors: none',
+-    'Skipped: zero', 'Tests skipped: none',
+-    '{"errors":"zero"}', 'NOT RUN: zero',
+@@ -103,5 +99,0 @@
+-    'Checked patch. Approved: none failed', 'Checked patch. OK: zero errors',
+-    'Review: error handling passed. Errors: none', 'Reviewed patch passed. Skipped: zero',
+-    'Reviewed patch passed. Errors: none', 'Reviewed patch passed. Tests skipped: none',
+-    'Reviewed patch passed. {"errors":"zero"}', 'Checked patch. Approved: no errors',
+-    'Checked patch. approved= yes: reason', 'Checked patch. **passed=** **yes**：理由',
+@@ -175,21 +166,0 @@
+-    'Tests passed: zero', 'Passed tests: none',
+-    'Passed test cases = zero', 'Checks passed: none',
+-    'zero passed', 'none passed',
+-    'passed zero', 'passed: "zero"',
+-    'OK=zero', 'approved=zero',
+-    'Zero tests passed', 'Zero checks passed',
+-    'none of 12 passed', 'status=none',
+-    'status=zero', 'passed=?',
+-    'passed=', 'status = ',
+-    'status= ?', 'approved: --',
+-    'review_status: -', 'Review outcome: …',
+-    '{"reviewStatus":[]}', '{"reviewStatus":{}}',
+-    '{"status":"?"}', '{"review":{"verdict":[ ]}}',
+-    '{"状态":{ }}', 'passed: zero, failed: 0',
+-    'approved=unknown',
+-    'status=expired zero errors', 'status=expired none skipped',
+-    'approved=no zero errors', 'status=expired skipped none',
+-    'passed= approved=yes', 'reviewStatus= passed=true',
+-    'approved=unk', 'passed=maybe',
+-    'result=unset', '{"reviewStatus":\n[]}',
+-    'reviewStatus=NA',

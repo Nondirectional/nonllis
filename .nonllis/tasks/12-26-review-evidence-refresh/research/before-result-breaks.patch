@@ -1,0 +1,110 @@
+--- a/extensions/nonllis/close-evidence.ts
++++ b/extensions/nonllis/close-evidence.ts
+@@ -267,3 +266,0 @@
+-// 表格和括号里的结论与句号分隔的结论等价。保留百分比中的小数点，
+-// 数量和状态分开判定时也不能采用不同的字段边界。
+-const clauseBreak = /[。,!?;、\r\n\u2028\u2029()【】\[\]{}—–|]|\.(?!\d)/;
+@@ -272 +269 @@
+-const suiteCount = new RegExp(String.raw`${suiteKey}["']? ?[:=] ?["']?(${amount})["']?(?= ?(?:$|${clauseBreak.source})| (?=${nextKey}))`, "giu");
++const suiteCount = new RegExp(String.raw`${suiteKey}["']? ?[:=] ?["']?(${amount})["']?(?= ?(?:$|[\r\n,;!。|)}\]]|\.(?!\d))| (?=${nextKey}))`, "giu");
+@@ -559 +556 @@
+-  for (const clause of value.split(clauseBreak)) {
++  for (const clause of value.split(/[。.,!?;、\r\n\u2028\u2029()【】\[\]{}—–|]/)) {
+@@ -757,5 +753,0 @@
+-// 已经标注通过、跳过或失败的数量先按各自的表头处理。只有独立成项的
+-// “0 tests” 和 “3/12 tests” 才按测试总数判断，不能误拒“0 tests skipped”。
+-const totalChecks = new RegExp(String.raw`^(${amount}|no|zero|没有|无|零)(?: (?:total )?(?:tests|checks)(?: (?:found|to run))?|${unit} ?测试)$`, "i");
+-const resultBreak = new RegExp(clauseBreak.source + "|:");
+-
+@@ -792,6 +784,3 @@
+-  for (const part of rest.split(resultBreak)) {
+-    const field = part.trim();
+-    const total = totalChecks.exec(field)?.[1];
+-    if (total && (!/^\d/.test(total) || !validCount(total, true))) return undefined;
+-    if (/^(?:skip(?:ped)?|not run|errors?|已?跳过|未执行|未运行|错误)$/i.test(field)) return undefined;
+-  }
++  // 只在完整字段上识别“零项测试”。零失败、零跳过等说明已按上面的表头核对。
++  if (/(?:^|[.,;:!?。、]) *(?:(?:0+|no|zero) (?:total )?(?:tests|checks)(?: (?:found|to run))?|(?:没有|无|零|0+) *[项个条次]? *测试) *(?=$|[.,;:!?。、])/i.test(rest)) return undefined;
++  if (/(?:^|[.,;:!?。、]) *(?:skip(?:ped)?|not run|errors?|已?跳过|未执行|未运行|错误) *(?=$|[.,;:!?。、])/i.test(rest)) return undefined;
+--- a/test/unit/close-evidence.test.ts
++++ b/test/unit/close-evidence.test.ts
+@@ -420,7 +419,0 @@
+-    "npm test passed (12 tests)",
+-    "npm test passed (0 tests skipped)",
+-    "npm test passed | 0 tests failed |",
+-    "npm test 通过【12 项测试】",
+-    "npm test passed (12/12 tests)",
+-    "npm test passed (100% tests)",
+-    "npm test -- -t \"(0 tests)\" passed",
+@@ -997,10 +989,0 @@
+-    "npm test passed (0 tests)",
+-    "npm test passed (No tests found)",
+-    "npm test 通过（0 项测试）",
+-    "npm test passed | 0 tests |",
+-    "npm test passed [no tests to run]",
+-    "npm test 通过【测试：0】",
+-    "npm test passed — 0 unit tests",
+-    "npm test passed (0/12 tests)",
+-    "npm test passed (3/12 tests)",
+-    "npm test passed (99% tests)",
+@@ -1303,7 +1285,0 @@
+-    "npm test passed (12 tests)",
+-    "npm test passed (0 tests skipped)",
+-    "npm test passed | 0 tests failed |",
+-    "npm test 通过【12 项测试】",
+-    "npm test passed (12/12 tests)",
+-    "npm test passed (100% tests)",
+-    "npm test -- -t \"(0 tests)\" passed",
+@@ -1734,10 +1709,0 @@
+-    "npm test passed (0 tests)",
+-    "npm test passed (No tests found)",
+-    "npm test 通过（0 项测试）",
+-    "npm test passed | 0 tests |",
+-    "npm test passed [no tests to run]",
+-    "npm test 通过【测试：0】",
+-    "npm test passed — 0 unit tests",
+-    "npm test passed (0/12 tests)",
+-    "npm test passed (3/12 tests)",
+-    "npm test passed (99% tests)",
+--- a/test/unit/omp-close.test.mjs
++++ b/test/unit/omp-close.test.mjs
+@@ -325,10 +324,0 @@
+-  'npm test passed (0 tests)',
+-  'npm test passed (No tests found)',
+-  'npm test 通过（0 项测试）',
+-  'npm test passed | 0 tests |',
+-  'npm test passed [no tests to run]',
+-  'npm test 通过【测试：0】',
+-  'npm test passed — 0 unit tests',
+-  'npm test passed (0/12 tests)',
+-  'npm test passed (3/12 tests)',
+-  'npm test passed (99% tests)',
+@@ -620,7 +609,0 @@
+-  'npm test passed (12 tests)',
+-  'npm test passed (0 tests skipped)',
+-  'npm test passed | 0 tests failed |',
+-  'npm test 通过【12 项测试】',
+-  'npm test passed (12/12 tests)',
+-  'npm test passed (100% tests)',
+-  'npm test -- -t "(0 tests)" passed',
+--- a/test/unit/omp-review.test.mjs
++++ b/test/unit/omp-review.test.mjs
+@@ -316,7 +315,0 @@
+-    'npm test passed (12 tests)',
+-    'npm test passed (0 tests skipped)',
+-    'npm test passed | 0 tests failed |',
+-    'npm test 通过【12 项测试】',
+-    'npm test passed (12/12 tests)',
+-    'npm test passed (100% tests)',
+-    'npm test -- -t "(0 tests)" passed',
+@@ -810,10 +802,0 @@
+-    'npm test passed (0 tests)',
+-    'npm test passed (No tests found)',
+-    'npm test 通过（0 项测试）',
+-    'npm test passed | 0 tests |',
+-    'npm test passed [no tests to run]',
+-    'npm test 通过【测试：0】',
+-    'npm test passed — 0 unit tests',
+-    'npm test passed (0/12 tests)',
+-    'npm test passed (3/12 tests)',
+-    'npm test passed (99% tests)',

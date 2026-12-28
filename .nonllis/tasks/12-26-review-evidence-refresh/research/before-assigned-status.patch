@@ -1,0 +1,137 @@
+--- a/extensions/nonllis/close-evidence.ts
++++ b/extensions/nonllis/close-evidence.ts
+@@ -45 +45 @@
+-const reviewAction = /(?:获得?|做|发起|启动|开始|进行|开展|执行|安排|完成|提交|取得|确认|返回|核实|验证|收到|出具|出)(?:过|完毕)?(?:结果|结论|意见|回执|证据)?/.source;
++const reviewAction = /(?:获得?|做|发起|启动|开始|进行|开展|执行|安排|完成|取得|确认|返回|核实|验证|收到|出具|出)(?:过|完毕)?(?:结果|结论|意见|回执|证据)?/.source;
+@@ -48,10 +47,0 @@
+-// 状态标记既不能充当可追溯标识，也不能作为有效通过结论。
+-const statusNoun = /(?:status|state|verdict|result|outcome|conclusion|decision)/.source;
+-const noStatus = /none|zero|n\/?a|undefined|unset|unspecified|maybe|unk|tbd|not[ _-](?:applicable|set|specified)/.source;
+-// 结论标签用于定位状态，本身不能证明检查过什么。允许报告中常用的
+-// reviewStatus、review_status 等键，普通标题后仍须另核对状态值的边界。
+-const STATUS_FIELD = new RegExp(String.raw`(?:\b(?:(?:review|approval|tests?|checks?)[ _-]?)?${statusNoun}\b|\b(?:review|approval)\b|状态|结论|结果|(?:评审|复审|复核|审查|审核|验收)(?:情况|意见)?)`, "i");
+-const cnUnresolved = String.raw`过期|失效|无效|缺失|不明|不确定|未知|未定|待(?:处理|定|确认|核实|完成|修改|决策)|跳过|错误|异常|中断|超时|暂停|未决|未审|被?(?:拒绝|驳回)|部分(?:完成|通过)|需要?(?:决策|修改|复审)|不完整|不可用|不通过|${reviewMissing}`;
+-const stopped = /err(?:or(?:s|ed)?)?|timed?[ _-]?out|denied|declined|unapproved|reject(?:ed)?|waiting|false|null|blocked/.source;
+-const uncertain = /inconclusive|unknown|absent|unavailable|unconfirmed|unverified|missing|stale|expired|outdated|invalid|incomplete|required|needed|necessary|overdue|skipped/.source;
+-
+@@ -64,3 +53,0 @@
+-    // 先识别字段标签，再消除分隔符。否则 review: ERROR 会被
+-    // 拼成 reviewer 和 ror，把状态末尾误读成具体标识。
+-    .replace(new RegExp(STATUS_FIELD.source + /["']?\s*[:=]/.source, "gi"), "")
+@@ -71 +58 @@
+-  const roles = /(?:acp|nonllis)?(?:re)?review(?:er|ed)?|independent(?:ly)?|approval|self|check(?:ed|s)?|tests?|fresh|new|evidence|独立|重新|再次|补充|新的/.source;
++  const roles = /(?:acp|nonllis)?(?:re)?review(?:er|ed)?|independent|self|check(?:ed)?|test|fresh|new|evidence|result|独立|重新|再次|补充|新的/.source;
+@@ -74,5 +61,4 @@
+-  const state = /done|pass(?:ed)?|ok|approved|fail(?:ed)?|partial(?:ly)?|needs?|work|revision|changes?|request(?:ed)?|pending|cancel(?:led|ed)|inprogress|通过|失败|阻塞|取消|暂缓|待/.source;
+-  const action = /started|launched|assigned|performed|conducted|provided|executed|run|yet|received|completed?|tookplace|takenplace|happened|carriedout|confirmed|available|accepted|verified|无法|派发|结论|结果|回执|证据|意见|状态|尚未/.source;
+-  const empty = /not(?:applicable|set|specified)|only|true|without(?:an?)?|been|was|is|were|are|have|has|had|never|ever|actually|not|no|没有|暂无|无|未知|缺失|未|已|来源/.source;
+-  const terms = [reviewMissing, reviewName, reviewAction, cnUnresolved, statusNoun, stopped, uncertain, noStatus, roles, state, action, empty];
+-  return !id.replace(new RegExp(terms.join("|"), "gi"), "");
++  const state = /done|pass(?:ed)?|ok|approved|fail(?:ed)?|blocked|partial|needsdecision|pending|expired|stale|incomplete|skipped|cancel(?:led|ed)|timeout|inprogress|通过|失败|阻塞|取消|过期|暂缓|失效|待/.source;
++  const action = /started|launched|assigned|required|performed|conducted|provided|executed|run|yet|received|completed?|tookplace|happened|carriedout|无法|派发|结论|结果|回执|证据|意见|尚未/.source;
++  const empty = /none|null|undefined|unknown|unavailable|unconfirmed|unset|unspecified|missing|tbd|na|notapplicable|true|false|without(?:an?)?|was|is|were|are|have|has|had|ever|actually|not|no|没有|暂无|无|未知|缺失|未|已|来源/.source;
++  return !id.replace(new RegExp(`${reviewMissing}|${reviewName}|${reviewAction}|${roles}|${state}|${action}|${empty}`, "gi"), "");
+@@ -172,3 +158,3 @@
+-// 能写明状态值的键同时决定上一字段的边界。解析前后共用，避免
+-// approved=expired 后的检查项把过期状态变成普通说明。
+-const assignedResult = String.raw`(?:${STATUS_FIELD.source}|(?<![\w./-])(?:pass(?:ed)?|approved|ok)\b|通过)`;
++// 结论标签用于定位状态，本身不能证明检查过什么。允许报告中常用的
++// reviewStatus、review_status 等键，普通标题后仍须另核对状态值的边界。
++const STATUS_FIELD = /(?:\b(?:(?:review|approval|tests?|checks?)[ _-]?)?(?:status|state|verdict|result|outcome|conclusion|decision)\b|\b(?:review|approval)\b|状态|结论|结果|评审|复审|复核|审查|审核|验收)/i;
+@@ -192 +178 @@
+-const precedingStatus = new RegExp(String.raw`${assignedResult}["']? ?[:=] ?["']?$`, "i");
++const precedingStatus = new RegExp(String.raw`${STATUS_FIELD.source}["']? ?[:=] ?["']?$`, "i");
+@@ -227,6 +213 @@
+-// 只在已知状态后截断。任意多词匹配会拆开 “no failures” 或把
+-// “passed=no unit tests passed: 12” 的 unit 误划到上一项。
+-const partial = /partial(?:ly)?(?:[ _-](?:complete|pass(?:ed)?|approved|success))?|needs[ _-](?:decision|work|revision)|changes[_-]requested|done[ _-]fail|in[ _-]progress/.source;
+-const revision = /(?:request(?:ed)?|required|needs?) changes?|changes? (?:requested|required)/.source;
+-const declaredStatus = `(?:${partial}|${revision}|${stopped}|${uncertain}|${noStatus}|no(?! (?:errors?|failures?)\\b)|否|[已仍为是尚均暂还并]*?(?:${cnUnresolved}))`;
+-const statusThenCheck = new RegExp(String.raw`(${assignedResult}["']? ?[:=] ?["']?${declaredStatus}["']?)(?= ["']?${explicitCheck}["']? ?[:=])`, "giu");
++const statusThenCheck = new RegExp(String.raw`(${STATUS_FIELD.source}["']? ?[:=] ?["']?[\p{L}_/-]+(?: [\p{L}_/-]+){0,4}?(?<!\bnot)(?<!\bnot yet)["']?)(?= ["']?${explicitCheck}["']? ?[:=])`, "giu");
+@@ -315 +296 @@
+-  const cnState = new RegExp(String.raw`^[已仍为是尚均暂还并:\s]*(?:${cnUnresolved})${boundary}`);
++  const cnState = new RegExp(String.raw`^[已仍为是尚均暂还并:\s]*(?:过期|失效|无效|缺失|不明|不确定|未知|未定|待(?:处理|定|确认|核实|完成|修改|决策)|跳过|错误|异常|中断|超时|暂停|未决|未审|被?(?:拒绝|驳回)|部分(?:完成|通过)|需要?(?:决策|修改|复审)|不完整|不可用|不通过|${missing})${boundary}`);
+@@ -325 +306 @@
+-  const field = new RegExp(String.raw`${assignedResult}["']?: ["']?`, "gi");
++  const field = new RegExp(String.raw`(?:${STATUS_FIELD.source}|(?<![\w./-])(?:pass(?:ed)?|approved|ok)\b|通过)["']?: ["']?`, "gi");
+@@ -331,0 +313 @@
++  const revision = /(?:request(?:ed)?|required|needs?) changes?|changes? (?:requested|required)/.source;
+@@ -334,0 +317,3 @@
++  const partial = /partial(?:ly)?(?:[ _-](?:complete|pass(?:ed)?|approved|success))?|needs[ _-](?:decision|work|revision)|changes[_-]requested|done[ _-]fail|in[ _-]progress/.source;
++  const stopped = /err(?:or(?:s|ed)?)?|timed?[ _-]?out|denied|declined|unapproved|reject(?:ed)?|waiting|false|null|blocked/.source;
++  const uncertain = /inconclusive|unknown|absent|unavailable|unconfirmed|unverified|missing|stale|expired|outdated|invalid|incomplete|required|needed|necessary|overdue|skipped/.source;
+@@ -341 +326 @@
+-  const noValue = new RegExp(String.raw`^(?:${noStatus})${boundaryAfter}`, "iu");
++  const noValue = new RegExp(String.raw`^(?:none|zero|n\/?a|undefined|unset|unspecified|maybe|unk|tbd|not[ _-](?:applicable|set|specified))${boundaryAfter}`, "iu");
+--- a/test/unit/close-evidence.test.ts
++++ b/test/unit/close-evidence.test.ts
+@@ -374,7 +373,0 @@
+-    "npm test passed. approved=expired unit tests failed=false", "npm test passed. approved=expired, unit tests failed=false",
+-    "npm test passed. pass=expired Failed unit tests: false", "npm test passed. ok=expired unit tests failed=0",
+-    "npm test passed. passed=ERROR unit tests=0", "npm test passed. 通过=expired unit tests failed=no",
+-    "npm test passed. approved=expired 失败单元测试：否", "npm test passed. approved=unknown regression checks skipped=no",
+-    "npm test passed. approved=expired tests failed=false", "npm test passed. approved=expired, tests failed=false",
+-    "npm test passed. OK=ERROR unit tests=passed", "npm test passed. pass=stale unit tests passed=12",
+-    "npm test passed. 通过=过期 单元测试失败=否",
+@@ -481,3 +473,0 @@
+-    "npm test passed. approved=true unit tests failed=false", "npm test passed. approved=true, unit tests failed=false",
+-    "npm test passed. OK=yes integration checks skipped=no", "npm test passed. status=approved unit tests failed=false",
+-    "npm test passed. 通过=是 单元测试失败=否", "npm test passed. approved=true 失败单元测试：否",
+@@ -621,7 +610,0 @@
+-    "approved=expired unit tests failed=false", "approved=expired, unit tests failed=false",
+-    "pass=expired Failed unit tests: false", "ok=expired unit tests failed=0",
+-    "passed=ERROR unit tests=0", "通过=expired unit tests failed=no",
+-    "approved=expired 失败单元测试：否", "approved=unknown regression checks skipped=no",
+-    "approved=expired tests failed=false", "approved=expired, tests failed=false",
+-    "OK=ERROR unit tests=passed", "pass=stale unit tests passed=12",
+-    "通过=过期 单元测试失败=否",
+@@ -939,14 +921,0 @@
+-    "No independent review has been performed", "review has not been performed",
+-    "review_status=expired", "Review status: DONE PASS",
+-    "Review verdict: skipped", "Review state: NEEdS_DECISION",
+-    "reviewStatus=failed", "review_status=not approved",
+-    "review_status=not_set", "review_status=maybe", "review verdict: not specified", "review_state=unk",
+-    "self-check only", "No independent review. Self-check only",
+-    "Review status: rejected", "approval.status: not verified",
+-    "review has never been conducted", "review was never done",
+-    "review not yet started", "not independently reviewed",
+-    "no independent review has taken place", "no review has actually been carried out",
+-    "review: not available", "Review outcome=PARTIAL",
+-    "Review status: changes_requested", "审核结果：未确认",
+-    "未提交独立评审结果", "review_result=incomplete",
+-    "review_state=not_performed", "review outcome: unavailable",
+@@ -979,5 +947,0 @@
+-    "./Review status PASS.md", "review_status-21",
+-    "review_status=maybe #17", "review_status=not_set.md",
+-    "review_status=expired report #7", "reports/Review not performed.md",
+-    "Review verdict: passed (thread c-12)", "No independent review has been performed-3",
+-    "review has not been performed.md", "复核结果：评审单-17",
+@@ -1088,2 +1052 @@
+-      "未复审", "未执行独立复审", "未发起评审", "No re-review",
+-      "No independent review has been performed", "review has not been performed", "review_status=expired", "Review status: DONE PASS"]) {
++      "未复审", "未执行独立复审", "未发起评审", "No re-review"]) {
+--- a/test/unit/omp-close.test.mjs
++++ b/test/unit/omp-close.test.mjs
+@@ -146,7 +145,0 @@
+-  'npm test passed. approved=expired unit tests failed=false', 'npm test passed. approved=expired, unit tests failed=false',
+-  'npm test passed. pass=expired Failed unit tests: false', 'npm test passed. ok=expired unit tests failed=0',
+-  'npm test passed. passed=ERROR unit tests=0', 'npm test passed. 通过=expired unit tests failed=no',
+-  'npm test passed. approved=expired 失败单元测试：否', 'npm test passed. approved=unknown regression checks skipped=no',
+-  'npm test passed. approved=expired tests failed=false', 'npm test passed. approved=expired, tests failed=false',
+-  'npm test passed. OK=ERROR unit tests=passed', 'npm test passed. pass=stale unit tests passed=12',
+-  'npm test passed. 通过=过期 单元测试失败=否',
+@@ -242,3 +234,0 @@
+-  'npm test passed. approved=true unit tests failed=false', 'npm test passed. approved=true, unit tests failed=false',
+-  'npm test passed. OK=yes integration checks skipped=no', 'npm test passed. status=approved unit tests failed=false',
+-  'npm test passed. 通过=是 单元测试失败=否', 'npm test passed. approved=true 失败单元测试：否',
+--- a/test/unit/omp-review.test.mjs
++++ b/test/unit/omp-review.test.mjs
+@@ -254,7 +253,0 @@
+-    'approved=expired unit tests failed=false', 'approved=expired, unit tests failed=false',
+-    'pass=expired Failed unit tests: false', 'ok=expired unit tests failed=0',
+-    'passed=ERROR unit tests=0', '通过=expired unit tests failed=no',
+-    'approved=expired 失败单元测试：否', 'approved=unknown regression checks skipped=no',
+-    'approved=expired tests failed=false', 'approved=expired, tests failed=false',
+-    'OK=ERROR unit tests=passed', 'pass=stale unit tests passed=12',
+-    '通过=过期 单元测试失败=否',

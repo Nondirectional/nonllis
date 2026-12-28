@@ -1,0 +1,124 @@
+--- a/extensions/nonllis/close-evidence.ts
++++ b/extensions/nonllis/close-evidence.ts
+@@ -119 +119 @@
+-  const cnMissing = /(?<![无不免])(?:需(?:要)?|须|待|缺少?|(?:没有|未)(?:获(?:得)?|做|发起|进行|开展|执行|安排|完成|取得)?)(?:重新|再次|补充|独立|新的|\s)*(?:评审|审核|审查|复审|复核|自检)(?:回执|结果|证据)?(?=$|[:\s/]|因)/;
++  const cnMissing = /(?<![无不免])(?:需(?:要)?|须|待|缺少?|没有|未获(?:得)?|未做|未发起|未)(?:重新|再次|补充|独立|新的|\s)*(?:评审|审核|审查|复审|复核|自检)(?:回执|结果|证据)?(?=$|[:\s/]|因)/;
+@@ -121,5 +121,2 @@
+-  // 否定可落在主体或动作前。“No review was performed” 和 “Review was
+-  // not performed” 都缺少评审，而 “No review issues” 只否定问题。
+-  const noAction = /\b(?:no|without) (?:an? )?(?:(?:new|fresh|independent) )*(?:re-?)?reviews? (?:is|was|were|are|has|have|had|ever|yet|actually|done|conducted|performed|provided|received|completed|took place|happened|carried out)\b/i;
+-  const enSubject = /\b(?:(?:re-?)?review|approval|verdict|evidence)(?: (?:status|evidence|result|verdict|outcome))?(?: is| was| has| had)?(?: still)?:? /gi;
+-  const enState = /^(?:(?:not|never) (?:(?:yet|been|ever|actually) )*(?:started|run|done|performed|conducted|carried out|happened|confirmed|received|available|completed|provided)\b|(?:inconclusive|unknown|absent|unavailable|unconfirmed|unverified|missing|stale|expired|invalid|incomplete|required|needed|necessary|overdue|skipped)(?=$|[:/]| -| (?:and|but|so|after|before|since|because|for|as|due to|on|at|by|until)\b))/i;
++  const enSubject = /\b(?:(?:re-?)?review|approval|verdict|evidence)(?: (?:status|evidence|result|verdict|outcome))?(?: is| was| has)?(?: still)?:? /gi;
++  const enState = /^(?:inconclusive|unknown|absent|unavailable|unconfirmed|unverified|missing|stale|expired|invalid|incomplete|required|needed|necessary|overdue|skipped|not (?:yet )?(?:been )?(?:run|done|performed|confirmed|received|available|completed))(?=$|[:/]| -| (?:and|but|so|after|before|since|because|for|as|due to|on|at|by|until)\b)/i;
+@@ -131 +128 @@
+-    if (cnMissing.test(text) || enMissing.test(text) || noAction.test(text) || /\bchanges requested\b/i.test(changes)) return true;
++    if (cnMissing.test(text) || enMissing.test(text) || /\bchanges requested\b/i.test(changes)) return true;
+@@ -243,4 +240 @@
+-  const label = new RegExp(`^(?:${status})`, "i");
+-  const positive = /通过$|\bpassed$|^(?:tests?|checks?) (?:(?:was|were) )?run$/i;
+-  const fields = [...text.matchAll(counts)];
+-  for (const [index, match] of fields.entries()) {
++  for (const match of text.matchAll(counts)) {
+@@ -249,7 +243 @@
+-    const end = match.index + match[0].length;
+-    const tail = text.slice(end).trimStart();
+-    // 分组数字也可能是两个相邻的数量。只检查下一完整字段之前的空隙，
+-    // 避免因 “skipped in 2s” 带有耗时就忽略跳过，或误拒 “skipped: 0”。
+-    const gap = text.slice(end, fields[index + 1]?.index).trimStart();
+-    const orphan = label.exec(gap)?.[0];
+-    if (after && orphan && !positive.test(orphan)) return undefined;
++    const tail = text.slice(match.index + match[0].length).trimStart();
+@@ -262 +250,2 @@
+-    if (positive.test(state) !== (Number(before ?? after) > 0)) return undefined;
++    const success = /通过$|\bpassed$|^(?:tests?|checks?) (?:(?:was|were) )?run$/i.test(state);
++    if (success !== (Number(before ?? after) > 0)) return undefined;
+@@ -285 +274 @@
+-      /(?:(?:校验|测试|检查)(?:未执行|未运行|已?被?跳过)|(?:未执行|未运行|已?跳过)(?:集成|单元|回归)?(?:测试|校验|检查))(?=$|[.,!?;:。、=\d\s(【\[]|因|但|需|已)/.test(rest)) return false;
++      /(?:(?:校验|测试|检查)(?:未执行|未运行|已?被?跳过)|(?:未执行|未运行|已?跳过)(?:集成|单元|回归)?(?:测试|校验|检查))(?=$|[.,!?;:。、=\d\s])/.test(rest)) return false;
+--- a/test/unit/close-evidence.test.ts
++++ b/test/unit/close-evidence.test.ts
+@@ -315,50 +314,0 @@
+-  it.each([
+-    "校验通过：100,100 项测试已跳过（需重试）", "校验通过：100,100 项检查未运行因依赖变化",
+-    "npm test 通过，测试已跳过（需重试）", "npm test 通过，未执行单元测试（环境不符）",
+-    "npm test -- passed.0", "npm test -- passed.0.test.ts", "pytest: 100,100 passed.0 skipped",
+-    "pytest: passed: 100 100 skipped in 2s", "pytest: passed: 5,100 errors found",
+-    "pytest: passed: 5,100 skipped (slow)", "npm test 通过：100 100 跳过，计时 2 秒", "npm test 通过：100 100 跳过耗时 2 秒",
+-    "npm test 通过：100 100 项错误未修复", "npm test passed, 100 skipped in 2s", "pytest: passed: 1 100 failed in 2s",
+-    "pytest: passed: 100,100 skipped in 2s", "npm test: passed: 5 100 errors found in output",
+-    "npm test: passed: 5,100 not run due to missing config",
+-    "pytest: passed: 100 100 skipped in 2s, 0 failed", "npm test 通过：100 100 跳过（执行受限）",
+-    "npm test 通过：5 100 错误已记录", "npm test 通过：5 100 项未执行 耗时 1 秒", "npm test passed: 1,000 tests skipped in 2s",
+-  ])("相邻字段和否定动作校验说明拒绝 %s", test => {
+-    expect(() => validateCloseInput({ ...validParams(), tests: [test] })).toThrow(/tests/);
+-  });
+-
+-  it.each([
+-    "pytest: 100,100 passed. 0 skipped", "npm test 通过，检查未运行：0（已复验）",
+-    "pytest: 1,000 passed in 2s", "npm test passed: 5,100 in 2s", "pytest: 100,100 passed, 0 skipped in 2s",
+-    "pytest: 2 passed, 0 errors found", "npm test 通过：1 000 项，耗时 2 秒",
+-    "pytest: passed: 1,000 skipped: 0 in 2s", "pytest: passed: 1,000 0 errors found",
+-    "pytest: passed: 1,000 skipped 2 files", "pytest: 1,000 passed. 2 skipped files.",
+-    "npm test 通过 1,000 项 0 项跳过，耗时 2 秒", "npm test 通过 1,000 项 跳过 2 个目录", "npm test 通过 1,000 项，错误消息检查通过",
+-    "pytest: 1,000 passed, error handling verified", "pytest: 100 100 passed in 2s",
+-    "pytest: passed: 1,000. No errors found.",
+-  ])("相邻字段和否定动作校验说明保留 %s", test => {
+-    expect(() => validateCloseInput({ ...validParams(), tests: [test] })).not.toThrow();
+-  });
+-
+-  it.each([
+-    "Tests passed. No independent review was performed.", "Build passed. No review was done.",
+-    "Build passed. No review was conducted.", "Build passed. Review has not been conducted.",
+-    "Build passed. No review has been completed.", "Tests passed. No review yet.",
+-    "Build passed. Approval was never received.", "Build passed. Review never happened.",
+-    "Build passed. Review has not started.", "Build passed, no review was ever performed on the patch.",
+-    "Build passed. No independent review took place.",
+-    "Build passed. Review was not performed for this change.", "单测通过，未进行独立评审。", "构建通过，未开展复审", "构建通过，没有进行评审",
+-    "单测通过，评审未进行。", "构建通过，尚未完成复核", "功能通过，未安排复审", "测试通过，未获得独立评审结果。",
+-  ])("相邻字段和否定动作评审说明拒绝 %s", conclusion => {
+-    expect(() => validInput({ conclusion })).toThrow(/review\.conclusion/);
+-  });
+-
+-  it.each([
+-    "Reviewed patch passed. No further review required.", "Reviewed patch passed. No review issues found.",
+-    "Review of missing review evidence passed.", "Reviewed patch passed. No review comments remain.",
+-    "Reviewed patch passed. No review blockers found.", "Review of tasks with no independent review passed.",
+-    "独立复核未进行的测试分支，校验通过", "独立评审未执行的模拟分支，验证通过", "独立评审未进行检查时的提示通过",
+-  ])("相邻字段和否定动作评审说明保留 %s", conclusion => {
+-    expect(() => validInput({ conclusion })).not.toThrow();
+-  });
+-
+--- a/test/unit/omp-close.test.mjs
++++ b/test/unit/omp-close.test.mjs
+@@ -64,13 +63,0 @@
+-it.each([
+-  "pytest: passed: 100 100 skipped in 2s", "pytest: passed: 5,100 errors found",
+-  "pytest: passed: 5,100 skipped (slow)",
+-])("相邻字段和否定动作预览拒绝 %j", test => {
+-  expect(() => validatePreview({ ...spec, tests: [test] })).toThrow(/passing checks/);
+-});
+-
+-it.each([
+-  "pytest: 1,000 passed in 2s", "npm test passed: 5,100 in 2s", "pytest: 100,100 passed, 0 skipped in 2s",
+-])("相邻字段和否定动作预览保留 %j", test => {
+-  expect(() => validatePreview({ ...spec, tests: [test] })).not.toThrow();
+-});
+-
+--- a/test/unit/omp-review.test.mjs
++++ b/test/unit/omp-review.test.mjs
+@@ -55,14 +54,0 @@
+-  it.each([
+-    "Tests passed. No independent review was performed.", "Build passed. No review was done.",
+-    "Build passed. No review was conducted.",
+-  ])("相邻字段和否定动作终态拒绝 %s", conclusion => {
+-    const output = 'DONE PASS\n' + conclusion;
+-    expect(() => verdict({ ...run, final: output }, event({ output }))).toThrow();
+-  });
+-  it.each([
+-    "Reviewed patch passed. No further review required.", "Reviewed patch passed. No review issues found.",
+-    "Review of missing review evidence passed.",
+-  ])("相邻字段和否定动作终态保留 %s", conclusion => {
+-    const output = 'DONE PASS\n' + conclusion;
+-    expect(verdict({ ...run, final: output }, event({ output })).conclusion).toBe(conclusion);
+-  });

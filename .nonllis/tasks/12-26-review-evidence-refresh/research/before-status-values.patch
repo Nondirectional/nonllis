@@ -1,0 +1,103 @@
+--- a/extensions/nonllis/close-evidence.ts
++++ b/extensions/nonllis/close-evidence.ts
+@@ -152,4 +151,0 @@
+-// DONE PASS 和已归一的通过标志也能开始下一项。占位值、修改要求和
+-// 否决状态共用右边界，不能只因第二项由键值改写成通过词就改变第一项。
+-const anotherResult = String.raw`(?=[ \t]+(?:(?:${checkType}|review|done)[ \t]+)?(?:pass(?:ed)?|approved|ok)(?=$|[^\p{L}\p{N}_-]))|(?=[ \t]+(?:测试|评审|检查)?通过)`;
+-const adjacent = `(?:${nextField}|${anotherResult})`;
+@@ -158 +154 @@
+-const statusThenCount = new RegExp(String.raw`(${STATUS_FIELD.source}["']?[ \t]*[:=][ \t]*["']?(?:done[ \t]+)?[\p{L}_-]+["']?)(?=[ \t]+${amount}${unit} ?(?:${countStatus}|${testLabel}|${resultWord}))`, "giu");
++const statusThenCount = new RegExp(String.raw`(${STATUS_FIELD.source}["']?[ \t]*[:=][ \t]*["']?[\p{L}_-]+["']?)(?=[ \t]+${amount}${unit} ?(?:${countStatus}|${testLabel}|${resultWord}))`, "giu");
+@@ -161 +157 @@
+-const flagEnd = `(?:${flagSeparator.source}|${adjacent})`;
++const flagEnd = `(?:${flagSeparator.source}|${nextField})`;
+@@ -227,3 +223 @@
+-  // “approved=expired” 与 “status=expired” 同样明确。只有标志带值
+-  // 时才检查它的内容，不把普通通过词或文件名当成状态字段。
+-  const field = new RegExp(String.raw`(?:${STATUS_FIELD.source}|(?<![\w./-])(?:pass(?:ed)?|approved|ok)\b|通过)["']?: ["']?`, "gi");
++  const field = new RegExp(STATUS_FIELD.source + /["']?: ["']?/.source, "gi");
+@@ -237 +231 @@
+-  const revision = /(?:request(?:ed)?|required|needs?) changes?|changes? (?:requested|required)/.source;
++  const revision = /^(?:(?:request(?:ed)?|required|needs?) changes?|changes? (?:requested|required))(?=$|[:/]| -| (?:because|since|for|due to|to|on)\b)/i;
+@@ -243 +237 @@
+-  const uncertain = /inconclusive|unknown|absent|unavailable|unconfirmed|unverified|missing|stale|expired|outdated|invalid|incomplete|required|needed|necessary|overdue|skipped/.source;
++  const uncertain = /inconclusive|unknown|absent|unavailable|unconfirmed|unverified|missing|stale|expired|invalid|incomplete|required|needed|necessary|overdue|skipped/.source;
+@@ -246,5 +240,3 @@
+-  const endState = /(?=$|:| *\/| [+&•-]| (?:only|and|but|so|after|before|since|because|for|as|due to|on|at|by|until)\b|但|且|因)/.source;
+-  const boundaryAfter = `(?:${endState}|${adjacent})`;
+-  const enState = new RegExp(`^(?:${partial}|${stopped}|${uncertain})${boundaryAfter}`, "iu");
+-  const needsChange = new RegExp(String.raw`^(?:${revision})(?:${boundaryAfter}|(?= to\b))`, "iu");
+-  const noValue = new RegExp(String.raw`^(?:none|n\/a|undefined|not[ _-]applicable)${boundaryAfter}`, "iu");
++  const anotherResult = /(?= (?:(?:tests?|checks?|review) )?(?:pass(?:ed)?|approved|ok)(?=$|[:/ ]))|(?= (?:测试|评审|检查)?通过)/.source;
++  const endState = /(?=$|[:/]| -| (?:only|and|but|so|after|before|since|because|for|as|due to|on|at|by|until)\b|但|且|因)/.source;
++  const enState = new RegExp(`^(?:${partial}|${stopped}|${uncertain})(?:${endState}|${nextField}|${anotherResult})`, "iu");
+@@ -262 +254 @@
+-      revisionCode.test(state) || needsChange.test(state);
++      revisionCode.test(state) || (revision.test(state) && !numbered.test(state));
+@@ -277 +269 @@
+-        if (unresolved(state) || (subject === field && (unfinishedMarker(state) || negativeFlag.test(state) || noValue.test(state)))) return true;
++        if (unresolved(state) || (subject === field && (unfinishedMarker(state) || negativeFlag.test(state) || /^(?:none|n\/a|undefined)$/i.test(state)))) return true;
+--- a/test/unit/close-evidence.test.ts
++++ b/test/unit/close-evidence.test.ts
+@@ -130 +129,0 @@
+-    "Review outcome=DONE PASS 0 errors", "review_status=PASSED / 0 errors", "status=DONE PASS 0 changes required",
+@@ -201,3 +199,0 @@
+-    "Checked patch. Review outcome=DONE PASS 0 errors", "Checked patch. Review status: DONE PASS 12/12 tests passed",
+-    "Checked patch. Review outcome=\"DONE PASS\" 0 errors", "Checked patch. Review status: OK / 0 skipped",
+-    "Checked patch. approved: no problems", "Checked patch. approved: error handling tests passed",
+@@ -275,9 +270,0 @@
+-    "npm test review_status=none approved=yes", "npm test approved=yes review_status=none",
+-    "npm test reviewStatus=N/A approved=yes", "npm test status=undefined passed=true",
+-    "npm test status=none 12 tests passed", "npm test review_status=requested changes approved=yes",
+-    "npm test review_status=expired / approved=yes", "npm test review_status=required changes / OK",
+-    "npm test result=no DONE PASS", "npm test review_status=expired DONE PASS", "npm test approved=no DONE PASS",
+-    "npm test result=not applicable OK", "npm test reviewStatus=\"N/A\" tests passed", "npm test status=DONE PASS 1 error",
+-    "npm test passed=none", "npm test approved=N/A", "npm test ok=undefined", "npm test passed=NOT_RUN",
+-    "npm test approved=skipped", "npm test passed=expired OK", "npm test approved=outdated",
+-    "npm test status=expired + approved=yes", "npm test result=invalid & passed=true", "npm test 通过：未执行",
+@@ -341,4 +327,0 @@
+-    "npm test review_status=DONE PASS 0 errors", "npm test reviewStatus=\"DONE PASS\" 0 skipped",
+-    "npm test status=DONE PASS 12 tests passed", "npm test status=DONE PASS / 0 changes required",
+-    "npm test review_status=PASSED 0 skipped", "npm test status=OK / 0 errors",
+-    "npm test passed: error handling checks passed", "npm test approved: no problems",
+@@ -423,7 +405,0 @@
+-    "review_status=none approved=yes", "approved=yes review_status=none", "reviewStatus=N/A approved=yes",
+-    "status=undefined passed=true", "review_status=none 12 tests passed", "review_status=requested changes approved=yes",
+-    "review_status=expired / approved=yes", "review_status=required changes / OK", "status=no DONE PASS",
+-    "review_status=expired DONE PASS", "approved=no DONE PASS", "result=not applicable OK",
+-    "reviewStatus=\"N/A\" tests passed", "Review outcome=DONE PASS 1 error", "status=undefined / 0 errors",
+-    "passed=none", "approved=N/A", "ok=undefined", "passed=NOT_RUN", "approved=skipped",
+-    "passed=expired OK", "approved=outdated", "status=expired + approved=yes", "result=invalid & passed=true", "通过：未执行",
+--- a/test/unit/omp-close.test.mjs
++++ b/test/unit/omp-close.test.mjs
+@@ -82,9 +81,0 @@
+-  'npm test review_status=none approved=yes', 'npm test approved=yes review_status=none',
+-  'npm test reviewStatus=N/A approved=yes', 'npm test status=undefined passed=true',
+-  'npm test status=none 12 tests passed', 'npm test review_status=requested changes approved=yes',
+-  'npm test review_status=expired / approved=yes', 'npm test review_status=required changes / OK',
+-  'npm test result=no DONE PASS', 'npm test review_status=expired DONE PASS', 'npm test approved=no DONE PASS',
+-  'npm test result=not applicable OK', 'npm test reviewStatus="N/A" tests passed', 'npm test status=DONE PASS 1 error',
+-  'npm test passed=none', 'npm test approved=N/A', 'npm test ok=undefined', 'npm test passed=NOT_RUN',
+-  'npm test approved=skipped', 'npm test passed=expired OK', 'npm test approved=outdated',
+-  'npm test status=expired + approved=yes', 'npm test result=invalid & passed=true', 'npm test 通过：未执行',
+@@ -137,4 +127,0 @@
+-  'npm test review_status=DONE PASS 0 errors', 'npm test reviewStatus="DONE PASS" 0 skipped',
+-  'npm test status=DONE PASS 12 tests passed', 'npm test status=DONE PASS / 0 changes required',
+-  'npm test review_status=PASSED 0 skipped', 'npm test status=OK / 0 errors',
+-  'npm test passed: error handling checks passed', 'npm test approved: no problems',
+--- a/test/unit/omp-review.test.mjs
++++ b/test/unit/omp-review.test.mjs
+@@ -53 +52,0 @@
+-    'Review outcome=DONE PASS 0 errors', 'review_status=PASSED / 0 errors', 'status=DONE PASS 0 changes required',
+@@ -97,3 +95,0 @@
+-    'Checked patch. Review outcome=DONE PASS 0 errors', 'Checked patch. Review status: DONE PASS 12/12 tests passed',
+-    'Checked patch. Review outcome="DONE PASS" 0 errors', 'Checked patch. Review status: OK / 0 skipped',
+-    'Checked patch. approved: no problems', 'Checked patch. approved: error handling tests passed',
+@@ -160,7 +155,0 @@
+-    'review_status=none approved=yes', 'approved=yes review_status=none', 'reviewStatus=N/A approved=yes',
+-    'status=undefined passed=true', 'review_status=none 12 tests passed', 'review_status=requested changes approved=yes',
+-    'review_status=expired / approved=yes', 'review_status=required changes / OK', 'status=no DONE PASS',
+-    'review_status=expired DONE PASS', 'approved=no DONE PASS', 'result=not applicable OK',
+-    'reviewStatus="N/A" tests passed', 'Review outcome=DONE PASS 1 error', 'status=undefined / 0 errors',
+-    'passed=none', 'approved=N/A', 'ok=undefined', 'passed=NOT_RUN', 'approved=skipped',
+-    'passed=expired OK', 'approved=outdated', 'status=expired + approved=yes', 'result=invalid & passed=true', '通过：未执行',

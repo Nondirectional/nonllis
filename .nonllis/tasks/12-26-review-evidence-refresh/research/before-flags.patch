@@ -1,0 +1,70 @@
+--- a/extensions/nonllis/close-evidence.ts
++++ b/extensions/nonllis/close-evidence.ts
+@@ -116,7 +116,3 @@
+-const flagKey = /(?<![\w./-])["']?(pass(?:ed)?|ok|approved|fail(?:ed)?|skip(?:ped)?|errors?|not (?:run|passed|approved)|(?:未|没有|没|不|无法|不能|并非)?通过|失败|跳过|未执行|未运行|错误)(?: (?:tests?|checks?|test cases?)|测试(?:用例)?)?["']?[ \t]*[:=][ \t]*/;
+-// yes/no 和是/否后可接括号、破折号或表格分栏，也可紧接原因或下一字段。
+-// 保留以 no 修饰名词的原句，避免把 “passed: no issues found” 读成否定。
+-const flagEnd = /(?:(?![ \t]*[\p{L}\p{N}_])|(?=[ \t]+(?:because|since|due to|reason|but|until)\b|[ \t]*(?:因|原因|理由|但)|[ \t]+[\p{L}_]+[ \t]*[:=]))/u;
+-const flagValue = /"[^"\r\n\u2028\u2029]*"|'[^'\r\n\u2028\u2029]*'|\[[ \t]*\]|\{[ \t]*\}|-\d+|true\b|false\b|null\b|unknown\b/.source;
+-const flag = new RegExp(flagKey.source + "(" + flagValue + "|(?:yes|no|是|否)" + flagEnd.source + ")", "gimu");
+-const negativeFlag = new RegExp("^(?:no|否)" + flagEnd.source, "iu");
++const flagKey = /(?<![\w./-])["']?(pass(?:ed)?|ok|approved|fail(?:ed)?|skip(?:ped)?|errors?|通过|失败|跳过)(?: (?:tests?|checks?|test cases?)|测试(?:用例)?)?["']?[ \t]*[:=][ \t]*/;
++const flagValue = /("[^"\r\n\u2028\u2029]*"|'[^'\r\n\u2028\u2029]*'|\[[ \t]*\]|\{[ \t]*\}|-\d+|true\b|false\b|null\b|unknown\b|(?:yes|no|是|否)(?=[ \t]*(?:$|[,.;:!?。、}\]])))/;
++const flag = new RegExp(flagKey.source + flagValue.source, "gim");
+@@ -246 +242 @@
+-        if (unresolved(state) || (subject === field && (unfinishedMarker(state) || negativeFlag.test(state) || /^(?:none|n\/a|undefined)$/i.test(state)))) return true;
++        if (unresolved(state) || (subject === field && (unfinishedMarker(state) || /^(?:none|n\/a|undefined|no|否)$/i.test(state)))) return true;
+--- a/test/unit/close-evidence.test.ts
++++ b/test/unit/close-evidence.test.ts
+@@ -143 +142,0 @@
+-    "Checked patch. Approved: no (scope changed)", "核对补丁，通过：否（依赖已变）",
+@@ -185,3 +183,0 @@
+-    "Checked patch. (approved: yes)", "核对补丁，通过：是（依赖已核实）", "Checked patch. Approved: no issues found",
+-    "Checked patch. Tests passed. Skipped: no (lint)",
+-    "Checked patch. Approved: no findings", "Checked patch. Review status: no issues found",
+@@ -240,7 +235,0 @@
+-    "npm test (passed: no)", "npm test passed: no (lint)", "npm test 通过：否（依赖已变）",
+-    "npm test Approved: no - scope changed", "npm test [ok=no]", "npm test passed: NO — lint",
+-    "npm test passed. | ok: no | lint |", "npm test passed. skipped: yes (lint)",
+-    "npm test passed. 失败：是（依赖已变）", "npm test passed. **passed:** **no** (scope changed)",
+-    "npm test passed: no because of lint", "npm test 通过：否，需重做", "npm test 未通过：是",
+-    "npm test passed. not run: yes", "npm test passed. 错误：是（依赖）", "npm test passed. not approved: yes",
+-    "npm test passed: no skipped: no", "npm test passed. Status: no - retry checks",
+@@ -290,4 +278,0 @@
+-    "npm test (passed: yes)", "npm test 通过：是（检查依赖）", "npm test passed: yes - lint",
+-    "npm test passed: no findings", "npm test passed: no changes required", "npm test passed. skipped: no (lint)",
+-    "npm test passed. 错误：否（依赖）",
+-    "npm test passed. 错误：否", "npm test passed. not run: no", "npm test passed. 未通过：否",
+@@ -357,4 +341,0 @@
+-    "Approved: no (scope changed)", "(passed: no)", "通过：否（依赖已变）",
+-    "ok: NO - update required", "approved: no — scope changed", "| approved: 否 | lint |",
+-    "skipped: yes (lint)", "错误：是（依赖已变）",
+-    "Review status: no - scope changed", "Approved: no because of scope", "评审结论：否（依赖已变）",
+--- a/test/unit/omp-close.test.mjs
++++ b/test/unit/omp-close.test.mjs
+@@ -63,7 +62,0 @@
+-  'npm test (passed: no)', 'npm test passed: no (lint)', 'npm test 通过：否（依赖已变）',
+-  'npm test Approved: no - scope changed', 'npm test [ok=no]', 'npm test passed: NO — lint',
+-  'npm test passed. | ok: no | lint |', 'npm test passed. skipped: yes (lint)',
+-  'npm test passed. 失败：是（依赖已变）', 'npm test passed. **passed:** **no** (scope changed)',
+-  'npm test passed: no because of lint', 'npm test 通过：否，需重做', 'npm test 未通过：是',
+-  'npm test passed. not run: yes', 'npm test passed. 错误：是（依赖）', 'npm test passed. not approved: yes',
+-  'npm test passed: no skipped: no', 'npm test passed. Status: no - retry checks',
+@@ -102,4 +94,0 @@
+-  'npm test (passed: yes)', 'npm test 通过：是（检查依赖）', 'npm test passed: yes - lint',
+-  'npm test passed: no findings', 'npm test passed: no changes required', 'npm test passed. skipped: no (lint)',
+-  'npm test passed. 错误：否（依赖）',
+-  'npm test passed. 错误：否', 'npm test passed. not run: no', 'npm test passed. 未通过：否',
+--- a/test/unit/omp-review.test.mjs
++++ b/test/unit/omp-review.test.mjs
+@@ -50 +49,0 @@
+-    'Checked patch. Approved: no (scope changed)', '核对补丁，通过：否（依赖已变）',
+@@ -81,3 +79,0 @@
+-    'Checked patch. (approved: yes)', '核对补丁，通过：是（依赖已核实）', 'Checked patch. Approved: no issues found',
+-    'Checked patch. Tests passed. Skipped: no (lint)',
+-    'Checked patch. Approved: no findings', 'Checked patch. Review status: no issues found',
+@@ -129,4 +124,0 @@
+-    'Approved: no (scope changed)', '(passed: no)', '通过：否（依赖已变）',
+-    'ok: NO - update required', 'approved: no — scope changed', '| approved: 否 | lint |',
+-    'skipped: yes (lint)', '错误：是（依赖已变）',
+-    'Review status: no - scope changed', 'Approved: no because of scope', '评审结论：否（依赖已变）',

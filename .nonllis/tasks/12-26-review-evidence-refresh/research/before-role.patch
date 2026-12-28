@@ -1,0 +1,10 @@
+--- a/agents/_shared/subagent-conduct.md
++++ b/agents/_shared/subagent-conduct.md
+@@ -7 +7 @@
+-用简体中文交付。遵守宿主、用户或任务指定的严格格式。未指定时，评审按角色专用格式，其余首行写一个状态加一句结论。状态只表示分工完成度。
++用简体中文在最终回复中交付。除非任务指定了严格格式，首行用以下一个状态加一句结论。状态只描述这次分工，评审是否通过另行说明。
+--- a/test/unit/delegate-roles.test.ts
++++ b/test/unit/delegate-roles.test.ts
+@@ -132,2 +131,0 @@
+-        expect(prompt).toMatch(/宿主、用户或任务.*严格格式.*评审按角色专用格式.*其余/);
+-        expect(prompt).not.toContain("评审是否通过另行说明");

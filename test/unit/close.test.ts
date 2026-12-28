@@ -272,6 +272,30 @@ describe("nonllis_task close 写前拒绝", () => {
     expect(existsSync(join(fx.root, ".nonllis/tasks", name))).toBe(true);
   });
 
+  it.each(["缺归属", "多列", "漏列", "查询中断"])("工作清单%s时提示对应的复核方法，不代填 OID", async kind => {
+    const fx = repo();
+    const { name, oid } = await ready(fx, "match", kind === "缺归属" ? { message: "feat: unrelated" } : {});
+    const input = params(name, oid);
+    if (kind === "多列") input.review.commits.push("a".repeat(40));
+    if (kind === "漏列") fx.commit(`fix: more work\n\nTask: ${name}`, ["src/next.ts"]);
+    const head = fx.git(["rev-parse", "HEAD"]);
+    const original = [...input.review.commits];
+    const result = await runClose({ ...input }, fallbackWorkspace(fx.root, "close-test"), async (cmd, args, opts) => {
+      const out = await fx.exec(cmd, args, opts);
+      return kind === "查询中断" && args[0] === "log" ? { ...out, killed: true } : out;
+    });
+    expect(result.ok).toBe(false);
+    const message = result.ok ? result.text : result.error;
+    if (kind === "缺归属") expect(message).toContain("Task: " + name);
+    if (kind === "查询中断") expect(message).toContain("Git history");
+    if (kind === "漏列") expect(message).toContain("revalidate and review");
+    if (kind === "多列") expect(message).toContain("extra OID");
+    expect(input.review.commits).toEqual(original);
+    expect(fx.git(["rev-parse", "HEAD"])).toBe(head);
+    expect(existsSync(join(fx.root, ".nonllis/tasks", name))).toBe(true);
+    expect(existsSync(join(fx.root, ".nonllis/RUNTIME/close-pending.json"))).toBe(false);
+  });
+
   it("Git 清单中断、评审后追加工作、目标为符号链接时均拒绝写入", async () => {
     const fx = repo();
     const { name, oid } = await ready(fx);

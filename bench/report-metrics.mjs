@@ -1,12 +1,12 @@
 // The caller selects protocol 7 rows and deduplicates attempts. No prompt,
 // tool content or untrusted error text is needed by either report format.
 import { behaviorCounts, outcome } from './behavior.mjs';
-import { backendLabel, meter, spending } from './meter.mjs';
+import { backendLabel, freeModel, meter, spending } from './meter.mjs';
 import { catalogue, getCase } from './cases.mjs';
 import { arm } from './groups.mjs';
 import { reviewTrigger } from './phases.mjs';
 import { auditScore } from './scenario.mjs';
-import { digest, liveRoute } from './plan.mjs';
+import { digest, liveRoute, retiredModel } from './plan.mjs';
 
 const fixtures = new Map(catalogue(true).map(({ id }) => [id, getCase(id)]));
 const hashes = new Map([...fixtures].map(([id, fixture]) => [id, digest(fixture)]));
@@ -54,7 +54,7 @@ export function identity(r) {
     run: id(r.runId),
     revision: id(r.revision),
     build: id(r.buildHash),
-    route: known(r.model, [liveRoute.model]),
+    route: known(r.model, [liveRoute.model, retiredModel]),
     effort: known(r.effort, [liveRoute.effort]),
     host: known(r.host, ['codex', 'pi']),
     mode: known(r.mode, ['execute', 'full']),
@@ -223,12 +223,16 @@ function partialEstimate(u, prices, counts, complete) {
   if (value > maximum * (1 + 1e-10) || (complete && value < output * (1 - 1e-10))) return null;
   return value;
 }
-function normalized(u, prices) {
+function normalized(row) {
+  const { usage: u, prices, model, kind } = row ?? {};
   if (!u) return null;
+  // Only a direct request to the confirmed self-hosted deployment has this
+  // tariff. A backend label or a missing charge cannot imply a price.
+  const actualUsd = kind === 'live' && model === freeModel && u.actualUsd === 0 ? 0 : null;
   if (exact(u))
     return {
       ...u,
-      actualUsd: null,
+      actualUsd,
       estimatedUsd: checkedEstimate(u, prices),
       knownEstimatedUsd: partialEstimate(u, prices, u, true),
     };
@@ -246,7 +250,7 @@ function normalized(u, prices) {
     total: known.total,
     requests: count(u.requests) ? u.requests : null,
     estimatedUsd: null,
-    actualUsd: null,
+    actualUsd,
     knownEstimatedUsd: partialEstimate(u, prices, known, false),
   };
 }
@@ -256,7 +260,7 @@ function normalized(u, prices) {
 export function resources(rows, successes = 0) {
   // An absent completion flag, contradictory totals, or a malformed event
   // cannot justify an exact cost even when a numeric total survived.
-  const records = rows.map((r) => ({ usage: normalized(r?.usage, r?.prices) }));
+  const records = rows.map((r) => ({ usage: normalized(r) }));
   const result = spending(records);
   result.perSuccess = {};
   for (const key of ['requests', 'total', 'actualUsd', 'estimatedUsd']) {
@@ -282,7 +286,7 @@ export function resources(rows, successes = 0) {
 
 export function breakdown(rows) {
   const records = rows.flatMap((r) =>
-    Array.isArray(r.phases) ? r.phases.map((p) => ({ ...p, prices: r.prices })) : [],
+    Array.isArray(r.phases) ? r.phases.map((p) => ({ ...p, prices: r.prices, model: r.model, kind: r.kind })) : [],
   );
   const byPhase = entries(records, (p) => known(p?.phase, stages)).map(([phase, items]) => ({
     phase,
@@ -292,7 +296,7 @@ export function breakdown(rows) {
   const byRole = names.flatMap((role) => {
     const items = rows
       .filter((r) => Object.hasOwn(r.usage?.byRole ?? {}, role))
-      .map((r) => ({ usage: r.usage.byRole[role], prices: r.prices }));
+      .map((r) => ({ usage: r.usage.byRole[role], prices: r.prices, model: r.model, kind: r.kind }));
     return items.length ? [{ role, ...resources(items) }] : [];
   });
   const reqs = rows.flatMap(requests);

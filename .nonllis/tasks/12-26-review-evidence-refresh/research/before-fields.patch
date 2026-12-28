@@ -1,0 +1,96 @@
+--- a/extensions/nonllis/close-evidence.ts
++++ b/extensions/nonllis/close-evidence.ts
+@@ -125,2 +125 @@
+-    const changes = text.replace(/\b(?:no|zero|0) (?:(?:further|additional|more) )?changes requested\b/gi, "");
+-    if (cnMissing.test(text) || enMissing.test(text) || /\bchanges requested\b/i.test(changes)) return true;
++    if (cnMissing.test(text) || enMissing.test(text) || /\bchanges requested\b/i.test(text.replace(/\bno changes requested\b/gi, ""))) return true;
+@@ -216,17 +215 @@
+-// 通过和失败计数在同一行内按书写顺序配对。先逐项核对“通过 2 项 失败 0 项”
+-// 中的数值，再处理跳过统计，避免从“passed: 0 tests failed: 1”借走前一个零。
+-function remainingStatus(line: string): string | undefined {
+-  const counts = /(\d+)\s*(?:项|个|条|次)?\s*(通过|失败|错误|passed|failed|failures?|errors?)|(通过|失败(?:用例)?|错误|passed|failures?|failed|errors?)\s*[:=]?\s*(\d+)\s*(?:项|个|条|次)?/gi;
+-  for (const [, before, right, left, after] of line.matchAll(counts)) {
+-    const success = /^(?:通过|passed)$/i.test(left ?? right);
+-    if (success !== (Number(before ?? after) > 0)) return undefined;
+-  }
+-  // 跳过项同时给出前后计数时，不让一端的零掩盖另一端的正数。
+-  return line.replace(counts, " ").replace(/\s+/g, " ")
+-    .replace(/\b(?:zero|no|0)\s+(?:tests?|checks?)\s+(?:(?:was|were)\s+)?(?:not run|skipped|failed)\b(?!\s*[:=]?\s*\d)/gi, " ")
+-    .replace(/(?<!\d )\b(?:tests?|checks?)\s+(?:not run|skipped)\s*[:=]\s*0(?=\s*(?:$|[.,;!?。]))/gi, " ")
+-    .replace(/(?<!\d)0\s*[项个]?\s*(?:校验|测试|检查)(?:未执行|未运行|已跳过)(?!\s*[:=]?\s*\d)/g, " ")
+-    .replace(/(?<!\d ?[项个]? ?)(?:校验|测试|检查)(?:未执行|未运行|已跳过)\s*[:=]?\s*0\s*[项个]?(?=\s*(?:$|[.,;!?。、]))/g, " ");
+-}
+-
+-/** 明确的失败、零通过和未执行不能由同一份报告中的其他通过项抵消。 */
++/** 同时消费通过和失败的计数。“通过 2 项 失败 0 项”中 2 属于通过，不能被下一项借用。 */
+@@ -234,0 +218 @@
++  // 先消费零跳过的完整统计。后置零值要在同一字段末尾，不能借用下一项的 0。
+@@ -235,0 +220,4 @@
++    .replace(/\b(?:zero|no|0)\s+(?:tests?|checks?)\s+(?:(?:was|were)\s+)?(?:not run|skipped|failed)\b/gi, " ")
++    .replace(/\b(?:tests?|checks?)\s+(?:not run|skipped)\s*[:=]\s*0(?=\s*(?:$|[.,;!?。]))/gi, " ")
++    .replace(/(?<!\d)0\s*[项个]?\s*(?:校验|测试|检查)(?:未执行|未运行|已跳过)/g, " ")
++    .replace(/(?:校验|测试|检查)(?:未执行|未运行|已跳过)\s*[:=]?\s*0\s*[项个]?(?=\s*(?:$|[.,;!?。、]))/g, " ")
+@@ -238,9 +226,11 @@
+-  if (!PASS.test(normalized) || /(?:\bpass(?:ed)?\b|通过)\s*[:=]\s*0+(?!\d)/i.test(normalized) ||
+-      /\b(?:0|no|zero)\s+(?:tests?|checks?)\s+(?:(?:was|were)\s+)?(?:passed|run)\b/i.test(normalized) ||
+-      /(?<!\d)0\s*[项个]?\s*(?:校验|测试|检查)通过(?=$|[.,!?;:。、\s])/.test(normalized)) return false;
+-  const lines = normalized.split(/[\r\n\u2028\u2029]/).map(remainingStatus);
+-  if (lines.includes(undefined)) return false;
+-  const rest = lines.join("\n");
+-  if (/\b(?:tests?|checks?)\s+(?:(?:was|were)\s+)?(?:not run|skipped)\b/i.test(rest) ||
+-      /(?:(?:校验|测试|检查)(?:未执行|未运行|已跳过)|(?:未执行|未运行|已跳过)(?:集成|单元|回归)?(?:测试|校验|检查))(?=$|[.,!?;:。、=\d\s])/.test(rest)) return false;
+-  const result = rest
++  if (!PASS.test(normalized)) return false;
++  if (/\b(?:0|no|zero)\s+(?:tests?|checks?)\s+(?:(?:was|were)\s+)?(?:passed|run)\b/i.test(normalized) ||
++      /\b(?:tests?|checks?)\s+(?:(?:was|were)\s+)?(?:not run|skipped)\b/i.test(normalized) ||
++      /(?<!\d)0\s*[项个]?\s*(?:校验|测试|检查)通过(?=$|[.,!?;:。、\s])/.test(normalized) ||
++      /(?:(?:校验|测试|检查)(?:未执行|未运行|已跳过)|(?:未执行|未运行|已跳过)(?:集成|单元|回归)?(?:测试|校验|检查))(?=$|[.,!?;:。、=\d\s])/.test(normalized)) return false;
++  const counts = /(\d+)\s*(?:项|个|条|次)?\s*(通过|失败|错误|passed|failed|failures?|errors?)|(通过|失败(?:用例)?|错误|passed|failures?|failed|errors?)\s*[:=：]?\s*(\d+)\s*(?:项|个|条|次)?/gi;
++  for (const [, before, right, left, after] of normalized.matchAll(counts)) {
++    const success = /^(?:通过|passed)$/i.test(left ?? right);
++    if (success !== (Number(before ?? after) > 0)) return false;
++  }
++  const result = normalized.replace(counts, " ")
+--- a/test/unit/close-evidence.test.ts
++++ b/test/unit/close-evidence.test.ts
+@@ -115 +114,0 @@
+-    "Reviewed patch passed. 10 changes requested.", "Build passed. No changes requested, but changes requested.",
+@@ -131,2 +129,0 @@
+-    "Reviewed patch passed. No further changes requested.", "Reviewed patch passed. 0 changes requested.",
+-    "Reviewed patch passed. No additional changes requested.", "Reviewed patch passed. Zero changes requested.",
+@@ -148,5 +144,0 @@
+-    "npm test passed\n0 failed", "npm test passed: 1\n0 tests failed\n0 checks skipped",
+-    "npm test passed: 1\ntests skipped: 0", "npm test passed: 1 tests skipped: 0",
+-    "npm test 通过：1 项\n检查未执行：0 项", "npm test 通过：1 项 检查未执行：0 项",
+-    "npm test passed\n0 tests skipped", "npm test 通过\n0 项检查未执行",
+-    "npm test passed: 10\r\n0 tests failed", "pytest: 21 passed 0 failed",
+@@ -164,7 +155,0 @@
+-    "npm test passed, 0 tests skipped 1", "npm test passed 0 tests skipped",
+-    "npm test 通过 0 项检查未执行", "npm test passed, 2 tests skipped: 0", "npm test 通过，1 项检查未执行：0项",
+-    "npm test passed: 0\ntests failed: 1", "npm test passed: 0 tests failed: 1",
+-    "npm test 通过：0 项\n检查未执行：1 项", "npm test 通过：0 项 检查未执行：1 项",
+-    "npm test passed: 0\r\ntests were skipped", "npm test passed: 0 checks skipped: 0",
+-    "lint passed, 0 tests skipped: 1", "校验通过，0 项测试未运行：1 项",
+-    "npm test 通过：0项 检查已跳过", "npm test passed: 0 checks were skipped",
+--- a/test/unit/omp-close.test.mjs
++++ b/test/unit/omp-close.test.mjs
+@@ -27,11 +26,0 @@
+-it.each(['npm test passed: 0\ntests failed: 1', 'npm test 通过：0 项\n检查未执行：1 项',
+-  'npm test passed: 0 tests failed: 1', 'npm test 通过：0 项 检查未执行：1 项'])(
+-  '预览拒绝相邻字段或换行后掩盖的错误计数 %j', test => {
+-    expect(() => validatePreview({ ...spec, tests: [test] })).toThrow(/passing checks/);
+-  });
+-
+-it('预览允许明确写出正数通过且零跳过', () => {
+-  expect(() => validatePreview({ ...spec, tests: ['npm test passed: 1\ntests skipped: 0',
+-    'npm test 通过：1 项 检查未执行：0 项'] })).not.toThrow();
+-});
+-
+--- a/test/unit/omp-review.test.mjs
++++ b/test/unit/omp-review.test.mjs
+@@ -28,5 +27,0 @@
+-  it.each(['No further changes requested.', '0 changes requested.'])('保留肯定结论 %s', detail => {
+-    const conclusion = 'Reviewed patch passed. ' + detail;
+-    const output = 'DONE PASS\n' + conclusion;
+-    expect(verdict({ ...run, final: output }, event({ output })).conclusion).toBe(conclusion);
+-  });

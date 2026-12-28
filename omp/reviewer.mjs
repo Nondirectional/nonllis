@@ -1,6 +1,7 @@
 import { readFileSync, lstatSync, realpathSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { allowedFile, verifyTargets } from './delegate.mjs';
+import { conclusionProblem, evidenceText } from '../extensions/nonllis/close-evidence.ts';
 import { preference, verifyModel } from './models.mjs';
 
 export const role = 'nonllis_reviewer';
@@ -18,6 +19,15 @@ async function managed(native, root, cwd, name) {
 
 const validId = id => typeof id === 'string' && id.length > 0 && id.trim() === id;
 
+// 未完成状态由共享校验拒绝。受管入口另要求首行只能出现一次 DONE 判定。
+function extraStatus(text) {
+  return evidenceText(text).split(/[\r\n\u2028\u2029]/).some(line => {
+    const value = line.trim();
+    return /^DONE(?=$|\s|[:：.,，。!?])/.test(value) ||
+      /^done(?:$|\s+(?:PASS|FAIL)\b| *[:：.,，。!?–—]| +- )/i.test(value);
+  });
+}
+
 export function verdict(run, event) {
   const results = event.details?.results;
   const result = results?.[0];
@@ -30,7 +40,11 @@ export function verdict(run, event) {
     throw Error('Unverified nonllis result. Verify source, isolation and complete final result.');
   }
   if (run.name && run.name !== role) return run.final;
-  return { kind: 'independent', source: 'omp/' + run.session, outcome: 'passed', conclusion: run.final.slice(prefix.length).trim() };
+  const conclusion = run.final.slice(prefix.length).trim();
+  if (conclusionProblem(conclusion) || extraStatus(conclusion)) {
+    throw Error('Incomplete or negative review. Verify again with a fresh preview and reviewer.');
+  }
+  return { kind: 'independent', source: 'omp/' + run.session, outcome: 'passed', conclusion };
 }
 
 // The native spawn hook only knows a name. Correlate the child with the host's
@@ -165,7 +179,7 @@ export function installReviewer(api, native, packageRoot, resolve) {
         await verify(ctx, name);
         const live = await resolve(ctx);
         await verifyTargets(live, info.write);
-        info.checkScope?.();
+        await info.checkScope?.(live);
         for (const { path, dev, ino } of locations) {
           const now = lstatSync(path);
           if (dev !== now.dev || ino !== now.ino) throw Error('Dispatch directory changed');

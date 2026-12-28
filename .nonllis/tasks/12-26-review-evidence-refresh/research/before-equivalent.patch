@@ -1,0 +1,83 @@
+--- a/extensions/nonllis/close-evidence.ts
++++ b/extensions/nonllis/close-evidence.ts
+@@ -146 +146 @@
+-  const cnState = new RegExp(String.raw`^[已仍为是尚均暂还并:\s]*(?:过期|失效|无效|缺失|不明|不确定|未知|未定|待(?:处理|定|确认|核实|完成|修改|决策)|跳过|部分完成|需要?(?:决策|修改|复审)|不完整|不可用|不通过|${missing})${boundary}`);
++  const cnState = new RegExp(String.raw`^[已仍为是尚均暂还并:\s]*(?:过期|失效|无效|缺失|不明|不确定|未知|未定|待(?:处理|定|确认|核实|完成)|不完整|不可用|不通过|${missing})${boundary}`);
+@@ -154,0 +155 @@
++  const fieldState = /^(?:partial|needs[ _-]decision|changes_requested|done fail|blocked|incomplete|not[ _-]run|unverified|unknown|invalid|stale|expired|missing|部分完成|待决策|需要?决策)["']?(?=$|[:/]| -| (?:only|because|since|after|for|due to)\b|但|且|因)/i;
+@@ -156,6 +157 @@
+-  // 字段名和普通语句只在定位主体时有区别。状态用同一套规则，避免
+-  // review status: skipped 被拦截而 {"reviewStatus":"skipped"} 被接受。
+-  const notReviewed = /^(?:not|never)[ _-](?:(?:yet|been|ever|actually)[ _-])*(?:started|run|done|performed|conducted|carried out|happened|confirmed|received|available|completed?|provided|approved|verified|reviewed|pass(?:ed)?|ok)\b/i;
+-  // 无计数的判定独立识别。带冒号的修改数交给后面的数量校验，允许明确的零项。
+-  const revision = /^(?:(?:request(?:ed)?|required|needs?)[ _-]changes?|changes?[ _-](?:requested|required))$/i;
+-  const enState = /^(?:partial(?:ly[ _-]complete)?|needs[ _-]decision|changes[_-]requested|done[ _-]fail|in[ _-]progress|blocked|inconclusive|unknown|absent|unavailable|unconfirmed|unverified|missing|stale|expired|invalid|incomplete|required|needed|necessary|overdue|skipped)(?=$|[:/]| -| (?:only|and|but|so|after|before|since|because|for|as|due to|on|at|by|until)\b|但|且|因)/i;
++  const enState = /^(?:(?:not|never) (?:(?:yet|been|ever|actually) )*(?:started|run|done|performed|conducted|carried out|happened|confirmed|received|available|completed|provided)\b|(?:partial|needs[ _-]decision|inconclusive|unknown|absent|unavailable|unconfirmed|unverified|missing|stale|expired|invalid|incomplete|required|needed|necessary|overdue|skipped)(?=$|[:/]| -| (?:and|but|so|after|before|since|because|for|as|due to|on|at|by|until)\b))/i;
+@@ -166 +161,0 @@
+-      .replace(/(^|[\s:])["']|["'](?=$|[\s:/])/g, "$1")
+@@ -170 +165 @@
+-    for (const subject of [cnSubject, enSubject, field]) {
++    for (const [subject, status] of [[cnSubject, cnState], [enSubject, enState], [field, fieldState]] as const) {
+@@ -172,3 +167,2 @@
+-        const state = text.slice(match.index + match[0].length);
+-        if (cnState.test(state) || notReviewed.test(state) || enState.test(state) || revision.test(state)) return true;
+-        if (subject === field && unfinishedMarker(state)) return true;
++        const state = text.slice(match.index + match[0].length).replace(/["']$/, "");
++        if (status.test(state) || (subject === field && (unfinishedMarker(state) || cnState.test(state)))) return true;
+@@ -276 +270 @@
+-  const label = new RegExp(STATUS_FIELD.source + /(?:\s*[为是])?(?=["']?\s*(?:[:=]|(?:is|was|done|ok|pass(?:ed)?|approved)\b|已?通过))/.source, "gi");
++  const label = new RegExp(STATUS_FIELD.source + /(?=["']?\s*(?:[:=]|(?:is|was|done|ok|pass(?:ed)?|approved)\b|(?:已|为)?通过))/.source, "gi");
+@@ -279,2 +273 @@
+-    // 键名不充当范围。空数组或对象去掉键名后只剩标点，真实内容仍参与检查。
+-    .replace(/(?:\bscope|范围)["']?\s*[:=]\s*["']?(?:(?:none|null|true|false|n\/a|无|未填写)(?=["']?\s*(?:$|[.,;。}\]])))?/gi, "")
++    .replace(/(?:\bscope|范围)["']?\s*[:=]\s*["']?(?:none|null|n\/a|无|未填写)?["']?(?=\s*(?:$|[.,;。}\]]))/gi, "")
+@@ -295 +288 @@
+-    .replace(/\b(tests|checks?) (?:(?:has|have|had|are|is|was|were|been|successfully|all) )+(?=passed|failed|skipped|not run)/gi, "$1 ")
++    .replace(/\b(tests|checks?) (?:has|have|had)(?: been)? (?=passed|failed|skipped|not run)/gi, "$1 ")
+@@ -297,2 +289,0 @@
+-    // 只合并紧贴结果的助词和空格，不跳过否定或其他字段。
+-    .replace(/(测试|检查|校验|[项个条次\d%]) *(?:(?:已经?|均|全部|都|被) *)*(?=通过|失败|跳过|未执行|未运行)/g, "$1")
+--- a/test/unit/close-evidence.test.ts
++++ b/test/unit/close-evidence.test.ts
+@@ -109,2 +108,0 @@
+-    "评审状态为通过", "独立复核结论为通过", "审核结果是通过",
+-    "{\"status\":\"PASSED\",\"scope\":[]}", "{\"status\":\"PASSED\",\"scope\":{}}",
+@@ -146 +143,0 @@
+-    "依赖变更已核对，评审状态为通过", "{\"status\":\"PASSED\",\"scope\":[\"patch\"]}",
+@@ -171,4 +167,0 @@
+-    "npm test：0/12 个测试用例已通过", "npm test：0/12 个测试用例 通过",
+-    "npm test：4/12 个测试用例 已 通过", "npm test：4/12 项检查均通过",
+-    "npm test：12/12 个测试用例已通过，1/12 个测试用例 已跳过",
+-    "npm test: 0/12 tests are passed", "npm test: 4/12 test cases have successfully passed",
+@@ -198,2 +190,0 @@
+-    "npm test：12/12 个测试用例 通过", "npm test：12/12 个测试用例已通过，0/12 个测试用例 已跳过",
+-    "npm test：12/12 项检查均通过", "npm test: 12/12 test cases have successfully passed",
+@@ -215 +205,0 @@
+-    "Review: Requested changes: 0", "Review: Changes requested: 0",
+@@ -244,3 +233,0 @@
+-    "{\"reviewStatus\":\"skipped\"}", "{\"reviewStatus\":\"inconclusive\"}", "{\"reviewStatus\":\"not done\"}",
+-    "Review status: skipped", "Review status: inconclusive", "评审结果：已跳过", "{\"评审状态\":\"已跳过\"}",
+-    "{\"reviewStatus\":\"REQUEST_CHANGES\"}", "Review status: requested changes", "Review status: NOT_PASSED",
+--- a/test/unit/omp-close.test.mjs
++++ b/test/unit/omp-close.test.mjs
+@@ -35,4 +34,0 @@
+-  'npm test：0/12 个测试用例已通过', 'npm test：0/12 个测试用例 通过',
+-  'npm test：4/12 个测试用例 已 通过', 'npm test：4/12 项检查均通过',
+-  'npm test：12/12 个测试用例已通过，1/12 个测试用例 已跳过',
+-  'npm test: 0/12 tests are passed', 'npm test: 4/12 test cases have successfully passed',
+@@ -51,2 +46,0 @@
+-  'npm test：12/12 个测试用例 通过', 'npm test：12/12 个测试用例已通过，0/12 个测试用例 已跳过',
+-  'npm test：12/12 项检查均通过', 'npm test: 12/12 test cases have successfully passed',
+--- a/test/unit/omp-review.test.mjs
++++ b/test/unit/omp-review.test.mjs
+@@ -29,2 +28,0 @@
+-    '评审状态为通过', '独立复核结论为通过', '审核结果是通过',
+-    '{"status":"PASSED","scope":[]}', '{"status":"PASSED","scope":{}}',
+@@ -42 +39,0 @@
+-    '依赖变更已核对，评审状态为通过', '{"status":"PASSED","scope":["patch"]}',
+@@ -69,3 +65,0 @@
+-    '{"reviewStatus":"skipped"}', '{"reviewStatus":"inconclusive"}', '{"reviewStatus":"not done"}',
+-    'Review status: skipped', 'Review status: inconclusive', '评审结果：已跳过', '{"评审状态":"已跳过"}',
+-    '{"reviewStatus":"REQUEST_CHANGES"}', 'Review status: requested changes', 'Review status: NOT_PASSED',
+@@ -108 +101,0 @@
+-    'Review: Requested changes: 0', 'Review: Changes requested: 0',

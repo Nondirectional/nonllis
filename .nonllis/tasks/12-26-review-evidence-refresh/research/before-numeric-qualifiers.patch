@@ -1,0 +1,299 @@
+--- a/extensions/nonllis/close-evidence.ts
++++ b/extensions/nonllis/close-evidence.ts
+@@ -38,2 +38 @@
+-const failureWord = /fail(?:ed|ures?)?|block(?:ed|ing)|pending|awaiting|in progress|not (?:yet )?(?:verified|approved|pass(?:ed)?|ok)|unable to verify|rejected|unresolved|abort(?:ed)?|cancel(?:led|ed)?|defer(?:red)?|hold|pause[ds]?/.source;
+-const FAILED_EN = new RegExp(String.raw`(?<![\w./-])(?:${failureWord})(?![\w/-]|\.\w)`, "i");
++const FAILED_EN = /(?<![\w./-])(?:fail(?:ed|ures?)?|block(?:ed|ing)|pending|awaiting|in progress|not (?:yet )?(?:verified|approved|pass(?:ed)?|ok)|unable to verify|rejected|unresolved|abort(?:ed)?|cancel(?:led|ed)?|defer(?:red)?|hold|pause[ds]?)(?![\w/-]|\.\w)/i;
+@@ -57 +56 @@
+-const uncertain = /inconclusive|unknown|absent|unavailable|unconfirmed|unverified|missing|stale|expired|outdated|invalid|incomplete|required|needed|necessary|overdue|skip(?:ped)?/.source;
++const uncertain = /inconclusive|unknown|absent|unavailable|unconfirmed|unverified|missing|stale|expired|outdated|invalid|incomplete|required|needed|necessary|overdue|skipped/.source;
+@@ -73 +72 @@
+-  const action = /started|launched|spawned|attempted|finished|assigned|performed|conducted|provided|executed|run|yet|received|completed?|tookplace|takenplace|happened|carriedout|confirmed|available|accepted|verified|无法|派发|结论|结果|回执|证据|意见|状态|尚未/.source;
++  const action = /started|launched|assigned|performed|conducted|provided|executed|run|yet|received|completed?|tookplace|takenplace|happened|carriedout|confirmed|available|accepted|verified|无法|派发|结论|结果|回执|证据|意见|状态|尚未/.source;
+@@ -75,2 +74 @@
+-  const terms = [reviewMissing, reviewName, FAILED_CN.source, reviewAction, cnUnresolved, statusNoun, failureWord,
+-    stopped, uncertain, noStatus, roles, state, action, empty];
++  const terms = [reviewMissing, reviewName, reviewAction, cnUnresolved, statusNoun, stopped, uncertain, noStatus, roles, state, action, empty];
+@@ -81 +79 @@
+-  return !compact(id.replace(/[^\p{L}\p{N}]+/gu, " ").replace(known, "")) || !compact(id).replace(known, "");
++  return !compact(id.replace(known, "")) || !compact(id).replace(known, "");
+@@ -219 +217 @@
+-const headingCount = new RegExp(String.raw`(${counter})["']?(?:[ \t]*[:=][ \t]*|[ \t]+)["']?((?:zero|none)\b|${amount})["']?`, "giu");
++const zeroCount = new RegExp(String.raw`(${counter})["']?(?:[ \t]*[:=][ \t]*|[ \t]+)["']?(?:zero|none)\b["']?`, "giu");
+@@ -222,5 +220,2 @@
+-const positiveHeading = /\b(?:pass(?:ed)?|approved|ok)\b|通过/i;
+-const countSubject = String.raw`(?:${counter}|(?:issues?|defects?|problems?|risks?|findings?|warnings?|blockers?)\b|问题|缺陷|风险|警告)`;
+-const trailingSubject = new RegExp(String.raw`^(?:[ \t]*[项个条次][ \t]*|[ \t]+)(?:(?:out )?of \d+ )?(?!${countSubject}["']?[ \t]*[:=\d])${countSubject}`, "iu");
+-const suiteAfterCount = new RegExp(String.raw`^ ?[项个条次]? ?${suiteKey}`, "iu");
+-const beforeSuite = new RegExp(String.raw`^(?:pass(?:ed)?|approved|ok) ${checkType}$`, "i");
++const positiveHeading = /\b(?:pass(?:ed)?|approved|ok)\b/i;
++const zeroSubject = new RegExp(String.raw`^[ \t]+(?:(?:out )?of \d+ )?(?:${counter}|(?:issues?|defects?|problems?|risks?|findings?|warnings?|blockers?)\b)(?!["']?[ \t]*[:=\d])`, "iu");
+@@ -290,15 +285,4 @@
+-    // 数量属于后面的完整表头时，先保留前面的通过结论。数字和
+-    // 文字共用边界，不能把 “OK: 0 errors” 改写成通过了零项。
+-    .replace(headingCount, (field, key: string, raw: string, offset: number, text: string) => {
+-      const words = /^(?:zero|none)$/i.test(raw);
+-      const rest = text.slice(offset + field.length);
+-      // “passed 0 tests” 或 “通过 0 项检查” 已写明零通过。
+-      // 紧接的 skipped 等词不能把这个数字借走。OK 则只表示状态。
+-      const counted = !words && /\bpass(?:ed)?\b|通过/i.test(key) && suiteAfterCount.test(rest);
+-      if (!field.includes("=") && positiveHeading.test(key) && !counted &&
+-          (words || validCount(raw, false)) && trailingSubject.test(rest)) {
+-        return key + ", " + (words ? "0" : raw);
+-      }
+-      // 无赋值符的倒装表头也核对数量，但不调换词序，保留 not approved。
+-      if (!words && !/[:=]/.test(field) && beforeSuite.test(key) && !validCount(raw, true)) return ", failed,";
+-      return words ? key + ": 0" : field;
++    .replace(zeroCount, (field, key: string, offset: number, text: string) => {
++      const explanation = !field.includes("=") && positiveHeading.test(key) &&
++        zeroSubject.test(text.slice(offset + field.length));
++      return key + (explanation ? ", 0" : ": 0");
+@@ -369 +353 @@
+-    if (/^(?:errors?|skip(?:ped)?|not run|错误|跳过|未执行|未运行) *:? *\d/i.test(fieldValue)) return false;
++    if (/^(?:errors?|skipped|not run|错误|跳过|未执行|未运行) *:? *\d/i.test(fieldValue)) return false;
+@@ -372,2 +356,2 @@
+-    if (/^(?:not run|skip(?:ped)?) /i.test(fieldValue) &&
+-        /^(?:tests?|checks?) (?:not run|skip(?:ped)?) ?[:=] ?\d/i.test(normalizeCounts(fieldValue))) return false;
++    if (/^(?:not run|skipped) /i.test(fieldValue) &&
++        /^(?:tests?|checks?) (?:not run|skipped) ?[:=] ?\d/i.test(normalizeCounts(fieldValue))) return false;
+@@ -507 +491 @@
+-    .replace(/\b(?:the|all|has|have|was|is|in|with|of|completed?|done|pass(?:ed)?|ok|success(?:ful)?|approved|review(?:ed|er)?|self|check(?:ed|s)?|tests?|independent|no|issues?|findings|failed|failures?|skip(?:ped)?)\b/gi, "")
++    .replace(/\b(?:the|all|has|have|was|is|in|with|of|completed?|done|pass(?:ed)?|ok|success(?:ful)?|approved|review(?:ed|er)?|self|check(?:ed|s)?|tests?|independent|no|issues?|findings|failed|failures?|skipped)\b/gi, "")
+@@ -530 +514 @@
+-    .replace(/\b(tests|checks?) (?:(?:has|have|had|are|is|was|were|been|successfully|all) )+(?=passed|failed|skip(?:ped)?|not run)/gi, "$1 ")
++    .replace(/\b(tests|checks?) (?:(?:has|have|had|are|is|was|were|been|successfully|all) )+(?=passed|failed|skipped|not run)/gi, "$1 ")
+@@ -540 +524 @@
+-    .replace(/\b(?:no|zero|without)(?: any)? skip(?:ped)? (tests?|checks?)\b/gi, ", 0 $1 skipped")
++    .replace(/\b(?:no|zero|without)(?: any)? skipped (tests?|checks?)\b/gi, ", 0 $1 skipped")
+@@ -584 +568 @@
+-  if (/(?:^|[.,;:!?。、]) *(?:skip(?:ped)?|not run|errors?|已?跳过|未执行|未运行|错误) *(?=$|[.,;:!?。、])/i.test(rest)) return undefined;
++  if (/(?:^|[.,;:!?。、]) *(?:skipped|not run|errors?|已?跳过|未执行|未运行|错误) *(?=$|[.,;:!?。、])/i.test(rest)) return undefined;
+@@ -598 +582 @@
+-  if (/\b(?:(?:tests?|checks?)\s+(?:(?:was|were)\s+)?(?:not run|skip(?:ped)?)|skip(?:ped)? (?:tests?|checks?))\b/i.test(rest) ||
++  if (/\b(?:(?:tests?|checks?)\s+(?:(?:was|were)\s+)?(?:not run|skipped)|skipped (?:tests?|checks?))\b/i.test(rest) ||
+--- a/test/unit/close-evidence.test.ts
++++ b/test/unit/close-evidence.test.ts
+@@ -239,21 +238,0 @@
+-    "Checked patch. OK: 0 errors",
+-    "Checked patch. approved: 0 failed",
+-    "Checked patch. passed: 0 failures",
+-    "Checked patch. OK: 0/12 tests skipped",
+-    "Checked patch. approved: 0 tests failed",
+-    "Checked patch. OK 0 checks skipped",
+-    "Checked patch. OK: 0 changes requested",
+-    "Checked patch. OK: 0 issues",
+-    "Checked patch. OK: 0 warnings",
+-    "Checked patch. OK: 0% errors",
+-    "Checked patch. OK: 0 failed tests",
+-    "Checked patch. passed: 0 of 12 failed",
+-    "Checked patch. OK: 0 out of 12 skipped",
+-    "Checked patch. 通过：0 项失败",
+-    "Checked patch. 通过：0 个错误",
+-    "Checked patch. OK：0项检查未执行",
+-    "Checked patch. 通过：0 个问题",
+-    "Checked patch. OK：0 项测试跳过",
+-    "Checked patch. OK：0 项测试失败",
+-    "Checked patch. OK: 0 SKIP",
+-    "Checked patch. OK: 0 unit tests failed",
+@@ -422,27 +400,0 @@
+-    "npm run build passed. unit tests=SKIP", "npm run build passed. {\"tests\":\"SKIP\"}",
+-    "npm run build passed. integration checks: SKIP", "npm run build passed. SKIP",
+-    "npm run build passed. checks=skip", "npm run build passed. tests=SKIP because unavailable",
+-    "npm run build passed. tests SKIP", "npm run build passed. SKIP unit tests",
+-    "npm run build passed. SKIP: 1", "npm run build passed. SKIP: 1 tests",
+-    "npm run build passed. unit tests=SKIP, build=PASSED", "npm run build passed. checks=SKIP status=passed",
+-    "npm run build passed. OK: 0 errors, 1 failed", "npm run build passed. OK: 0 tests passed",
+-    "npm run build passed. OK: 0", "npm run build passed. approved: 0 errors: 0",
+-    "npm run build passed. passed: 0 failed: 0", "npm run build passed. OK: 0 errors, SKIP",
+-    "npm run build passed. OK=0 errors", "npm run build passed. OK: 0/12 passed",
+-    "npm run build passed. OK: 0/12 errors, 1 skipped", "npm run build passed. 通过：0 项测试通过",
+-    "npm run build passed. 通过：0 项失败：0", "npm run build passed. 通过：0 项错误，跳过 1 项",
+-    "npm run build passed. approved: 0 测试失败: 1",
+-    "npm test passed: 0/12 tests skipped",
+-    "npm test 通过：0项检查未执行",
+-    "npm test 通过：0 项测试跳过",
+-    "npm test 通过：0 项测试失败",
+-    "npm test Passed unit tests 0",
+-    "npm test Passed e2e checks 0/12",
+-    "npm test Passed unit tests 4/12",
+-    "npm test OK: 0 errors, blocked",
+-    "npm test SKIP: 1, OK: 0 errors",
+-    "npm test passed. review_status=not approved tests 1",
+-    "npm test passed. not passed checks 12",
+-    "npm test passed. review_status=not approved unit tests 12",
+-    "npm test passed. review outcome=not approved unit tests 13/13",
+-    "npm test passed. status=not passed checks 100%",
+@@ -563,25 +514,0 @@
+-    "npm run build passed. unit tests=SKIP 0", "npm run build passed. SKIP: 0",
+-    "npm run build passed. SKIP: 0/15", "npm run build passed. 0 tests SKIP",
+-    "npm run build passed. checks: skip 0", "npm run build passed. 0 SKIP",
+-    "npm run build passed. SKIP: false", "npm run build passed. unit tests=passed SKIP: 0",
+-    "npm test OK: 0 errors",
+-    "npm test approved: 0 failed",
+-    "npm test passed: 0 failures",
+-    "npm test OK: 0/12 tests skipped",
+-    "npm test approved: 0 tests failed",
+-    "npm test OK 0 checks skipped",
+-    "npm test OK: 0 changes requested",
+-    "npm test OK: 0 issues",
+-    "npm test OK: 0 warnings",
+-    "npm test OK: 0% errors",
+-    "npm test OK: 0 failed tests",
+-    "npm test passed: 0 of 12 failed",
+-    "npm test OK: 0 out of 12 skipped",
+-    "npm test 通过：0 项失败",
+-    "npm test 通过：0 个错误",
+-    "npm test OK：0项检查未执行",
+-    "npm test 通过：0 个问题",
+-    "npm test OK：0 项测试跳过",
+-    "npm test OK：0 项测试失败",
+-    "npm test OK: 0 SKIP",
+-    "npm test OK: 0 unit tests failed",
+@@ -752,22 +678,0 @@
+-    "unit tests=SKIP", "{\"tests\":\"SKIP\"}",
+-    "integration checks: SKIP", "SKIP",
+-    "checks=skip", "tests=SKIP because unavailable",
+-    "tests SKIP", "SKIP unit tests",
+-    "SKIP: 1", "SKIP: 1 tests",
+-    "unit tests=SKIP, build=PASSED", "checks=SKIP status=passed",
+-    "OK: 0 errors, 1 failed", "OK: 0 tests passed",
+-    "OK: 0", "approved: 0 errors: 0",
+-    "passed: 0 failed: 0", "OK: 0 errors, SKIP",
+-    "OK=0 errors", "OK: 0/12 passed",
+-    "OK: 0/12 errors, 1 skipped", "通过：0 项测试通过",
+-    "通过：0 项失败：0", "通过：0 项错误，跳过 1 项",
+-    "approved: 0 测试失败: 1",
+-    "passed: 0/12 tests skipped",
+-    "通过：0项检查未执行",
+-    "通过：0 项测试跳过",
+-    "通过：0 项测试失败",
+-    "review_status=not approved tests 1",
+-    "not passed checks 12",
+-    "review_status=not approved unit tests 12",
+-    "review outcome=not approved unit tests 13/13",
+-    "status=not passed checks 100%",
+@@ -1108,14 +1012,0 @@
+-    "Review aborted", "review: SKIP",
+-    "review SKIP", "review deferred",
+-    "Review abort", "review defErred",
+-    "Review hold", "review paused",
+-    "Review blocking", "Review awaiting",
+-    "Review unresolved", "review canceled",
+-    "review not attempted", "review not finished",
+-    "review spawned", "review unable to verify",
+-    "review: not verified", "Review status: SKIP",
+-    "reviewer: SKIP", "评审中止",
+-    "评审已取消", "评审暂缓",
+-    "评审待补充", "评审搁置",
+-    "评审进行中", "评审无法核实",
+-    "复核需修复", "复核尚未完成",
+@@ -1156,3 +1046,0 @@
+-    "Review aborted #17", "./review-SKIP.md",
+-    "reports/review-deferred.md", "review_SKip: id 12",
+-    "/root/aborted-13", "评审中止-17",
+@@ -1265,2 +1152,0 @@
+-      "Review aborted", "review: SKIP",
+-      "review SKIP", "review deferred",
+--- a/test/unit/omp-close.test.mjs
++++ b/test/unit/omp-close.test.mjs
+@@ -173,27 +172,0 @@
+-  'npm run build passed. unit tests=SKIP', 'npm run build passed. {"tests":"SKIP"}',
+-  'npm run build passed. integration checks: SKIP', 'npm run build passed. SKIP',
+-  'npm run build passed. checks=skip', 'npm run build passed. tests=SKIP because unavailable',
+-  'npm run build passed. tests SKIP', 'npm run build passed. SKIP unit tests',
+-  'npm run build passed. SKIP: 1', 'npm run build passed. SKIP: 1 tests',
+-  'npm run build passed. unit tests=SKIP, build=PASSED', 'npm run build passed. checks=SKIP status=passed',
+-  'npm run build passed. OK: 0 errors, 1 failed', 'npm run build passed. OK: 0 tests passed',
+-  'npm run build passed. OK: 0', 'npm run build passed. approved: 0 errors: 0',
+-  'npm run build passed. passed: 0 failed: 0', 'npm run build passed. OK: 0 errors, SKIP',
+-  'npm run build passed. OK=0 errors', 'npm run build passed. OK: 0/12 passed',
+-  'npm run build passed. OK: 0/12 errors, 1 skipped', 'npm run build passed. 通过：0 项测试通过',
+-  'npm run build passed. 通过：0 项失败：0', 'npm run build passed. 通过：0 项错误，跳过 1 项',
+-  'npm run build passed. approved: 0 测试失败: 1',
+-  'npm test passed: 0/12 tests skipped',
+-  'npm test 通过：0项检查未执行',
+-  'npm test 通过：0 项测试跳过',
+-  'npm test 通过：0 项测试失败',
+-  'npm test Passed unit tests 0',
+-  'npm test Passed e2e checks 0/12',
+-  'npm test Passed unit tests 4/12',
+-  'npm test OK: 0 errors, blocked',
+-  'npm test SKIP: 1, OK: 0 errors',
+-  'npm test passed. review_status=not approved tests 1',
+-  'npm test passed. not passed checks 12',
+-  'npm test passed. review_status=not approved unit tests 12',
+-  'npm test passed. review outcome=not approved unit tests 13/13',
+-  'npm test passed. status=not passed checks 100%',
+@@ -303,25 +275,0 @@
+-  'npm run build passed. unit tests=SKIP 0', 'npm run build passed. SKIP: 0',
+-  'npm run build passed. SKIP: 0/15', 'npm run build passed. 0 tests SKIP',
+-  'npm run build passed. checks: skip 0', 'npm run build passed. 0 SKIP',
+-  'npm run build passed. SKIP: false', 'npm run build passed. unit tests=passed SKIP: 0',
+-  'npm test OK: 0 errors',
+-  'npm test approved: 0 failed',
+-  'npm test passed: 0 failures',
+-  'npm test OK: 0/12 tests skipped',
+-  'npm test approved: 0 tests failed',
+-  'npm test OK 0 checks skipped',
+-  'npm test OK: 0 changes requested',
+-  'npm test OK: 0 issues',
+-  'npm test OK: 0 warnings',
+-  'npm test OK: 0% errors',
+-  'npm test OK: 0 failed tests',
+-  'npm test passed: 0 of 12 failed',
+-  'npm test OK: 0 out of 12 skipped',
+-  'npm test 通过：0 项失败',
+-  'npm test 通过：0 个错误',
+-  'npm test OK：0项检查未执行',
+-  'npm test 通过：0 个问题',
+-  'npm test OK：0 项测试跳过',
+-  'npm test OK：0 项测试失败',
+-  'npm test OK: 0 SKIP',
+-  'npm test OK: 0 unit tests failed',
+--- a/test/unit/omp-review.test.mjs
++++ b/test/unit/omp-review.test.mjs
+@@ -135,21 +134,0 @@
+-    'Checked patch. OK: 0 errors',
+-    'Checked patch. approved: 0 failed',
+-    'Checked patch. passed: 0 failures',
+-    'Checked patch. OK: 0/12 tests skipped',
+-    'Checked patch. approved: 0 tests failed',
+-    'Checked patch. OK 0 checks skipped',
+-    'Checked patch. OK: 0 changes requested',
+-    'Checked patch. OK: 0 issues',
+-    'Checked patch. OK: 0 warnings',
+-    'Checked patch. OK: 0% errors',
+-    'Checked patch. OK: 0 failed tests',
+-    'Checked patch. passed: 0 of 12 failed',
+-    'Checked patch. OK: 0 out of 12 skipped',
+-    'Checked patch. 通过：0 项失败',
+-    'Checked patch. 通过：0 个错误',
+-    'Checked patch. OK：0项检查未执行',
+-    'Checked patch. 通过：0 个问题',
+-    'Checked patch. OK：0 项测试跳过',
+-    'Checked patch. OK：0 项测试失败',
+-    'Checked patch. OK: 0 SKIP',
+-    'Checked patch. OK: 0 unit tests failed',
+@@ -302,22 +280,0 @@
+-    'unit tests=SKIP', '{"tests":"SKIP"}',
+-    'integration checks: SKIP', 'SKIP',
+-    'checks=skip', 'tests=SKIP because unavailable',
+-    'tests SKIP', 'SKIP unit tests',
+-    'SKIP: 1', 'SKIP: 1 tests',
+-    'unit tests=SKIP, build=PASSED', 'checks=SKIP status=passed',
+-    'OK: 0 errors, 1 failed', 'OK: 0 tests passed',
+-    'OK: 0', 'approved: 0 errors: 0',
+-    'passed: 0 failed: 0', 'OK: 0 errors, SKIP',
+-    'OK=0 errors', 'OK: 0/12 passed',
+-    'OK: 0/12 errors, 1 skipped', '通过：0 项测试通过',
+-    '通过：0 项失败：0', '通过：0 项错误，跳过 1 项',
+-    'approved: 0 测试失败: 1',
+-    'passed: 0/12 tests skipped',
+-    '通过：0项检查未执行',
+-    '通过：0 项测试跳过',
+-    '通过：0 项测试失败',
+-    'review_status=not approved tests 1',
+-    'not passed checks 12',
+-    'review_status=not approved unit tests 12',
+-    'review outcome=not approved unit tests 13/13',
+-    'status=not passed checks 100%',

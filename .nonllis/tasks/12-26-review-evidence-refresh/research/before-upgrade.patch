@@ -1,0 +1,50 @@
+--- a/omp/finish.mjs
++++ b/omp/finish.mjs
+@@ -57 +57 @@
+-  if (scope === undefined) return;
++  if (!scope) return;
+@@ -182,7 +182,2 @@
+-      } else {
+-        // 旧回执在记录工作提交时保存的是 Git 简写。升级后仍按当时口径比对，
+-        // 不能把同名标签产生的 heads/ 前缀当成真实分支名。
+-        const branch = work.scope === undefined ? (await git(binding, 'symbolic-ref', '--short', 'HEAD')).trimEnd() : before.branch;
+-        if (head !== work.after.head || branch !== work.after.branch ||
+-            (!pending && digest(binding.stamp) !== work.binding)) throw Error('Verified binding changed');
+-      }
++      } else if (head !== work.after.head || before.branch !== work.after.branch ||
++          (!pending && digest(binding.stamp) !== work.binding)) throw Error('Verified binding changed');
+--- a/test/unit/omp-close.test.mjs
++++ b/test/unit/omp-close.test.mjs
+@@ -6,4 +5,0 @@
+-import { createStartedTask, makeCloseRepo } from '../fixtures/close.ts';
+-import { digest } from '../../extensions/nonllis/close-files.ts';
+-import { resolveWorkspace } from '../../extensions/nonllis/workspace.ts';
+-import { installFinish } from '../../omp/finish.mjs';
+@@ -98,27 +93,0 @@
+-});
+-
+-it('旧会话的工作回执按原分支缩写恢复，拒绝借另一个检出状态的证据', async ({ onTestFinished }) => {
+-  const fx = makeCloseRepo('omp-upgrade-');
+-  onTestFinished(() => fx.cleanup());
+-  const name = await createStartedTask(fx, 'old-receipt');
+-  fx.git(['tag', 'main']);
+-  const oid = fx.commit('feat: example\n\nTask: ' + name, ['service.js'], fx.root, ['.nonllis/tasks/' + name]);
+-  const caps = { host: 'omp', workflow: 'on', delegation: 'off' };
+-  const key = 'close-test';
+-  const ws = await resolveWorkspace(fx.exec, fx.root, key);
+-  const binding = { ws, exec: fx.exec, cwd: fx.root, key, taskLine: null, stamp: 'fixture', project: 'demo', capabilities: caps };
+-  const after = await snapshot(binding);
+-  after.branch = fx.git(['symbolic-ref', '--short', 'HEAD']);
+-  expect(after.branch).toBe('heads/main');
+-  const review = { kind: 'self', outcome: 'passed', conclusion: '逐行复核候选补丁和全量测试通过', commits: [oid] };
+-  const data = { after, name, key, line: null, root: fx.root, repo: fx.root, caps, binding: digest(binding.stamp),
+-    tests: spec.tests, review, project: digest(binding.project) };
+-  const ctx = { sessionManager: { getBranch: () => [{ type: 'custom', customType: 'nonllis-reviewed-work', data }] } };
+-  const close = installFinish({ on() {} }, {}, process.cwd(), async () => binding, async () => {});
+-  const params = { action: 'close', name, summary: '兼容旧版回执', tests: spec.tests };
+-  fx.git(['checkout', '-qb', 'other']);
+-  await expect(close(ctx, binding, params)).rejects.toThrow('Verified binding changed');
+-  fx.git(['checkout', '-q', 'main']);
+-  const result = await close(ctx, binding, params);
+-  expect(result.text, result.error).toContain('Pending close');
+-  expect(fx.git(['rev-parse', 'HEAD'])).toBe(oid);

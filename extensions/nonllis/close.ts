@@ -19,6 +19,7 @@ import { isValidLineName, type Workspace } from "./workspace.ts";
 export interface SelectiveClose {
   head: string;
   branch: string;
+  verifyScope?(original: Readonly<Record<string, string>>): void;
   preview(draft: { head: string; paths: string[]; subject: string }): string;
 }
 
@@ -30,6 +31,7 @@ interface Plan extends CloseFiles {
   date: string;
   head: string;
   branch: string;
+  exactBranch?: true;
   session: number;
   work: TaskCommit[];
 }
@@ -98,10 +100,23 @@ async function verifyWork(
   input: CloseInput, ws: Workspace, exec: ExecFn, mode: DelegateMode,
   task: TaskJson, stats: Awaited<ReturnType<typeof taskCommitStats>>,
 ) {
-  if (stats.coverage !== "full" || !stats.work.length || stats.wip.length) {
-    throw Error("Incomplete work commit list, no matching work commits or pending wip: checkpoints.");
+  // 查询失败时清单长度没有意义，先说明覆盖缺口，不能据此让调用方补交工作。
+  if (stats.coverage !== "full") throw Error("Incomplete work commit list. Check Git history access in every repository before retrying.");
+  if (stats.wip.length) throw Error("Incomplete work commit list. Resolve this task's pending wip: checkpoints before close.");
+  if (!stats.work.length) {
+    throw Error(`Incomplete work commit list. No commit body contains the exact line "Task: ${input.name}". Check git log --all --format=%H%n%B in each repository.`);
   }
   await verifyEvidence(input, task, ws, exec, mode, stats.work);
+}
+
+// 旧计划的 branch 来自 Git 简写，恢复仍用原判据。新计划只去掉本地分支的
+// 固定前缀，避免无关标签改变缩写，也保留原本就叫 heads/main 的分支。
+async function closeBranch(git: Git, plan?: Plan): Promise<string> {
+  if (plan && !plan.exactBranch) return git("symbolic-ref", "--short", "HEAD");
+  const ref = await git("symbolic-ref", "HEAD");
+  const local = /^refs\/heads\/([^\r\n]+)$/.exec(ref)?.[1];
+  if (!local) throw Error("Require a local branch for close.");
+  return local;
 }
 
 async function preflight(
@@ -110,7 +125,7 @@ async function preflight(
   const { name, review } = input;
   const root = ws.checkoutRoot;
   const head = await git("rev-parse", "HEAD");
-  const branch = await git("symbolic-ref", "--short", "HEAD");
+  const branch = await closeBranch(git);
   const archive = await prepareArchive({ action: "archive", name }, ws, exec, true);
   if (!archive.ok) throw Error(archive.error);
   const { task, taskLine, date, stats } = archive;
@@ -130,7 +145,7 @@ async function preflight(
   }, ws, exec, date, review);
   if (!journal.ok) throw Error(journal.error);
   const plan: Plan = {
-    request, name, line: taskLine, date, head, branch, src, dest, original,
+    request, name, line: taskLine, date, head, branch, exactBranch: true, src, dest, original,
     metadata: serializeTask(completedTask(task, date, taskLine)),
     work: stats.work.map(({ oid, subject }) => ({ oid, subject })),
     session: journal.result.session, journal: journal.writes,
@@ -178,7 +193,7 @@ async function alreadyStaged(git: Git, paths: string[]) {
 }
 
 async function finishCommit(git: Git, root: string, plan: Plan) {
-  if (await git("symbolic-ref", "--short", "HEAD") !== plan.branch) throw Error("Branch changed during close.");
+  if (await closeBranch(git, plan) !== plan.branch) throw Error("Branch changed during close.");
   const paths = pathList(plan);
   const current = await git("rev-parse", "HEAD");
   if (current === plan.head) {
@@ -203,7 +218,7 @@ async function recover(
   checkPaths(plan);
   const state = inspectFiles(ws.checkoutRoot, plan);
   if (plan.line !== null && plan.line !== ws.line) throw Error("Restore the original customer line to resume close.");
-  if (await git("symbolic-ref", "--short", "HEAD") !== plan.branch) throw Error("Restore the original branch.");
+  if (await closeBranch(git, plan) !== plan.branch) throw Error("Restore the original branch.");
   const current = await git("rev-parse", "HEAD");
   if (current !== plan.head) {
     await checkCommit(git, plan, current);
@@ -268,15 +283,17 @@ export async function runClose(
       if (plan) {
         stage = "recovery";
         await recover(plan, input, ws, exec, mode, git);
+        selective?.verifyScope?.({ ...plan.original });
       } else {
         plan = await preflight(input, ws, exec, mode, git, request);
         signal?.throwIfAborted();
         if (selective) {
           if (plan.head !== selective.head || plan.branch !== selective.branch ||
-              await git("symbolic-ref", "--short", "HEAD") !== plan.branch || await git("rev-parse", "HEAD") !== plan.head) {
+              await closeBranch(git, plan) !== plan.branch || await git("rev-parse", "HEAD") !== plan.head) {
             throw Error("Verified close base changed.");
           }
           // 不支持的路径必须在移动任务前拒绝，否则恢复时同一份清单也无法提交。
+          selective.verifyScope?.({ ...plan.original });
           selective.preview({ head: plan.head, paths: pathList(plan), subject: subject(plan.name) });
           plan.selective = true;
         }

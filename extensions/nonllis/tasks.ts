@@ -960,7 +960,7 @@ function startReviewRule(block: string, tier: Tier, host: Capabilities["host"], 
   const line = block.split("\n").find(s => workflowTier(s) === tier);
   if (!line) return "[nonllis-warning] Check the workflow for required review before proceeding.";
   const condition = tier === "normal" ? "任一条件即必审，哪怕只改一行。只运行已有测试也属于无新增覆盖。仅未触发时逐行自检。" : "";
-  const output = host === "omp" ? "" : "无指定格式时，要求评审者首行仅写 DONE PASS 或 DONE FAIL，另起行列证据。无法验证写 BLOCKED。";
+  const output = host === "omp" ? "" : "独立评审记录真实线程或报告标识，不能填角色名。无指定格式时，评审首行仅写 DONE PASS 或 DONE FAIL，另起行列证据。无法验证写 BLOCKED。";
   // Codex 发行包已转换角色名，直接加载源码的宿主也要给出可调用的角色。
   const threshold = host === "codex" ? line.replace("`reviewer`", "`acp_reviewer`") : line;
   return threshold + "\n" + condition +

@@ -1,0 +1,148 @@
+--- a/extensions/nonllis/close-evidence.ts
++++ b/extensions/nonllis/close-evidence.ts
+@@ -158,24 +158 @@
+-// 先统一解析计数，再区分“结果是否通过”和“是否写明了对象”。
+-// 两处各列一遍数量格式会把退出码或零项失败当成测试名或评审对象。
+-const EXIT_CODE = /(?:(?<![\w./-])(?:exit(?:[ _-]?(?:code|status))?|return[ _-]?code|rc)\b|退出(?:码|状态码?))["']?[ \t]*[:=]?[ \t]*["']?([+-]?\d+)/gi;
+-function countPatterns() {
+-  const status = [
+-    CHANGE_COUNT,
+-    /(?:校验|测试|检查)(?:通过|失败|未执行|未运行|已?被?跳过)|通过|失败(?:用例)?|错误|未执行|未运行|已?跳过/,
+-    /\b(?:tests?|checks?) (?:(?:was|were) )?(?:pass(?:ed)?|run|not run|skip(?:ped)?|fail(?:ed)?)\b/,
+-    /(?<![\w./-])(?:pass(?:ed)?|fail(?:ed|ures?)?|errors?|skip(?:ped)?|not run)\b/,
+-  ].map(pattern => pattern.source).join("|");
+-  const amount = /\d+(?:(?: ?[/⁄] ?| (?:out )?of )\d+|(?:\.\d+)? ?%)?/.source;
+-  const unit = / ?[项个条次]?/.source;
+-  // “passed: 12 / 0 failed” 用斜线分隔两个已标注的字段。先保留后一项的数量。
+-  const separate = String.raw`\d+(?= / \d+${unit} ?(?:${status})(?! ?[:=\d]))`;
+-  const counts = new RegExp(String.raw`(?<!\d)(${amount})${unit} ?(${status})|(${status}) ?[:=]? ?(${separate}|${amount})${unit}`, "gi");
+-  const label = new RegExp(`^(?:${status})`, "i");
+-  return { counts, label };
+-}
+-const { counts, label: countLabel } = countPatterns();
+-
+-// 对否定词的豁免同样是结果，不能充当检查范围。“未发现错误”与“0 errors”一致。
+-const NO_FAILURE_EN = /\b(?:no|without|zero|0|none|free of)\s+(?:unresolved|blocking|blocked|failed|failures?|issues?|defects?|errors?|problems?|risks?|pending)\b/gi;
+-const NO_FAILURE_CN = /(?:无|没有|零|未发现|未见|不存在)(?:发现|任何|明显|重大)?(?:遗留|未解决|阻断|阻塞)?(?:问题|缺陷|失败|阻塞|阻断|错误)/g;
+-const NO_MORE_REVIEW = /\bno (?:further|additional|more) (?:independent )?(?:re-?)?reviews? (?:(?:is|are) )?(?:required|needed|necessary)\b/gi;
++const ZERO_CHANGES = new RegExp(String.raw`\b(?:no|zero|0) ${CHANGE_COUNT.source}|${CHANGE_COUNT.source}\s*[:=]\s*(?:none|zero|0)\b`, "gi");
+@@ -224 +201 @@
+-      .replace(NO_MORE_REVIEW, " ");
++      .replace(/\bno (?:further|additional|more) (?:independent )?(?:re-?)?reviews? (?:(?:is|are) )?(?:required|needed|necessary)\b/gi, " ");
+@@ -333 +309,0 @@
+-    .replace(EXIT_CODE, ",")
+@@ -335,3 +310,0 @@
+-    .split(/[\r\n\u2028\u2029]/)
+-    .map(line => normalizeCounts(line, true).replace(counts, " "))
+-    .join(" ")
+@@ -340,5 +313,2 @@
+-    .replace(/\bno (?:issues?|findings?|errors?|problems?|failures?|warnings?)(?: (?:(?:were|are|was|is) )?(?:found|reported|detected|identified|noted|observed))?\b/gi, "")
+-    .replace(NO_MORE_REVIEW, " ")
+-    .replace(NO_FAILURE_EN, " ")
+-    .replace(NO_FAILURE_CN, " ")
+-    .replace(/\b(?:no|zero|0|and|or) (?:warnings?|blockers?)\b/gi, " ")
++    .replace(/\bno (?:issues?|findings?)(?: (?:(?:were|are|was|is) )?(?:found|reported|detected|identified|noted|observed))?\b/gi, "")
++    .replace(ZERO_CHANGES, "")
+@@ -355 +325 @@
+-function normalizeCounts(line: string, retainSuite = false): string {
++function normalizeCounts(line: string): string {
+@@ -363,2 +333 @@
+-    // “集成测试”指明了检查对象。判定通过数时只看数量，找对象时保留具体类型。
+-    .replace(/\b((?:unit|integration|regression|e2e|end[- ]to[- ]end)[ -])?(?:test[ -]?cases?|cases?|tests?)\b/gi, retainSuite ? "$1tests" : "tests")
++    .replace(/\b(?:(?:unit|integration|regression|e2e|end[- ]to[- ]end)[ -])?(?:test[ -]?cases?|cases?|tests?)\b/gi, "tests")
+@@ -366 +335 @@
+-    .replace(/(单元|集成|回归|端到端)?(?:测试 *用例|用例|测试)/g, retainSuite ? "$1测试" : "测试")
++    .replace(/(?:单元|集成|回归|端到端)?(?:测试 *用例|用例|测试)/g, "测试")
+@@ -396,0 +366,12 @@
++  const status = [
++    CHANGE_COUNT,
++    /(?:校验|测试|检查)(?:通过|失败|未执行|未运行|已?被?跳过)|通过|失败(?:用例)?|错误|未执行|未运行|已?跳过/,
++    /\b(?:tests?|checks?) (?:(?:was|were) )?(?:pass(?:ed)?|run|not run|skip(?:ped)?|fail(?:ed)?)\b/,
++    /(?<![\w./-])(?:pass(?:ed)?|fail(?:ed|ures?)?|errors?|skip(?:ped)?|not run)\b/,
++  ].map(pattern => pattern.source).join("|");
++  const amount = /\d+(?:(?: ?[/⁄] ?| (?:out )?of )\d+|(?:\.\d+)? ?%)?/.source;
++  const unit = / ?[项个条次]?/.source;
++  // “passed: 12 / 0 failed” 用斜线分隔两个已标注的字段。先保留后一项的数量。
++  const separate = String.raw`\d+(?= / \d+${unit} ?(?:${status})(?! ?[:=\d]))`;
++  const counts = new RegExp(String.raw`(?<!\d)(${amount})${unit} ?(${status})|(${status}) ?[:=]? ?(${separate}|${amount})${unit}`, "gi");
++  const label = new RegExp(`^(?:${status})`, "i");
+@@ -407 +388 @@
+-    const orphan = countLabel.exec(gap)?.[0];
++    const orphan = label.exec(gap)?.[0];
+@@ -433 +414 @@
+-    .replace(EXIT_CODE,
++    .replace(/(?:(?<![\w./-])(?:exit(?:[ _-]?(?:code|status))?|return[ _-]?code|rc)\b|退出(?:码|状态码?))["']?[ \t]*[:=]?[ \t]*["']?([+-]?\d+)/gi,
+@@ -444,2 +425,2 @@
+-    .replace(NO_FAILURE_EN, " ")
+-    .replace(NO_FAILURE_CN, " ")
++    .replace(/\b(?:no|without|zero|0|none|free of)\s+(?:unresolved|blocking|blocked|failed|failures?|issues?|defects?|errors?|problems?|risks?|pending)\b/gi, " ")
++    .replace(/(?:无|没有|零|未发现|未见|不存在)(?:发现|任何|明显|重大)?(?:遗留|未解决|阻断|阻塞)?(?:问题|缺陷|失败|阻塞|阻断|错误)/g, " ")
+--- a/test/unit/close-evidence.test.ts
++++ b/test/unit/close-evidence.test.ts
+@@ -118,9 +117,0 @@
+-    "exit code 0 PASSED", "退出码 0 通过", "OK, exit status: 0", "{\"exitCode\":0,\"ok\":true}",
+-    "Tests passed, 0 errors", "测试通过，0 项跳过", "Tests passed, 0 tests not run",
+-    "12/12 test cases passed, 0/12 cases skipped", "12 out of 12 tests passed, 0 of 12 failed",
+-    "12 个测试用例通过，跳过：0/12", "Tests passed. 0/12 changes required", "Tests passed. 0% changes required",
+-    "Review passed. 0/12 changes required", "Review passed. 0% changes required",
+-    "Review passed. Zero requested changes", "Review passed. 0 out of 12 required changes",
+-    "Review passed. {\"exit status\":0}", "退出状态：0 通过",
+-    "Tests passed. No errors.", "Tests passed, zero failures", "测试通过，未发现错误", "测试通过，无错误",
+-    "Review passed. No further review required.", "Review status passed. 0 blocked",
+@@ -170,5 +160,0 @@
+-    "Checked patch. exit code 0 PASSED", "已核对补丁，退出码 0 通过", "Checked patch. {\"exitCode\":0,\"ok\":true}",
+-    "Checked patch. Tests passed, 0 errors", "检查依赖，测试通过，0 项跳过", "Checked patch. Tests passed, 0 tests not run",
+-    "Review of patch passed. 0/12 changes required", "Review of patch passed. 0% changes required",
+-    "Checked patch. {\"exit status\":0} OK", "构建退出状态：0 通过",
+-    "Checked patch. Tests passed. No errors.", "已核对补丁，测试通过，无错误",
+@@ -212,6 +197,0 @@
+-    "exit code 0 PASSED", "退出码 0 通过", "OK, exit status: 0", "{\"exitCode\":0,\"ok\":true}",
+-    "Tests passed, 0 errors", "测试通过，0 项跳过", "Tests passed, 0 tests not run",
+-    "12/12 test cases passed, 0/12 cases skipped", "12 out of 12 tests passed, 0 of 12 failed",
+-    "12 个测试用例通过，跳过：0/12", "Tests passed. 0/12 changes required", "Tests passed. 0% changes required",
+-    "{\"exit status\":0,\"ok\":true}", "退出状态：0 通过",
+-    "Tests passed. No errors.", "Tests passed, zero failures", "测试通过，未发现错误", "测试通过，无错误",
+@@ -250,5 +229,0 @@
+-    "npm test: Tests passed, 0 errors", "npm test 测试通过，0 项跳过", "npm test: Tests passed, 0 tests not run",
+-    "npm test passed. 0/12 changes required", "npm test passed. 0% changes required",
+-    "Unit tests passed", "单元测试通过", "Integration tests passed", "回归测试通过",
+-    "npm test: {\"exit status\":0,\"ok\":true}", "npm test 退出状态：0 通过",
+-    "npm test passed. No errors.", "npm test passed, zero failures", "构建测试通过，未发现错误", "构建测试通过，无错误",
+@@ -368 +343 @@
+-    "构建测试通过，检查未执行 0 项", "构建测试通过，测试已跳过：0 个", "构建测试通过，检查未运行0项",
++    "测试通过，检查未执行 0 项", "测试通过，测试已跳过：0 个", "测试通过，检查未运行0项",
+@@ -394 +368,0 @@
+-    "测试通过，检查未执行 0 项", "测试通过，测试已跳过：0 个", "测试通过，检查未运行0项",
+--- a/test/unit/omp-close.test.mjs
++++ b/test/unit/omp-close.test.mjs
+@@ -48,6 +47,0 @@
+-  'exit code 0 PASSED', '退出码 0 通过', 'OK, exit status: 0', '{"exitCode":0,"ok":true}',
+-  'Tests passed, 0 errors', '测试通过，0 项跳过', 'Tests passed, 0 tests not run',
+-  '12/12 test cases passed, 0/12 cases skipped', '12 out of 12 tests passed, 0 of 12 failed',
+-  '12 个测试用例通过，跳过：0/12', 'Tests passed. 0/12 changes required', 'Tests passed. 0% changes required',
+-  '{"exit status":0,"ok":true}', '退出状态：0 通过',
+-  'Tests passed. No errors.', 'Tests passed, zero failures', '测试通过，未发现错误', '测试通过，无错误',
+@@ -75,5 +68,0 @@
+-  'npm test: Tests passed, 0 errors', 'npm test 测试通过，0 项跳过', 'npm test: Tests passed, 0 tests not run',
+-  'npm test passed. 0/12 changes required', 'npm test passed. 0% changes required',
+-  'Unit tests passed', '单元测试通过', 'Integration tests passed', '回归测试通过',
+-  'npm test: {"exit status":0,"ok":true}', 'npm test 退出状态：0 通过',
+-  'npm test passed. No errors.', 'npm test passed, zero failures', '构建测试通过，未发现错误', '构建测试通过，无错误',
+--- a/test/unit/omp-review.test.mjs
++++ b/test/unit/omp-review.test.mjs
+@@ -38,9 +37,0 @@
+-    'exit code 0 PASSED', '退出码 0 通过', 'OK, exit status: 0', '{"exitCode":0,"ok":true}',
+-    'Tests passed, 0 errors', '测试通过，0 项跳过', 'Tests passed, 0 tests not run',
+-    '12/12 test cases passed, 0/12 cases skipped', '12 out of 12 tests passed, 0 of 12 failed',
+-    '12 个测试用例通过，跳过：0/12', 'Tests passed. 0/12 changes required', 'Tests passed. 0% changes required',
+-    'Review passed. 0/12 changes required', 'Review passed. 0% changes required',
+-    'Review passed. Zero requested changes', 'Review passed. 0 out of 12 required changes',
+-    'Review passed. {"exit status":0}', '退出状态：0 通过',
+-    'Tests passed. No errors.', 'Tests passed, zero failures', '测试通过，未发现错误', '测试通过，无错误',
+-    'Review passed. No further review required.', 'Review status passed. 0 blocked',
+@@ -66,5 +56,0 @@
+-    'Checked patch. exit code 0 PASSED', '已核对补丁，退出码 0 通过', 'Checked patch. {"exitCode":0,"ok":true}',
+-    'Checked patch. Tests passed, 0 errors', '检查依赖，测试通过，0 项跳过', 'Checked patch. Tests passed, 0 tests not run',
+-    'Review of patch passed. 0/12 changes required', 'Review of patch passed. 0% changes required',
+-    'Checked patch. {"exit status":0} OK', '构建退出状态：0 通过',
+-    'Checked patch. Tests passed. No errors.', '已核对补丁，测试通过，无错误',

@@ -1,0 +1,135 @@
+--- a/extensions/nonllis/close-evidence.ts
++++ b/extensions/nonllis/close-evidence.ts
+@@ -122 +122 @@
+-  const enState = /^(?:inconclusive|unknown|absent|unavailable|unconfirmed|unverified|missing|stale|expired|invalid|incomplete|required|needed|necessary|overdue|skipped|not (?:yet )?(?:been )?(?:run|done|performed|confirmed|received|available|completed))(?=$|[:/]| -| (?:and|but|so|after|before|since|because|for|as|due to|on|at|by|until)\b)/i;
++  const enState = /^(?:inconclusive|unknown|absent|unavailable|unconfirmed|unverified|missing|stale|expired|invalid|incomplete|required|skipped|not (?:been )?(?:run|done|performed|confirmed|received|available|completed))(?=$|[:/]| -| (?:and|but|so|after|before|since|because|for|as|due to|on|at|by|until)\b)/i;
+@@ -124,3 +124 @@
+-    // “No further review required” 只否定追加复审，不能抹掉同一句其他要求。
+-    const text = clause.trim().replace(/\s+/g, " ").replace(/ *[:=] */g, ": ")
+-      .replace(/\bno (?:further|additional|more) (?:independent )?(?:re-?)?reviews? (?:(?:is|are) )?(?:required|needed|necessary)\b/gi, " ");
++    const text = clause.trim().replace(/\s+/g, " ").replace(/ *: */g, ": ");
+@@ -218,11 +215,0 @@
+-// 一行内先识别千位组，避免 “1,000 tests failed” 只读到末尾三个零。
+-// 否定整个跳过短语等同于该项为零，不消除后续失败或与该零矛盾的显式计数。
+-function normalizeCounts(line: string): string {
+-  return line.replace(/\s+/g, " ")
+-    .replace(/(?<!\d)[1-9]\d*(?:[,.'’_٬ ]\d{3})+(?!\d)/g, n => n.replace(/\D/g, ""))
+-    .replace(/\b(?:no|zero|without)(?: any)? skipped (tests?|checks?)\b/gi, ", 0 $1 skipped")
+-    .replace(/\b(?:no|zero) (?=(?:tests?|checks?) )/gi, ", 0 ")
+-    .replace(/(?:未|没有|无)跳过(?:任何|任一)?(?:集成|单元|回归)?(测试|检查|校验)/g, ",0 项$1已跳过")
+-    .replace(/(?:没有|无)(?:任何)?(?:集成|单元|回归)?(测试|检查|校验)(?:被|已被|已)?跳过/g, ",0 项$1已跳过");
+-}
+-
+@@ -232 +219 @@
+-  const text = normalizeCounts(line);
++  const text = line.replace(/\s+/g, " ").replace(/\b(?:no|zero) (?=(?:tests?|checks?) )/gi, ", 0 ");
+@@ -234 +221 @@
+-    /(?:校验|测试|检查)(?:通过|失败|未执行|未运行|已?被?跳过)|通过|失败(?:用例)?|错误|未执行|未运行|已?跳过/,
++    /(?:校验|测试|检查)(?:通过|失败|未执行|未运行|已?跳过)|通过|失败(?:用例)?|错误|未执行|未运行|已?跳过/,
+@@ -255,5 +242 @@
+-  // “passed: 100 100 skipped” 存在数字分组歧义。保留字段边界，
+-  // 不让合并计数后剩下的独立失败或跳过标签失去作用。
+-  const rest = text.replace(counts, ", ");
+-  if (/(?:^|[.,;:!?。、]) *(?:skipped|not run|errors?|已?跳过|未执行|未运行|错误) *(?=$|[.,;:!?。、])/i.test(rest)) return undefined;
+-  return rest;
++  return text.replace(counts, " ");
+@@ -274 +257 @@
+-      /(?:(?:校验|测试|检查)(?:未执行|未运行|已?被?跳过)|(?:未执行|未运行|已?跳过)(?:集成|单元|回归)?(?:测试|校验|检查))(?=$|[.,!?;:。、=\d\s])/.test(rest)) return false;
++      /(?:(?:校验|测试|检查)(?:未执行|未运行|已?跳过)|(?:未执行|未运行|已?跳过)(?:集成|单元|回归)?(?:测试|校验|检查))(?=$|[.,!?;:。、=\d\s])/.test(rest)) return false;
+--- a/test/unit/close-evidence.test.ts
++++ b/test/unit/close-evidence.test.ts
+@@ -250,65 +249,0 @@
+-  it.each([
+-    "pytest: passed: 100 100 skipped", "pytest: passed: 1,100 skipped", "pytest: passed: 1,100 errors",
+-    "npm test 通过: 100 100 跳过", "npm test 通过: 100,100 错误", "pytest: 1,100 passed, skipped",
+-    "npm test passed. No skipped tests. 2 tests failed", "npm test 通过，未跳过测试，1 项失败", "npm test 通过，跳过测试",
+-    "npm test passed. Skipped tests.", "npm test passed, 1,000 tests failed", "npm test 通过，1,000 项测试失败",
+-    "lint passed: 1, 100,000 checks skipped", "npm test passed, 1,000 skipped",
+-    "npm test passed, 1,000 tests were not run", "npm test 通过，1,000 个校验未执行",
+-    "npm test passed, 10,000 errors", "npm test passed: 1,000, 10,000 failed",
+-    "npm test passed, 1 000 checks skipped", "npm test passed, 1 000 checks skipped",
+-    "npm test passed, 1.000 checks skipped", "npm test passed. No skipped tests. Tests skipped: 1",
+-    "npm test 通过，未跳过测试，测试跳过：1 项", "npm test passed. No skipped checks: 1", "npm test 通过，未跳过测试：1 项",
+-    "npm test passed. No skipped tests, but integration tests not run", "npm test passed. No tests passed",
+-    "npm test passed. 1,000,000 tests failed", "npm test passed. 1_000 tests skipped",
+-    "npm test passed. 1'000 tests failed", "npm test 通过，１，０００ 项测试失败", "npm test passed. 1,001 failures",
+-    "npm test 通过，1,000 项错误", "npm test 通过，１，０００ 个检查未执行", "npm test 通过，1 000 项失败",
+-    "npm test passed. 1,000 failed, 1,000 passed",
+-  ])("校验数量分组与否定范围拒绝 %s", test => {
+-    expect(() => validateCloseInput({ ...validParams(), tests: [test] })).toThrow(/tests/);
+-  });
+-
+-  it.each([
+-    "pytest: 100,100 passed, 0 skipped", "npm test 100 100 项测试通过，0 项跳过",
+-    "npm test passed. No skipped tests.", "npm test 通过，未跳过测试", "npm test 通过，没有跳过测试", "npm test 通过，未跳过任何测试",
+-    "npm test passed. Zero skipped checks.", "lint passed, no tests were skipped.", "npm test 通过，没有测试跳过",
+-    "npm test 通过，未跳过检查", "pytest: 1,000 tests passed", "npm test: 1,000 passed 0 failed",
+-    "npm test passed: 1,000 tests, failed: 0", "npm test 通过，1,000 项测试通过", "npm test 通过 1,000 项 失败 0 项",
+-    "npm test 1,000 个校验通过", "npm test 2 passed,0 failed", "npm test passed: 1,0 failed",
+-    "npm test passed. No skipped tests. 5 tests passed.", "npm test 通过，未跳过任何测试，0 项失败",
+-    "npm test passed. Without skipped tests.", "npm test passed. No checks were skipped.",
+-    "npm test 通过，没有任何测试被跳过", "pytest: 1,234,000 passed, 0 failed", "pytest: 1 000 tests passed",
+-    "pytest: 1 000 passed", "pytest: 1.000 passed", "pytest: 1_000 passed", "pytest: 1'000 passed",
+-    "pytest: tests failed: 0 100 passed", "pytest: 2,000 passed 0 skipped", "pytest: 10,000 passed 0 failed",
+-    "npm test 1，000 项通过，0 项失败",
+-  ])("校验数量分组与否定范围保留 %s", test => {
+-    expect(() => validateCloseInput({ ...validParams(), tests: [test] })).not.toThrow();
+-  });
+-
+-  it.each([
+-    "Tests passed. Review status = expired.", "测试通过，评审状态=过期", "Tests passed. Review=expired.",
+-    "测试通过，独立评审结果 ＝ 无效", "Tests passed. Review status=missing: necessary changes.", "测试通过，验收证据=已失效（更新）",
+-    "Reviewed patch passed. Further review required.",
+-    "Reviewed patch passed. No further review required. Review expired.",
+-    "Reviewed patch passed. No further review required but review required.",
+-    "Reviewed patch passed. No further review required, changes requested.",
+-    "Tests passed. No independent review.", "Tests passed. Review needed.",
+-    "Tests passed. Review is overdue.", "Tests passed. Review was not performed.",
+-    "Tests passed. Re-review required.", "测试通过，仍需复核",
+-  ])("评审状态、对象和复审要求拒绝 %s", conclusion => {
+-    expect(() => validInput({ conclusion })).toThrow(/review\.conclusion/);
+-  });
+-
+-  it.each([
+-    "Reviewed patch passed. No further review required.",
+-    "Reviewed patch passed. No additional review is required.",
+-    "Reviewed patch passed. No further independent review required.",
+-    "Reviewed patch passed. No further review is needed.",
+-    "Reviewed patch passed. No more reviews necessary.",
+-    "Reviewed patch passed. No further re-review required.",
+-    "Reviewed patch passed. No further review required: scope verified.", "已核对补丁通过，无需额外复审",
+-    "按评审状态=过期的记录进行筛选，校验通过", "Review of expired records passed.", "Review required-field handling passed.",
+-    "Review missing-record handling passed.",
+-  ])("评审状态、对象和复审要求保留 %s", conclusion => {
+-    expect(() => validInput({ conclusion })).not.toThrow();
+-  });
+-
+--- a/test/unit/omp-close.test.mjs
++++ b/test/unit/omp-close.test.mjs
+@@ -52,12 +51,0 @@
+-it.each(['npm test passed, 1,000 tests failed', 'npm test 通过，1,000 项测试失败',
+-  'npm test passed. Skipped tests.', 'npm test 通过，跳过测试', 'npm test 通过，未跳过测试，1 项失败'])(
+-  '预览仍拒绝明确的跳过和失败 %j', test => {
+-    expect(() => validatePreview({ ...spec, tests: [test] })).toThrow(/passing checks/);
+-  });
+-
+-it.each(['pytest: 1,000 tests passed', 'npm test 通过，1,000 项测试通过',
+-  'npm test passed. No skipped tests.', 'npm test 通过，未跳过测试', 'npm test 通过，没有跳过测试'])(
+-  '预览保留分组数字和未跳过测试的正常描述 %j', test => {
+-    expect(() => validatePreview({ ...spec, tests: [test] })).not.toThrow();
+-  });
+-
+--- a/test/unit/omp-review.test.mjs
++++ b/test/unit/omp-review.test.mjs
+@@ -44,11 +43,0 @@
+-  it.each(['Tests passed. Review status = expired.', '测试通过，评审状态=过期',
+-    'Reviewed patch passed. Further review required.', 'Reviewed patch passed. No further review required. Review expired.'])(
+-    '受管终态拒绝等号和待复审 %s', conclusion => {
+-      const output = 'DONE PASS\n' + conclusion;
+-      expect(() => verdict({ ...run, final: output }, event({ output }))).toThrow();
+-    });
+-  it.each(['Reviewed patch passed. No further review required.', '按评审状态=过期的记录进行筛选，校验通过'])(
+-    '受管终态保留否定和检查对象 %s', conclusion => {
+-      const output = 'DONE PASS\n' + conclusion;
+-      expect(verdict({ ...run, final: output }, event({ output })).conclusion).toBe(conclusion);
+-    });

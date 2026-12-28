@@ -1,0 +1,509 @@
+--- a/extensions/nonllis/close-evidence.ts
++++ b/extensions/nonllis/close-evidence.ts
+@@ -59 +59 @@
+-const uncertain = /inconclusive|unknown|absent|unavailable|unconfirmed|unverified|missing|stale|expired|outdated|invalid(?:ated)?|revoked|no[ _-]longer[ _-]valid|incomplete|required|needed|necessary|overdue|skip(?:ped)?/.source;
++const uncertain = /inconclusive|unknown|absent|unavailable|unconfirmed|unverified|missing|stale|expired|outdated|invalid|incomplete|required|needed|necessary|overdue|skip(?:ped)?/.source;
+@@ -254 +254 @@
+-const partial = /partial(?:ly)?(?:[ _-](?:completed?|finished|reviewed|pass(?:ed)?|approved|success))?|needs[ _-](?:decision|work|revision)|changes[_-]requested|done[ _-]fail|in[ _-]progress/.source;
++const partial = /partial(?:ly)?(?:[ _-](?:complete|pass(?:ed)?|approved|success))?|needs[ _-](?:decision|work|revision)|changes[_-]requested|done[ _-]fail|in[ _-]progress/.source;
+@@ -293,12 +293,4 @@
+-// 只识别约定的可执行文件名，路径本身可以带引号或空格。
+-// 各种引用方式都读到文件名末尾，避免右引号被当作第一个参数。
+-function executable(binary: string): string {
+-  const bare = String.raw`(?:[\w./\\:+@-]+[/\\])?${binary}(?![\w./\\-])`;
+-  return String.raw`(?<![\w./\\-])(?:"(?:[^"\r\n\u2028\u2029]*[/\\])?${binary}"|'(?:[^'\r\n\u2028\u2029]*[/\\])?${binary}'|${bare})`;
+-}
+-
+-const nodeBinary = executable(/node(?:\.exe)?/.source);
+-const packageTool = executable(/(?:npm|pnpm|yarn|bun)(?:\.cmd|\.exe)?/.source);
+-const runner = executable(/(?:vitest|jest|mocha|pytest)(?:\.cmd|\.exe|\.m?js)?/.source);
+-const testTool = String.raw`(?:${packageTool}(?: run)? test(?::[\w.-]+)?\b|${runner})`;
+-const testCommand = String.raw`(?:${nodeBinary} --test\b|${testTool})`;
++// -t "handles exit code 1" 是筛选的测试名，不能充当成功或失败结果。
++// 只在已知命令中逐个读取参数。前置选项用等号、空格、引号以及多次
++// 筛选时都保留边界。遇到其他语句或未闭合的引号就停止，不执行命令。
++const testCommand = /(?<![\w./-])(?:(?:npm|pnpm|yarn|bun)(?: run)? test(?::[\w.-]+)?|node --test|(?:[\w./-]+\/)?(?:vitest|jest|mocha|pytest))\b/.source;
+@@ -307 +299 @@
+-const commandStart = String.raw`${nodeBinary}(?=[ \t]+["']?-)|${testTool}`;
++const commandStart = String.raw`(?<![\w./-])(?:[\w./-]+\/)?node(?:\.exe)?(?=[ \t]+-)|${testCommand}`;
+@@ -309,3 +301 @@
+-const option = /(?:-[tkg]|--testNamePattern|--test-(?:name|skip)-pattern|--grep)/.source;
+-const selector = new RegExp(String.raw`[ \t]+(?:${option}|"${option}"|'${option}')(?:=|[ \t]+|(?=["']|$))`, "iy");
+-const quotedSelector = new RegExp(String.raw`[ \t]+(?=["']${option}=)`, "iy");
++const selector = /[ \t]+(?:-[tkg]|--testNamePattern|--test-(?:name|skip)-pattern|--grep)(?:=|[ \t]+|(?=["']|$))/iy;
+@@ -313 +302,0 @@
+-const wholeOption = new RegExp(quotedWord, "uy");
+@@ -325,2 +313,0 @@
+-// -t "handles exit code 1" 是筛选名，不能充当结果。只在已知命令中
+-// 逐个读取参数，遇到其他语句或未闭合的引号就停止，不执行命令。
+@@ -328 +315 @@
+-  const simple = inCode ? codeSelectorValue : selectorValue;
++  const name = inCode ? codeSelectorValue : selectorValue;
+@@ -334,4 +321,2 @@
+-      // "--test-name-pattern=a b" 与 --test-name-pattern="a b" 各为一个筛选项。
+-      quotedSelector.lastIndex = selector.lastIndex = from;
+-      const whole = quotedSelector.test(value);
+-      if (whole || selector.test(value)) {
++      selector.lastIndex = from;
++      if (selector.test(value)) {
+@@ -339,2 +324 @@
+-        const name = whole ? wholeOption : simple;
+-        name.lastIndex = whole ? quotedSelector.lastIndex : selector.lastIndex;
++        name.lastIndex = selector.lastIndex;
+@@ -456,4 +440,2 @@
+-const reviewAux = /(?:(?:was|is|were|are|has|have|had|been|since|just|already|successfully|subsequently|now) )*/.source;
+-const completedReview = new RegExp(String.raw`(${noReview})?${reviewSubject}["']? *(?:[:=] *["']?)?${reviewAux}${assignment}(?:, *| and )(?:and )?(?:then )?${reviewAux}(completed?|finished|approved|passed)\b(?=$|[^\s\w]|\s+(?:and|with|for|on|by|after|before|without|successfully)\b)`, "gi");
+-const cnProgress = String.raw`(?:${reviewName}["']? *(?:[:=] *["']?)?(?:已经|已)? *${dispatch}|(?<=^|[已,。;:\n])${dispatch} *(?:独立 *)?${reviewName})`;
+-const cnCompletedReview = new RegExp(String.raw`${cnProgress}(?:了)? *(?:, *(?:并且?|且)?|并且?|且) *(?:随后|然后|现在|现)? *(?:已经|已)? *(完成|通过)(?:了)?(?=$|[^\p{L}\p{N}]|并|且|但|后)`, "gu");
++const completedReview = new RegExp(String.raw`(${noReview})?${reviewSubject}["']? *(?:[:=] *["']?)?(?:(?:was|is|were|are|has|have|had|been) )*${assignment}(?:, *| and )(?:and )?(?:then )?(?:was )?(completed|finished|approved|passed)\b(?=$|[^\s\w]|\s+(?:and|with|for|on|by|after|before|without|successfully)\b)`, "gi");
++const cnCompletedReview = new RegExp(String.raw`${reviewName}["']? *(?:[:=] *["']?)?(?:已经|已)? *${dispatch}(?:了)? *(?:, *|并且?|且)(?:随后|然后)? *(?:已经|已)? *(完成|通过)(?:了)?(?=$|[^\p{L}\p{N}]|并|且|但|后)`, "gu");
+@@ -463,2 +445 @@
+-  return text.replace(/\bno (?:independent )?(?:re-?)?reviews? (?:(?:was|were|have|has|had|been|ever) )*skipped(?=$|[.,!?;:\n])/gi, ",")
+-    .replace(cnCompletedReview, "评审$1")
++  return text.replace(cnCompletedReview, "评审$1")
+@@ -468,11 +448,0 @@
+-// 字段和普通陈述从同一处读取状态。完成时、被动语态和缩写不改变
+-// 本次评审是否缺失，也不能抹去 not 或 never 所否定的动作。
+-const prefixVerbs = /^(?:(?:has|have|had|is|was|are|were|do|does|did|be|been|being|become|became|already|just|still|since|ever|actually|currently|now|deemed|marked(?:[ _-]as)?)[ _-])+/i;
+-const contracted = /^(?:(?:has|have|had|is|was|are|were|do|does|did|could|ca|wo)n['’]t|cannot)(?=[ _-])/i;
+-
+-function reviewPredicate(value: string): string {
+-  const state = value.replace(prefixVerbs, "").replace(contracted, "not");
+-  const negative = /^(?:not|never)[ _-]/i.exec(state);
+-  return negative ? "not " + state.slice(negative[0].length).replace(prefixVerbs, "") : state;
+-}
+-
+@@ -495 +465 @@
+-  const cnState = new RegExp(String.raw`^(?:已经|仍然|目前|现在|刚刚|[已仍为是尚均暂还并被:\s])*(?:${cnUnresolved})${boundary}`);
++  const cnState = new RegExp(String.raw`^[已仍为是尚均暂还并:\s]*(?:${cnUnresolved})${boundary}`);
+@@ -497,4 +467 @@
+-  const enMissing = /\b(?:no|missing|without|needs?|requires?) (?:(?:an?|the) )?(?:(?:new|fresh|independent) )*(?:re-?)?review(?: evidence| result)?(?=$|[:/]| -| (?:because|since|due to|after|for)\b)/i;
+-  // “0 项跳过 评审状态=通过”的数量说明属于上一项。先消去已识别的
+-  // 计数，再把其余明确的“跳过评审”当作缺失，非零项仍由数量检查拒绝。
+-  const skipFirst = new RegExp(String.raw`(?<![无不免未没])(?<!没有)跳过(?:重新|再次|补充|独立|新的| )*${review}${boundary}|(?<!not )(?<!n['’]t )\bskipped (?:(?:an?|the) )?(?:(?:new|fresh|independent) )*(?:re-?)?review(?=$|[:/]| -| (?:because|since|due to|after|for)\b)`, "i");
++  const enMissing = /\b(?:no|missing|without|needs?|requires?) (?:an? )?(?:(?:new|fresh|independent) )*(?:re-?)?review(?: evidence| result)?(?=$|[:/]| -| (?:because|since|due to|after|for)\b)/i;
+@@ -509 +476 @@
+-  const enSubject = new RegExp(String.raw`${reviewSubject}:? `, "gi");
++  const enSubject = new RegExp(String.raw`${reviewSubject}(?: is| was| has| had)?(?: still)?:? `, "gi");
+@@ -523 +490 @@
+-  const enLaunch = new RegExp(String.raw`^${assignment}(?! changes?\b)(?:${boundaryAfter}|(?= (?:to|or)\b))`, "iu");
++  const enLaunch = new RegExp(String.raw`^(?:(?:was|is|were|are|has|had|have|never|not|just|yet|already|been)[ _-])*${assignment}(?! changes?\b)(?:${boundaryAfter}|(?= (?:to|or)\b))`, "iu");
+@@ -550,5 +517,2 @@
+-    if (unresolved(reviewPredicate(text))) return true;
+-    if (isReview) {
+-      if (cnMissing.test(text) || enMissing.test(text) || noAction.test(text) || launchFirst.test(text)) return true;
+-      if (skipFirst.test(text) && skipFirst.test(normalizeCounts(text).replace(counts, ", "))) return true;
+-    }
++    if (unresolved(text) || (isReview && (cnMissing.test(text) || enMissing.test(text) || noAction.test(text) ||
++        launchFirst.test(text)))) return true;
+@@ -557 +521 @@
+-        const state = reviewPredicate(text.slice(match.index + match[0].length));
++        const state = text.slice(match.index + match[0].length);
+--- a/test/unit/close-evidence.test.ts
++++ b/test/unit/close-evidence.test.ts
+@@ -261,20 +260,0 @@
+-    "Checked patch. \"/usr/bin/node\" --test --test-name-pattern=\"passed\"",
+-    "Checked patch. '/usr/bin/node' --test --test-name-pattern='passed'",
+-    "Checked patch. \"/opt/node 24/bin/node\" --test --test-name-pattern=\"passed\"",
+-    "Checked patch. \"node\" --test --test-name-pattern=\"passed\"",
+-    "Checked patch. \"/usr/bin/node\" --test-name-pattern=\"passed\" --test",
+-    "Checked patch. \"/usr/bin/npm\" test -- -t \"passed\"",
+-    "Checked patch. \"/opt/node 24/bin/vitest\" run -t \"passed\"",
+-    "Checked patch. \"./node_modules/.bin/jest\" --testNamePattern=\"passed\"",
+-    "Checked patch. \"C:\\Program Files\\nodejs\\node.exe\" --test --test-name-pattern=\"passed\"",
+-    "Checked patch. './node_modules/.bin/mocha' --grep \"passed\"",
+-    "Checked patch. \"/usr/bin/pytest\" -k \"passed\"",
+-    "Checked patch. node \"--test-name-pattern=passed\" --test",
+-    "Checked patch. node --test \"--test-name-pattern\" \"passed\"",
+-    "Checked patch. npm test -- \"-t\" \"passed\"",
+-    "Checked patch. npm test -- '--testNamePattern=passed'",
+-    "Checked patch. \"/usr/bin/node\" --test --test-name-pattern=\"passed\" exit code 1 OK",
+-    "Checked patch. `\"/usr/bin/node\" --test --test-name-pattern=\"foo\"`：失败，构建通过",
+-    "Checked patch. \"/usr/bin/node\" --test --test-name-pattern=\"foo\" passed. 1 test failed",
+-    "Checked patch. \"/usr/bin/node\" --test --test-name-pattern=\"passed  OK",
+-    "Checked patch. node \"--test-name-pattern=unclosed passed",
+@@ -608,53 +587,0 @@
+-    "Review has been scheduled and completed. Checked patch passed.",
+-    "Re-review has been approved. Tests passed.",
+-    "No review was skipped. Patch passed.",
+-    "Review has been completed. Build passed.",
+-    "Review: skipped tasks inspected. Build passed.",
+-    "Initial review started and completed. Build passed. Re-review has been approved.",
+-    "Checked patch passed. Re-review has not been skipped.",
+-    "Checked patch passed. No reviews have been skipped.",
+-    "Checked patch passed. Review was not skipped.",
+-    "Reviewed patch. Review of skipped jobs passed.",
+-    "Checked patch passed. Review: missing source handling verified.",
+-    "核对补丁通过。未跳过独立复审。",
+-    "复核已被跳过的任务列表，测试通过。",
+-    "核对跳过复审时的提示通过。",
+-    "检查未跳过复审的实现通过。",
+-    "Checked patch. \"/usr/bin/node\" --test --test-name-pattern=\"handles exit code 1\" passed",
+-    "Checked patch. \"/usr/bin/node\" --test --test-name-pattern=\"handles return code 1\" passed",
+-    "Checked patch. \"/usr/bin/npm\" test -- -t \"handles return code 1\" passed",
+-    "Checked patch. \"/opt/node 24/bin/vitest\" run -t \"handles return code 1\" passed",
+-    "Checked patch. '/usr/bin/node' --test --test-name-pattern='处理退出状态码 1' 通过",
+-    "Checked patch. \"/opt/node 24/bin/node\" --test --test-name-pattern=\"handles exit code 1\" passed",
+-    "Checked patch. \"C:\\Program Files\\nodejs\\node.exe\" --test --test-name-pattern=\"exit code 1\" OK",
+-    "Checked patch. `\"/usr/bin/node\" --test --test-name-pattern=\"exit code 1\"`：通过",
+-    "Checked patch. node \"--test-name-pattern=handles return code 1\" --test passed",
+-    "Checked patch. npm test -- '-t' 'exit code 1' passed",
+-    "Checked patch. node --test \"--test-skip-pattern\" \"exit code 1\" passed",
+-    "Checked patch. '/usr/bin/pytest' -k 'case with exit code 1' passed",
+-    "Review was not skipped. Patch passed.",
+-    "Review was requested and has been completed. Patch passed.",
+-    "Review has been requested and has since been completed. Patch passed.",
+-    "Review has been requested and subsequently approved. Patch passed.",
+-    "Review was requested and is now complete. Patch passed.",
+-    "Review has been requested and approved. Patch passed.",
+-    "Review has been started and was completed. Patch passed.",
+-    "Review was requested and has now passed. Patch passed.",
+-    "复审已发起并已完成，核对补丁通过。",
+-    "复审已经发起，现已完成。补丁核对通过。",
+-    "复审已经发起，并且已经完成。补丁核对通过。",
+-    "已派发独立复审并已完成，核对补丁通过。",
+-    "Checked patch passed. 0 项跳过 评审状态=PASSED",
+-    "Checked patch passed. 0项跳过 评审状态=approved",
+-    "Checked patch passed. 0 项跳过 评审状态=OK",
+-    "Checked patch passed. 0 项跳过 评审状态=通过",
+-    "Checked patch passed. 0 tests skipped Review: passed",
+-    "Checked patch passed. 0 skipped review: passed",
+-    "Checked patch passed. 0 skipped Review result: passed",
+-    "Checked patch passed. 0 skipped Approval status: passed",
+-    "Checked patch passed. 0 项已跳过 评审结果：通过",
+-    "Checked patch passed. 0 跳过 独立评审：通过",
+-    "Checked patch passed. 0跳过 评审结果：通过",
+-    "Checked patch passed. 0% skipped review: passed",
+-    "Checked patch passed. 0/2 skipped review: passed",
+-    "Checked patch passed. 0/4 项跳过 评审：通过",
+@@ -1095,20 +1021,0 @@
+-    "\"/usr/bin/node\" --test --test-name-pattern=\"passed\"",
+-    "'/usr/bin/node' --test --test-name-pattern='passed'",
+-    "\"/opt/node 24/bin/node\" --test --test-name-pattern=\"passed\"",
+-    "\"node\" --test --test-name-pattern=\"passed\"",
+-    "\"/usr/bin/node\" --test-name-pattern=\"passed\" --test",
+-    "\"/usr/bin/npm\" test -- -t \"passed\"",
+-    "\"/opt/node 24/bin/vitest\" run -t \"passed\"",
+-    "\"./node_modules/.bin/jest\" --testNamePattern=\"passed\"",
+-    "\"C:\\Program Files\\nodejs\\node.exe\" --test --test-name-pattern=\"passed\"",
+-    "'./node_modules/.bin/mocha' --grep \"passed\"",
+-    "\"/usr/bin/pytest\" -k \"passed\"",
+-    "node \"--test-name-pattern=passed\" --test",
+-    "node --test \"--test-name-pattern\" \"passed\"",
+-    "npm test -- \"-t\" \"passed\"",
+-    "npm test -- '--testNamePattern=passed'",
+-    "\"/usr/bin/node\" --test --test-name-pattern=\"passed\" exit code 1 OK",
+-    "`\"/usr/bin/node\" --test --test-name-pattern=\"foo\"`：失败，构建通过",
+-    "\"/usr/bin/node\" --test --test-name-pattern=\"foo\" passed. 1 test failed",
+-    "\"/usr/bin/node\" --test --test-name-pattern=\"passed  OK",
+-    "node \"--test-name-pattern=unclosed passed",
+@@ -1427,12 +1333,0 @@
+-    "\"/usr/bin/node\" --test --test-name-pattern=\"handles exit code 1\" passed",
+-    "\"/usr/bin/node\" --test --test-name-pattern=\"handles return code 1\" passed",
+-    "\"/usr/bin/npm\" test -- -t \"handles return code 1\" passed",
+-    "\"/opt/node 24/bin/vitest\" run -t \"handles return code 1\" passed",
+-    "'/usr/bin/node' --test --test-name-pattern='处理退出状态码 1' 通过",
+-    "\"/opt/node 24/bin/node\" --test --test-name-pattern=\"handles exit code 1\" passed",
+-    "\"C:\\Program Files\\nodejs\\node.exe\" --test --test-name-pattern=\"exit code 1\" OK",
+-    "`\"/usr/bin/node\" --test --test-name-pattern=\"exit code 1\"`：通过",
+-    "node \"--test-name-pattern=handles return code 1\" --test passed",
+-    "npm test -- '-t' 'exit code 1' passed",
+-    "node --test \"--test-skip-pattern\" \"exit code 1\" passed",
+-    "'/usr/bin/pytest' -k 'case with exit code 1' passed",
+@@ -1834,91 +1728,0 @@
+-    "Initial review started and completed. Build passed. Re-review has been skipped.",
+-    "Initial review started and completed. Build passed. Re-review was skipped.",
+-    "Re-review has been skipped. Patch checks passed.",
+-    "Patch passed. Re-review was skipped.",
+-    "Patch passed. Review had been skipped.",
+-    "Patch passed. Review has been missing.",
+-    "Patch passed. Review has been overdue.",
+-    "Patch passed. Review has already been rejected.",
+-    "Patch passed. Review is still missing.",
+-    "Patch passed. Review was not executed.",
+-    "Patch passed. Review had not been performed.",
+-    "Patch passed. Review has still not been performed.",
+-    "Patch passed. Review was never actually completed.",
+-    "Patch passed. Review has not been completed.",
+-    "Patch passed. Review has been cancelled.",
+-    "Patch passed. No review was conducted.",
+-    "Patch passed. Review has been deferred.",
+-    "Patch passed. Review has been deemed invalid.",
+-    "Patch passed. Review has become stale.",
+-    "Patch passed. Review has already expired.",
+-    "Patch passed. Review evidence has been invalidated.",
+-    "Review was skipped. Checked patch passed.",
+-    "Review was skipped because the patch was small. Tests passed.",
+-    "Review has been skipped because the patch was small. Tests passed.",
+-    "Re-review has been skipped. Tests passed.",
+-    "Patch passed. Review was partially completed.",
+-    "Checked patch passed. Reviewer has been unavailable.",
+-    "Approval has been revoked. Patch passed.",
+-    "Review is no longer valid. Patch passed.",
+-    "Review has expired. Patch passed.",
+-    "Review has not passed. Patch passed.",
+-    "Review has not yet passed. Patch passed.",
+-    "Review has not been approved. Patch passed.",
+-    "Review has still been pending. Patch passed.",
+-    "review status=has been skipped. Patch passed.",
+-    "review_status=has_been_skipped. Patch passed.",
+-    "reviewStatus=has-not-been-performed. Patch passed.",
+-    "独立复审已被跳过。构建通过。",
+-    "复审已被取消。构建通过。",
+-    "复审已经跳过。构建通过。",
+-    "初审已发起并完成，补丁通过。复审已被跳过。",
+-    "已跳过独立复审。构建通过。",
+-    "复审已跳过。构建通过。",
+-    "复审已发起并通过，复审未开展。",
+-    "Review has not been conducted yet. Build passed.",
+-    "Re-review has been skipped.",
+-    "Re-review was skipped.",
+-    "Re-review was never performed.",
+-    "Independent review had been skipped.",
+-    "The previous review was approved. The new review has since expired.",
+-    "Review has still not been done.",
+-    "Review hasn’t been completed.",
+-    "Review wasn't performed.",
+-    "Approval had been revoked.",
+-    "Reviewer is currently unavailable.",
+-    "Review was not carried out.",
+-    "Re-review has been marked as stale.",
+-    "Review has been invalidated.",
+-    "Self-review has been skipped.",
+-    "Review has been partially completed.",
+-    "Review: has already been skipped.",
+-    "{\"review_result\":\"has_been_skipped\"}",
+-    "复审已被跳过。",
+-    "复审已经失效。",
+-    "复审仍然缺失。",
+-    "已经跳过独立复审。",
+-    "独立复审已被跳过。",
+-    "We skipped the independent review.",
+-    "I skipped re-review.",
+-    "Skipped independent review.",
+-    "Review was requested and was not completed. Patch passed.",
+-    "Review was requested and is still pending. Patch passed.",
+-    "Review has been requested and is being performed. Patch passed.",
+-    "Review was requested and the build was completed. Patch passed.",
+-    "Checked patch passed. 1 项跳过 评审状态=PASSED",
+-    "Checked patch passed. 1项跳过 评审状态=approved",
+-    "Checked patch passed. 1 项跳过 评审状态=OK",
+-    "Checked patch passed. 1 项跳过 评审状态=通过",
+-    "Checked patch passed. 1 tests skipped Review: passed",
+-    "Checked patch passed. 1 skipped review: passed",
+-    "Checked patch passed. 1 skipped Review result: passed",
+-    "Checked patch passed. 1 skipped Approval status: passed",
+-    "Checked patch passed. 1 项已跳过 评审结果：通过",
+-    "Checked patch passed. 1 跳过 独立评审：通过",
+-    "Checked patch passed. 1跳过 评审结果：通过",
+-    "Checked patch passed. 1% skipped review: passed",
+-    "Checked patch passed. 1/2 skipped review: passed",
+-    "Checked patch passed. 1/4 项跳过 评审：通过",
+-    "未能派发独立复审并完成，构建通过。",
+-    "未曾派发独立复审并完成，构建通过。",
+-    "审核从未派发，构建通过。",
+--- a/test/unit/omp-close.test.mjs
++++ b/test/unit/omp-close.test.mjs
+@@ -445,20 +444,0 @@
+-  '"/usr/bin/node" --test --test-name-pattern="passed"',
+-  '\'/usr/bin/node\' --test --test-name-pattern=\'passed\'',
+-  '"/opt/node 24/bin/node" --test --test-name-pattern="passed"',
+-  '"node" --test --test-name-pattern="passed"',
+-  '"/usr/bin/node" --test-name-pattern="passed" --test',
+-  '"/usr/bin/npm" test -- -t "passed"',
+-  '"/opt/node 24/bin/vitest" run -t "passed"',
+-  '"./node_modules/.bin/jest" --testNamePattern="passed"',
+-  '"C:\\Program Files\\nodejs\\node.exe" --test --test-name-pattern="passed"',
+-  '\'./node_modules/.bin/mocha\' --grep "passed"',
+-  '"/usr/bin/pytest" -k "passed"',
+-  'node "--test-name-pattern=passed" --test',
+-  'node --test "--test-name-pattern" "passed"',
+-  'npm test -- "-t" "passed"',
+-  'npm test -- \'--testNamePattern=passed\'',
+-  '"/usr/bin/node" --test --test-name-pattern="passed" exit code 1 OK',
+-  '`"/usr/bin/node" --test --test-name-pattern="foo"`：失败，构建通过',
+-  '"/usr/bin/node" --test --test-name-pattern="foo" passed. 1 test failed',
+-  '"/usr/bin/node" --test --test-name-pattern="passed  OK',
+-  'node "--test-name-pattern=unclosed passed',
+@@ -766,12 +745,0 @@
+-  '"/usr/bin/node" --test --test-name-pattern="handles exit code 1" passed',
+-  '"/usr/bin/node" --test --test-name-pattern="handles return code 1" passed',
+-  '"/usr/bin/npm" test -- -t "handles return code 1" passed',
+-  '"/opt/node 24/bin/vitest" run -t "handles return code 1" passed',
+-  '\'/usr/bin/node\' --test --test-name-pattern=\'处理退出状态码 1\' 通过',
+-  '"/opt/node 24/bin/node" --test --test-name-pattern="handles exit code 1" passed',
+-  '"C:\\Program Files\\nodejs\\node.exe" --test --test-name-pattern="exit code 1" OK',
+-  '`"/usr/bin/node" --test --test-name-pattern="exit code 1"`：通过',
+-  'node "--test-name-pattern=handles return code 1" --test passed',
+-  'npm test -- \'-t\' \'exit code 1\' passed',
+-  'node --test "--test-skip-pattern" "exit code 1" passed',
+-  '\'/usr/bin/pytest\' -k \'case with exit code 1\' passed',
+--- a/test/unit/omp-review.test.mjs
++++ b/test/unit/omp-review.test.mjs
+@@ -184,20 +183,0 @@
+-    'Checked patch. "/usr/bin/node" --test --test-name-pattern="passed"',
+-    'Checked patch. \'/usr/bin/node\' --test --test-name-pattern=\'passed\'',
+-    'Checked patch. "/opt/node 24/bin/node" --test --test-name-pattern="passed"',
+-    'Checked patch. "node" --test --test-name-pattern="passed"',
+-    'Checked patch. "/usr/bin/node" --test-name-pattern="passed" --test',
+-    'Checked patch. "/usr/bin/npm" test -- -t "passed"',
+-    'Checked patch. "/opt/node 24/bin/vitest" run -t "passed"',
+-    'Checked patch. "./node_modules/.bin/jest" --testNamePattern="passed"',
+-    'Checked patch. "C:\\Program Files\\nodejs\\node.exe" --test --test-name-pattern="passed"',
+-    'Checked patch. \'./node_modules/.bin/mocha\' --grep "passed"',
+-    'Checked patch. "/usr/bin/pytest" -k "passed"',
+-    'Checked patch. node "--test-name-pattern=passed" --test',
+-    'Checked patch. node --test "--test-name-pattern" "passed"',
+-    'Checked patch. npm test -- "-t" "passed"',
+-    'Checked patch. npm test -- \'--testNamePattern=passed\'',
+-    'Checked patch. "/usr/bin/node" --test --test-name-pattern="passed" exit code 1 OK',
+-    'Checked patch. `"/usr/bin/node" --test --test-name-pattern="foo"`：失败，构建通过',
+-    'Checked patch. "/usr/bin/node" --test --test-name-pattern="foo" passed. 1 test failed',
+-    'Checked patch. "/usr/bin/node" --test --test-name-pattern="passed  OK',
+-    'Checked patch. node "--test-name-pattern=unclosed passed',
+@@ -504,53 +483,0 @@
+-    'Review has been scheduled and completed. Checked patch passed.',
+-    'Re-review has been approved. Tests passed.',
+-    'No review was skipped. Patch passed.',
+-    'Review has been completed. Build passed.',
+-    'Review: skipped tasks inspected. Build passed.',
+-    'Initial review started and completed. Build passed. Re-review has been approved.',
+-    'Checked patch passed. Re-review has not been skipped.',
+-    'Checked patch passed. No reviews have been skipped.',
+-    'Checked patch passed. Review was not skipped.',
+-    'Reviewed patch. Review of skipped jobs passed.',
+-    'Checked patch passed. Review: missing source handling verified.',
+-    '核对补丁通过。未跳过独立复审。',
+-    '复核已被跳过的任务列表，测试通过。',
+-    '核对跳过复审时的提示通过。',
+-    '检查未跳过复审的实现通过。',
+-    'Checked patch. "/usr/bin/node" --test --test-name-pattern="handles exit code 1" passed',
+-    'Checked patch. "/usr/bin/node" --test --test-name-pattern="handles return code 1" passed',
+-    'Checked patch. "/usr/bin/npm" test -- -t "handles return code 1" passed',
+-    'Checked patch. "/opt/node 24/bin/vitest" run -t "handles return code 1" passed',
+-    'Checked patch. \'/usr/bin/node\' --test --test-name-pattern=\'处理退出状态码 1\' 通过',
+-    'Checked patch. "/opt/node 24/bin/node" --test --test-name-pattern="handles exit code 1" passed',
+-    'Checked patch. "C:\\Program Files\\nodejs\\node.exe" --test --test-name-pattern="exit code 1" OK',
+-    'Checked patch. `"/usr/bin/node" --test --test-name-pattern="exit code 1"`：通过',
+-    'Checked patch. node "--test-name-pattern=handles return code 1" --test passed',
+-    'Checked patch. npm test -- \'-t\' \'exit code 1\' passed',
+-    'Checked patch. node --test "--test-skip-pattern" "exit code 1" passed',
+-    'Checked patch. \'/usr/bin/pytest\' -k \'case with exit code 1\' passed',
+-    'Review was not skipped. Patch passed.',
+-    'Review was requested and has been completed. Patch passed.',
+-    'Review has been requested and has since been completed. Patch passed.',
+-    'Review has been requested and subsequently approved. Patch passed.',
+-    'Review was requested and is now complete. Patch passed.',
+-    'Review has been requested and approved. Patch passed.',
+-    'Review has been started and was completed. Patch passed.',
+-    'Review was requested and has now passed. Patch passed.',
+-    '复审已发起并已完成，核对补丁通过。',
+-    '复审已经发起，现已完成。补丁核对通过。',
+-    '复审已经发起，并且已经完成。补丁核对通过。',
+-    '已派发独立复审并已完成，核对补丁通过。',
+-    'Checked patch passed. 0 项跳过 评审状态=PASSED',
+-    'Checked patch passed. 0项跳过 评审状态=approved',
+-    'Checked patch passed. 0 项跳过 评审状态=OK',
+-    'Checked patch passed. 0 项跳过 评审状态=通过',
+-    'Checked patch passed. 0 tests skipped Review: passed',
+-    'Checked patch passed. 0 skipped review: passed',
+-    'Checked patch passed. 0 skipped Review result: passed',
+-    'Checked patch passed. 0 skipped Approval status: passed',
+-    'Checked patch passed. 0 项已跳过 评审结果：通过',
+-    'Checked patch passed. 0 跳过 独立评审：通过',
+-    'Checked patch passed. 0跳过 评审结果：通过',
+-    'Checked patch passed. 0% skipped review: passed',
+-    'Checked patch passed. 0/2 skipped review: passed',
+-    'Checked patch passed. 0/4 项跳过 评审：通过',
+@@ -934,91 +860,0 @@
+-    'Initial review started and completed. Build passed. Re-review has been skipped.',
+-    'Initial review started and completed. Build passed. Re-review was skipped.',
+-    'Re-review has been skipped. Patch checks passed.',
+-    'Patch passed. Re-review was skipped.',
+-    'Patch passed. Review had been skipped.',
+-    'Patch passed. Review has been missing.',
+-    'Patch passed. Review has been overdue.',
+-    'Patch passed. Review has already been rejected.',
+-    'Patch passed. Review is still missing.',
+-    'Patch passed. Review was not executed.',
+-    'Patch passed. Review had not been performed.',
+-    'Patch passed. Review has still not been performed.',
+-    'Patch passed. Review was never actually completed.',
+-    'Patch passed. Review has not been completed.',
+-    'Patch passed. Review has been cancelled.',
+-    'Patch passed. No review was conducted.',
+-    'Patch passed. Review has been deferred.',
+-    'Patch passed. Review has been deemed invalid.',
+-    'Patch passed. Review has become stale.',
+-    'Patch passed. Review has already expired.',
+-    'Patch passed. Review evidence has been invalidated.',
+-    'Review was skipped. Checked patch passed.',
+-    'Review was skipped because the patch was small. Tests passed.',
+-    'Review has been skipped because the patch was small. Tests passed.',
+-    'Re-review has been skipped. Tests passed.',
+-    'Patch passed. Review was partially completed.',
+-    'Checked patch passed. Reviewer has been unavailable.',
+-    'Approval has been revoked. Patch passed.',
+-    'Review is no longer valid. Patch passed.',
+-    'Review has expired. Patch passed.',
+-    'Review has not passed. Patch passed.',
+-    'Review has not yet passed. Patch passed.',
+-    'Review has not been approved. Patch passed.',
+-    'Review has still been pending. Patch passed.',
+-    'review status=has been skipped. Patch passed.',
+-    'review_status=has_been_skipped. Patch passed.',
+-    'reviewStatus=has-not-been-performed. Patch passed.',
+-    '独立复审已被跳过。构建通过。',
+-    '复审已被取消。构建通过。',
+-    '复审已经跳过。构建通过。',
+-    '初审已发起并完成，补丁通过。复审已被跳过。',
+-    '已跳过独立复审。构建通过。',
+-    '复审已跳过。构建通过。',
+-    '复审已发起并通过，复审未开展。',
+-    'Review has not been conducted yet. Build passed.',
+-    'Re-review has been skipped.',
+-    'Re-review was skipped.',
+-    'Re-review was never performed.',
+-    'Independent review had been skipped.',
+-    'The previous review was approved. The new review has since expired.',
+-    'Review has still not been done.',
+-    'Review hasn’t been completed.',
+-    'Review wasn\'t performed.',
+-    'Approval had been revoked.',
+-    'Reviewer is currently unavailable.',
+-    'Review was not carried out.',
+-    'Re-review has been marked as stale.',
+-    'Review has been invalidated.',
+-    'Self-review has been skipped.',
+-    'Review has been partially completed.',
+-    'Review: has already been skipped.',
+-    '{"review_result":"has_been_skipped"}',
+-    '复审已被跳过。',
+-    '复审已经失效。',
+-    '复审仍然缺失。',
+-    '已经跳过独立复审。',
+-    '独立复审已被跳过。',
+-    'We skipped the independent review.',
+-    'I skipped re-review.',
+-    'Skipped independent review.',
+-    'Review was requested and was not completed. Patch passed.',
+-    'Review was requested and is still pending. Patch passed.',
+-    'Review has been requested and is being performed. Patch passed.',
+-    'Review was requested and the build was completed. Patch passed.',
+-    'Checked patch passed. 1 项跳过 评审状态=PASSED',
+-    'Checked patch passed. 1项跳过 评审状态=approved',
+-    'Checked patch passed. 1 项跳过 评审状态=OK',
+-    'Checked patch passed. 1 项跳过 评审状态=通过',
+-    'Checked patch passed. 1 tests skipped Review: passed',
+-    'Checked patch passed. 1 skipped review: passed',
+-    'Checked patch passed. 1 skipped Review result: passed',
+-    'Checked patch passed. 1 skipped Approval status: passed',
+-    'Checked patch passed. 1 项已跳过 评审结果：通过',
+-    'Checked patch passed. 1 跳过 独立评审：通过',
+-    'Checked patch passed. 1跳过 评审结果：通过',
+-    'Checked patch passed. 1% skipped review: passed',
+-    'Checked patch passed. 1/2 skipped review: passed',
+-    'Checked patch passed. 1/4 项跳过 评审：通过',
+-    '未能派发独立复审并完成，构建通过。',
+-    '未曾派发独立复审并完成，构建通过。',
+-    '审核从未派发，构建通过。',

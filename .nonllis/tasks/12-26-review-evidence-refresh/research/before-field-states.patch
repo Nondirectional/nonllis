@@ -1,0 +1,113 @@
+--- a/extensions/nonllis/close-evidence.ts
++++ b/extensions/nonllis/close-evidence.ts
+@@ -132 +132 @@
+-  return { counts, label, status, amount, unit };
++  return { counts, label, status };
+@@ -134 +134 @@
+-const { counts, label: countLabel, status: countStatus, amount, unit } = countPatterns();
++const { counts, label: countLabel, status: countStatus } = countPatterns();
+@@ -139,19 +139,6 @@
+-// 结论标签用于定位状态，本身不能证明检查过什么。允许报告中常用的
+-// reviewStatus、review_status 等键，普通标题后仍须另核对状态值的边界。
+-const STATUS_FIELD = /(?:\b(?:(?:review|approval|tests?|checks?)[ _-]?)?(?:status|state|verdict|result|outcome|conclusion|decision)\b|\b(?:review|approval)\b|状态|结论|结果|评审|复审|复核|审查|审核|验收)/i;
+-
+-// 相邻字段必须从紧邻的词开始。不能把 “no issues found skipped=0” 的
+-// “issues found skipped” 整段当作下一键，也不能吞掉 “expired approved=yes” 的 expired。
+-const checkType = /(?:(?:unit|integration|regression|e2e|end[- ]to[- ]end)[ -])?(?:test[ -]?cases?|cases?|tests?|checks?)/.source;
+-const resultWord = /pass(?:ed)?|approved|ok|fail(?:ed)?|skip(?:ped)?|not run/.source;
+-const testLabel = `(?:${checkType}) (?:${resultWord})|(?:${resultWord}) (?:${checkType})`;
+-const nextKey = String.raw`(?:${STATUS_FIELD.source}|${CHANGE_COUNT.source}|${testLabel}|[\p{L}_][\p{L}\p{N}_-]*)["']?[ \t]*[:=]`;
+-// 计数也可省略冒号。这里的输入还未做数量归一，因此要保留 OK 和 approved。
+-const nextCount = String.raw`(?:\d|(?:${countStatus}|${resultWord}|${testLabel})[ \t]+\d)`;
+-const nextField = String.raw`(?=[ \t]+(?:${nextKey}|${nextCount}))`;
+-// “status=passed 0 errors” 的零归后一字段。只有数字后面确有结果表头时
+-// 才分隔，不能把 “passed 0” 当成成功，也不能拆开 “skipped 0 files”。
+-const statusThenCount = new RegExp(String.raw`(${STATUS_FIELD.source}["']?[ \t]*[:=][ \t]*["']?[\p{L}_-]+["']?)(?=[ \t]+${amount}${unit} ?(?:${countStatus}|${testLabel}|${resultWord}))`, "giu");
+-// yes/no 和是/否后可接标点、原因或下一字段。单独修饰名词时保留原句。
+-const flagSeparator = /(?:(?![ \t]*[\p{L}\p{N}_])|(?=[ \t]+(?:because|since|due to|reason|but|until)\b|[ \t]*(?:因|原因|理由|但)))/u;
+-const flagEnd = `(?:${flagSeparator.source}|${nextField})`;
++// yes/no 和是/否后可接括号、破折号或表格分栏，也可紧接原因或下一字段。
++// 保留以 no 修饰名词的原句，避免把 “passed: no issues found” 读成否定。
++const flagSeparator = /(?:(?![ \t]*[\p{L}\p{N}_])|(?=[ \t]+(?:because|since|due to|reason|but|until)\b|[ \t]*(?:因|原因|理由|但)|[ \t]+[\p{L}_][\p{L}\p{N}_-]*(?:[ \t]+[\p{L}_][\p{L}\p{N}_-]*)*[ \t]*[:=]))/u;
++// “failed=no 12 passed” 与 “failed=no skipped 0” 都有下一个数值字段。
++// 复用数量表头，避免把前一个 no 当成后面数量的否定词。
++const flagEnd = "(?:" + flagSeparator.source + String.raw`|(?=[ \t]+(?:\d|(?:${countStatus})[ \t]+\d)))`;
+@@ -189 +175,0 @@
+-    .replace(statusThenCount, "$1,")
+@@ -199,0 +186,4 @@
++// 结论标签用于定位状态，本身不能证明检查过什么。允许报告中常用的
++// reviewStatus、review_status 等键，普通标题后仍须另核对状态值的边界。
++const STATUS_FIELD = /(?:\b(?:(?:review|approval|tests?|checks?)[ _-]?)?(?:status|state|verdict|result|outcome|conclusion|decision)\b|\b(?:review|approval)\b|状态|结论|结果|评审|复审|复核|审查|审核|验收)/i;
++
+@@ -238,3 +227,0 @@
+-  // 真假值在这里已被替换成独立结论。显式状态后接其他已知字段、数量或
+-  // 结论时，仍按字段结束处理。保留 “expired token handling passed” 等检查对象。
+-  const anotherResult = /(?= (?:(?:tests?|checks?|review) )?(?:pass(?:ed)?|approved|ok)(?=$|[:/ ]))|(?= (?:测试|评审|检查)?通过)/.source;
+@@ -242 +229 @@
+-  const enState = new RegExp(`^(?:${partial}|${stopped}|${uncertain})(?:${endState}|${nextField}|${anotherResult})`, "iu");
++  const enState = new RegExp(`^(?:${partial}|${stopped}|${uncertain})${endState}`, "i");
+@@ -250,3 +237 @@
+-    if (numbered.test(fieldValue)) return false;
+-    if (/^(?:not run|skipped) /i.test(fieldValue) &&
+-        /^(?:tests?|checks?) (?:not run|skipped) ?[:=] ?\d/i.test(normalizeCounts(fieldValue))) return false;
++    if (/^not run /i.test(fieldValue) && /^(?:tests?|checks?) not run ?[:=] ?\d/i.test(normalizeCounts(fieldValue))) return false;
+--- a/test/unit/close-evidence.test.ts
++++ b/test/unit/close-evidence.test.ts
+@@ -145 +144,0 @@
+-    "Checked patch. review_status=expired approved=yes", "Checked patch. approved=yes review_status=expired",
+@@ -195,5 +193,0 @@
+-    "Checked patch. approved: no issues found skipped=0", "Checked patch. approved: no issues found failed=0",
+-    "Checked patch. Review status=approved tests=passed", "Checked patch. Review: error handling tests passed",
+-    "Checked patch. Review: expired token handling passed approved=yes",
+-    "Checked patch. review_status=PASSED 0 errors", "Checked patch. status=approved 0 changes required",
+-    "Checked patch. status=approved 0 项跳过", "Checked patch. reviewStatus=PASSED 12 tests passed",
+@@ -266,5 +259,0 @@
+-    "npm test status=ERROR passed=true", "npm test passed=true status=ERROR", "npm test status=ERROR, passed=true",
+-    "npm test passed. review_status=expired tests=passed", "npm test passed. status=invalid passed=1",
+-    "npm test passed=no OK 12", "npm test passed=no approved 12", "npm test passed=no passed 12",
+-    "npm test passed. status=ERROR OK 12", "npm test passed. status=unknown 0 errors",
+-    "npm test status=ERROR 0 errors, passed", "npm test status=ERROR 12 tests passed", "npm test status=approved 1 error",
+@@ -324,4 +312,0 @@
+-    "npm test passed: no issues found skipped=0", "npm test passed: no issues found failed=0",
+-    "npm test passed. failed=no approved 12", "npm test passed. skipped=no OK 12",
+-    "npm test status=OK passed=true", "npm test status=approved tests=passed",
+-    "npm test status=approved 0 errors", "npm test reviewStatus=PASSED 0 changes required", "npm test status=PASS 12 tests passed",
+@@ -399,7 +383,0 @@
+-    "review_status=expired approved=yes", "approved=yes review_status=expired",
+-    "review_status=expired tests=passed", "review_status=expired, tests=passed",
+-    "reviewStatus=stale test cases passed: 12", "reviewStatus=missing review status=approved",
+-    "Status: ERROR passed=true", "status=ERROR OK 12", "review_status=expired 0 errors",
+-    "Review status: denied tests passed", "reviewStatus=expired status: approved",
+-    "Approved=no OK 12", "passed=no approved 12",
+-    "status=ERROR 0 errors", "status=\"ERROR\" 12 tests passed", "status=approved 1 error",
+--- a/test/unit/omp-close.test.mjs
++++ b/test/unit/omp-close.test.mjs
+@@ -77,5 +76,0 @@
+-  'npm test status=ERROR passed=true', 'npm test passed=true status=ERROR', 'npm test status=ERROR, passed=true',
+-  'npm test passed. review_status=expired tests=passed', 'npm test passed. status=invalid passed=1',
+-  'npm test passed=no OK 12', 'npm test passed=no approved 12', 'npm test passed=no passed 12',
+-  'npm test passed. status=ERROR OK 12', 'npm test passed. status=unknown 0 errors',
+-  'npm test status=ERROR 0 errors, passed', 'npm test status=ERROR 12 tests passed', 'npm test status=approved 1 error',
+@@ -124,4 +118,0 @@
+-  'npm test passed: no issues found skipped=0', 'npm test passed: no issues found failed=0',
+-  'npm test passed. failed=no approved 12', 'npm test passed. skipped=no OK 12',
+-  'npm test status=OK passed=true', 'npm test status=approved tests=passed',
+-  'npm test status=approved 0 errors', 'npm test reviewStatus=PASSED 0 changes required', 'npm test status=PASS 12 tests passed',
+--- a/test/unit/omp-review.test.mjs
++++ b/test/unit/omp-review.test.mjs
+@@ -52 +51,0 @@
+-    'Checked patch. review_status=expired approved=yes', 'Checked patch. approved=yes review_status=expired',
+@@ -91,5 +89,0 @@
+-    'Checked patch. approved: no issues found skipped=0', 'Checked patch. approved: no issues found failed=0',
+-    'Checked patch. Review status=approved tests=passed', 'Checked patch. Review: error handling tests passed',
+-    'Checked patch. Review: expired token handling passed approved=yes',
+-    'Checked patch. review_status=PASSED 0 errors', 'Checked patch. status=approved 0 changes required',
+-    'Checked patch. status=approved 0 项跳过', 'Checked patch. reviewStatus=PASSED 12 tests passed',
+@@ -149,7 +142,0 @@
+-    'review_status=expired approved=yes', 'approved=yes review_status=expired',
+-    'review_status=expired tests=passed', 'review_status=expired, tests=passed',
+-    'reviewStatus=stale test cases passed: 12', 'reviewStatus=missing review status=approved',
+-    'Status: ERROR passed=true', 'status=ERROR OK 12', 'review_status=expired 0 errors',
+-    'Review status: denied tests passed', 'reviewStatus=expired status: approved',
+-    'Approved=no OK 12', 'passed=no approved 12',
+-    'status=ERROR 0 errors', 'status="ERROR" 12 tests passed', 'status=approved 1 error',

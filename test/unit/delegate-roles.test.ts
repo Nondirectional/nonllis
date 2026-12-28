@@ -126,6 +126,12 @@ it("Pi 与 Codex 从同一文件生成相同角色正文，各自保留交付规
         expect(prompt).toContain("DONE PASS");
         expect(prompt).toContain("DONE FAIL");
         expect(prompt).toContain("无法验证");
+        expect(prompt).toContain("仅评审选中的补丁");
+        expect(prompt).toContain("以本宿主或用户要求的格式为准");
+        expect(prompt).toContain("首行只给一次结论");
+        expect(prompt).toMatch(/宿主、用户或任务.*严格格式.*评审按角色专用格式.*其余/);
+        expect(prompt).not.toContain("评审是否通过另行说明");
+        expect(prompt).toContain("版本或证据变化");
       }
     }
     for (const prompt of [toml, role.systemPrompt]) expect(prompt).toContain("禁止再派发");

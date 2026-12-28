@@ -70,7 +70,7 @@ test('quick, rotating daily, full and focused suites keep fixed blocks and repea
   const jobs = plan(full.blocks, full.config);
   assert.equal(jobs.length, 1165);
   assert.equal(new Set(jobs.map((j) => [j.task, j.group, j.round].join('/'))).size, 1165);
-  assert.ok(jobs.every((j) => j.model === 'group/light-models' && j.effort === 'high'));
+  assert.ok(jobs.every((j) => j.model === 'immvira-ai/qwen4-35b-a3b' && j.effort === 'high'));
   for (const args of [
     ['--full', '--pilot'],
     ['--daily', '--matrix'],
@@ -209,7 +209,7 @@ test('every scenario is independent and exports only safe catalogue metadata and
     const before = getCase(id);
     const jobs = plan([[host, mode, id]], options(['--live']).config);
     assert.deepEqual(new Set(jobs.map((j) => j.group)), new Set(groups));
-    assert.ok(jobs.every((j) => j.caseHash && j.configHash && j.model === 'group/light-models'));
+    assert.ok(jobs.every((j) => j.caseHash && j.configHash && j.model === 'immvira-ai/qwen4-35b-a3b'));
     assert.doesNotMatch(JSON.stringify(jobs), /"(?:prompt|expected|negative|hidden|answer|solution|files)"/);
     if (!reserved) assert.deepEqual(options(['--offline', '--block', id]).blocks, [[host, mode, id]]);
     assert.ok(before.version > 0 && before.prompt && before.answer);

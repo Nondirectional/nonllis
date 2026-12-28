@@ -6,12 +6,18 @@ import { root, pi } from './box.mjs';
 import { catalogue, getCase, hostDependencies } from './cases.mjs';
 import { behaviorVersion } from './behavior.mjs';
 import { applicable, arm } from './groups.mjs';
+import { freeModel } from './meter.mjs';
 
 export const digest = (value) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 // A routing group can return a different backend on each request. Its observations
 // cannot be paired with fixed-model measurements from the previous protocol.
 export const protocol = 7;
-export const liveRoute = Object.freeze({ model: 'group/light-models', effort: 'high' });
+export const liveRoute = Object.freeze({ model: freeModel, effort: 'high' });
+export const retiredModel = 'group/light-models';
+// The old protocol-7 scorer included this file, including the route constant.
+// Freeze its pre-switch digest for reports only. Keep rechecking the actual
+// case, judge, hosts and budgets instead of trusting a row's configHash.
+const retiredScorer = '82c34874cff23718987dc0c184cae5236f5f324ef8cf66a65c3b69e27c9d88e9';
 export const pilot = [
   ['codex', 'execute', 'fix'],
   ['pi', 'execute', 'trace'],
@@ -74,7 +80,7 @@ export function comparisonHash(config, judgeAnswer) {
     closeCollector: 2,
     usageCollector: 2,
     behaviorVersion,
-    scorer,
+    scorer: config.kind === 'live' && config.model === retiredModel ? retiredScorer : scorer,
     protocol,
   }).slice(0, 16);
 }
@@ -93,6 +99,10 @@ function fields(input, allowed) {
 }
 
 export function validateConfig(input) {
+  return checkedConfig(input, liveRoute.model);
+}
+
+function checkedConfig(input, liveModel) {
   const { kind, model, prices, seed, rounds, timeout, limit, endpointHash, effort, parallel = 1 } = fields(input, [
     'kind',
     'model',
@@ -108,7 +118,7 @@ export function validateConfig(input) {
   if (kind !== 'live' && kind !== 'offline') throw Error('Select --offline or --live');
   if (typeof model !== 'string' || !/^[a-z0-9][a-z0-9._:/-]{0,199}$/i.test(model))
     throw Error('Invalid model');
-  if (kind === 'live' && model !== liveRoute.model) throw Error('Invalid benchmark route');
+  if (kind === 'live' && model !== liveModel) throw Error('Invalid benchmark route');
   if (effort !== (kind === 'live' ? liveRoute.effort : 'low')) throw Error('Invalid effort');
   if (typeof endpointHash !== 'string' || !/^[0-9a-f]{64}$/.test(endpointHash))
     throw Error('Invalid endpoint hash');
@@ -131,8 +141,18 @@ export function validateConfig(input) {
 }
 
 export function plan(blocks, options) {
+  return buildPlan(blocks, options, liveRoute.model);
+}
+
+// A historical plan is never accepted by the runner, even as an attempt
+// reconstructed from one of its jobs. Every execution entry revalidates.
+export function reportPlan(blocks, options) {
+  return buildPlan(blocks, options, options.model === retiredModel ? retiredModel : liveRoute.model);
+}
+
+function buildPlan(blocks, options, liveModel) {
   const { hosts, ...input } = options;
-  const safe = validateConfig(input);
+  const safe = checkedConfig(input, liveModel);
   if (hosts !== undefined) {
     safe.hosts = fields(hosts, ['node', 'pi', 'codex']);
     if (!Object.values(safe.hosts).every((v) => typeof v === 'string')) throw Error('Invalid host versions');

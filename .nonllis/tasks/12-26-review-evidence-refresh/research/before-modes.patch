@@ -1,0 +1,77 @@
+--- a/omp/finish.mjs
++++ b/omp/finish.mjs
+@@ -48 +47,0 @@
+-    materials: [...taskFiles, specIndex].map(path => [path, entries.get(path)]),
+@@ -61,3 +60 @@
+-  // 固定资料即使不在补丁中也要核实可执行位。若先前明确提交过某份资料，
+-  // 仅在下一次交接中附带该文件不能更新此前选中的内容。
+-  const selected = new Map([...(latest.materials ?? []), ...records.flatMap(r => r.scope?.selected ?? [])]);
++  const selected = new Map(records.flatMap(r => r.scope?.selected ?? []));
+--- a/omp/reviewer.mjs
++++ b/omp/reviewer.mjs
+@@ -22,12 +21,0 @@
+-// 状态词要按协议读。正文中的 “Partial staging” 只是英文说明。大写状态、
+-// 重复判定及带分隔符的显式状态仍须拒绝，包括带缩进的后续行。
+-function extraStatus(text) {
+-  return text.split(/[\r\n\u2028\u2029]/).some(line => {
+-    const value = line.trim();
+-    return /^(?:DONE|PARTIAL)(?=$|\s|[:：.,，。!?])/.test(value) ||
+-      /^(?:BLOCKED|NEEDS_DECISION|DONE\s+(?:PASS|FAIL))\b/i.test(value) ||
+-      /^(?:DONE|PARTIAL)(?:$| *[:：.,，。!?–—]| +- )/i.test(value) ||
+-      /^partial (?:review|delivery|result)(?: only)?(?:$|[.,:;!])/i.test(value);
+-  });
+-}
+-
+@@ -47 +35 @@
+-  if (conclusionProblem(conclusion) || extraStatus(conclusion)) {
++  if (conclusionProblem(conclusion) || /^\s*(?:DONE(?:\s+(?:PASS|FAIL))?|BLOCKED|PARTIAL|NEEDS_DECISION)\b/im.test(conclusion)) {
+--- a/test/omp/review-close.mjs
++++ b/test/omp/review-close.mjs
+@@ -321 +321 @@
+-    for (const file of hidden) {
++    for (const file of [dir + '/research/notes.md', 'scoped.txt']) {
+--- a/test/unit/omp-review.test.mjs
++++ b/test/unit/omp-review.test.mjs
+@@ -28,19 +27,0 @@
+-  it.each([
+-    'Partial staging and dependency checks passed.', 'partial staging passed.',
+-    'Reviewed patch passed.\nPartial staging verified.', 'Reviewed patch passed.\n  partial commits covered.',
+-    'Partial-staging checks passed.', 'Done reviewing the patch. Dependency checks passed.',
+-    'Done with the review. The partial commit tests passed.',
+-  ])('受管结果保留英文首词与连字符 %j', conclusion => {
+-    const output = 'DONE PASS\n' + conclusion;
+-    expect(verdict({ ...run, final: output }, event({ output })).conclusion).toBe(conclusion);
+-  });
+-
+-  it.each([
+-    'DONE PASS', 'done pass', '  Done Fail', 'Done', 'DONE 第二次结论', 'PARTIAL', 'PARTIAL missing cases',
+-    '  partial: missing cases', 'Partial review only.', 'PARTIAL：缺少覆盖', 'NEEDS_DECISION', 'needs_decision with user',
+-    'BLOCKED missing checks', 'Blocked: unavailable', 'Partial - scope missing',
+-  ])('受管结果拒绝额外状态或明确未完成的评审 %j', marker => {
+-    const output = 'DONE PASS\nReviewed patch passed.\n' + marker;
+-    expect(() => verdict({ ...run, final: output }, event({ output }))).toThrow();
+-  });
+-
+--- a/extensions/nonllis/close-evidence.ts
++++ b/extensions/nonllis/close-evidence.ts
+@@ -250,4 +249,0 @@
+-    // “Failed tests: 0” 与 “Tests failed: 0” 表达相同的字段。只交换
+-    // 紧接显式数量的词，避免修改 “0 failed tests passed: 5” 的边界。
+-    .replace(/(?<![\w./-])(pass(?:ed)?|fail(?:ed)?|skip(?:ped)?|not run) (tests?|checks?)(?= ?[:=] ?\d)/gi, "$2 $1")
+-    .replace(/(通过|失败|已?跳过|未执行|未运行) *(测试|检查|校验)(?= ?[:=] ?\d)/g, "$2$1")
+--- a/test/unit/close-evidence.test.ts
++++ b/test/unit/close-evidence.test.ts
+@@ -150,2 +149,0 @@
+-    "npm test: Passed tests: 0", "npm test: Passed tests: 12, Skipped tests: 1",
+-    "npm test 通过，已通过测试：0", "npm test 通过，失败测试：1",
+@@ -166,2 +163,0 @@
+-    "npm test: Passed tests: 12, Failed tests: 0, Skipped tests: 0",
+-    "npm test 通过，未执行测试：0，跳过检查：0，失败测试：0",
+--- a/test/unit/omp-close.test.mjs
++++ b/test/unit/omp-close.test.mjs
+@@ -27 +27 @@
+-it.each(['npm test: Passed tests: 0', 'npm test: 0/12 tests passed', 'npm test: 12/12 tests passed, 1/12 tests skipped',
++it.each(['npm test: 0/12 tests passed', 'npm test: 12/12 tests passed, 1/12 tests skipped',
+@@ -33 +33 @@
+-it.each(['npm test: Passed tests: 12, Failed tests: 0', 'npm test: 12/12 tests passed, 0/12 tests skipped', 'npm test: 0/12 tests failed 12/12 tests passed'])(
++it.each(['npm test: 12/12 tests passed, 0/12 tests skipped', 'npm test: 0/12 tests failed 12/12 tests passed'])(

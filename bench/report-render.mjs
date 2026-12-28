@@ -351,7 +351,7 @@ export function renderSeven(data) {
     '',
     'A = 00，B = core，C = 10，D = review，E = 11，F = 01。Pi 限制 review 工具的可派角色。Codex 仍暴露原生代理工具。',
     '严格通过和业务交付以真实 pass、fail、timeout 为分母。流程与格式按已知计，未知和不适用分列。每成功成本含失败与超时。零成功或计量不全时未知。',
-    '后端不透明时仅能比较相同请求路由。echo 是组名回显。响应列只在每条请求都可核实且同名时归为一个模型。mixed 表示多种可见模型，unknown 表示缺证。',
+    '后端不透明时仅能比较相同请求路由。echo 是请求模型或组名的回显。响应列只在每条请求都可核实且同名时归为一个模型。mixed 表示多种可见模型，unknown 表示缺证。',
     '',
   ];
   side(out, '当前', data.current);

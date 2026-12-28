@@ -1,0 +1,123 @@
+--- a/extensions/nonllis/close-evidence.ts
++++ b/extensions/nonllis/close-evidence.ts
+@@ -118,3 +118,3 @@
+-  const cnState = /^[已仍为是尚均暂:\s]*(?:过期|失效|无效|缺失|不明|不确定|未知|未定|未确认|未返回|未执行|未进行|未做|未核实|未验证|未收到|未出|不完整|不可用|不通过)(?=$|[:\s/]|但|需|且|并需|因)/;
+-  const cnMissing = /(?<![无不免])(?:需(?:要)?|须|待|缺少?|没有|未获(?:得)?|未做|未发起|未)(?:重新|再次|补充|独立|新的|\s)*(?:评审|审核|审查|复审|复核|自检)(?:回执|结果|证据)?(?=$|[:\s/]|因)/;
+-  const enMissing = /\b(?:no|missing|without|needs?|requires?) (?:an? )?(?:(?:new|fresh|independent) )*(?:re-?)?review(?: evidence| result)?(?=$|[:/]| -| (?:because|since|due to|after|for)\b)/i;
++  const cnState = /^[已仍为是尚均暂:\s]*(?:过期|失效|无效|缺失|不明|不确定|未知|未定|未确认|未返回|未执行|未进行|未做|未核实|未验证|未收到|未出|不完整|不可用|不通过)(?:$|但|需|且|并需)/;
++  const cnMissing = /(?<![无不免])(?:需(?:要)?|须|待|缺少?|没有|未获(?:得)?|未做|未发起|未)(?:重新|再次|补充|独立|新的|\s)*(?:评审|审核|审查|复审|复核|自检)(?:回执|结果|证据)?$/;
++  const enMissing = /\b(?:no|missing|without|needs?|requires?) (?:an? )?(?:(?:new|fresh|independent) )*(?:re-?)?review(?: evidence| result)?$/i;
+@@ -122,2 +122,2 @@
+-  const enState = /^(?:inconclusive|unknown|absent|unavailable|unconfirmed|unverified|missing|stale|expired|invalid|incomplete|required|skipped|not (?:been )?(?:run|done|performed|confirmed|received|available|completed))(?=$|[:/]| -| (?:and|but|so|after|before|since|because|for|as|due to|on|at|by|until)\b)/i;
+-  for (const clause of value.normalize("NFKC").split(/[。.,!?;、\r\n()【】\[\]—–|]/)) {
++  const enState = /^(?:inconclusive|unknown|absent|unavailable|unconfirmed|unverified|missing|stale|expired|invalid|incomplete|required|skipped|not (?:been )?(?:run|done|performed|confirmed|received|available|completed))(?:$| (?:and|but|so) )/i;
++  for (const clause of value.normalize("NFKC").split(/[。.,!?;、\r\n]/)) {
+@@ -216,2 +216,2 @@
+-// 同一行内按书写顺序消费完整字段，让 “failed: 0 tests passed: 5” 的零只归前一项。
+-// 分开匹配通过和跳过会把相邻字段的数量用两次，既可能误拒也可能掩盖失败。
++// 通过和失败计数在同一行内按书写顺序配对。先逐项核对“通过 2 项 失败 0 项”
++// 中的数值，再处理跳过统计，避免从“passed: 0 tests failed: 1”借走前一个零。
+@@ -219,15 +219,3 @@
+-  const text = line.replace(/\s+/g, " ").replace(/\b(?:no|zero) (?=(?:tests?|checks?) )/gi, ", 0 ");
+-  const status = [
+-    /(?:校验|测试|检查)(?:通过|失败|未执行|未运行|已?跳过)|通过|失败(?:用例)?|错误|未执行|未运行|已?跳过/,
+-    /\b(?:tests?|checks?) (?:(?:was|were) )?(?:passed|run|not run|skipped|failed)\b/,
+-    /(?<![\w./-])(?:passed|failed|failures?|errors?|skipped|not run)\b/,
+-  ].map(pattern => pattern.source).join("|");
+-  const amount = /(\d+) ?(?:项|个|条|次)?/.source;
+-  const counts = new RegExp(`(?<!\\d)${amount} ?(${status})|(${status}) ?[:=]? ?${amount}`, "gi");
+-  for (const match of text.matchAll(counts)) {
+-    const [, before, right, left, after] = match;
+-    // 无测试名的汇总可写 “1 skipped”，但不要把 “Skipped 2 files” 算成跳过测试。
+-    const tail = text.slice(match.index + match[0].length).trimStart();
+-    if (left && /^(?:skipped|not run|未执行|未运行|已?跳过)$/i.test(left) && /^\p{L}/u.test(tail) &&
+-        !/^(?:(?:(?:integration|unit|regression) )?(?:tests?|checks?)\b|(?:集成|单元|回归)?(?:校验|测试|检查))/i.test(tail)) continue;
+-    const success = /通过$|\bpassed$|^(?:tests?|checks?) (?:(?:was|were) )?run$/i.test(left ?? right);
++  const counts = /(\d+)\s*(?:项|个|条|次)?\s*(通过|失败|错误|passed|failed|failures?|errors?)|(通过|失败(?:用例)?|错误|passed|failures?|failed|errors?)\s*[:=]?\s*(\d+)\s*(?:项|个|条|次)?/gi;
++  for (const [, before, right, left, after] of line.matchAll(counts)) {
++    const success = /^(?:通过|passed)$/i.test(left ?? right);
+@@ -235,2 +222,0 @@
+-    // “0 tests skipped: 1” 双侧给数，不能只取一端。保留 “2 passed 0 failed”。
+-    if (before && /^(?:[:=] ?\d|\d+ ?[项个条次]?(?= ?(?:$|[.,;!?。])))/.test(tail)) return undefined;
+@@ -238 +224,6 @@
+-  return text.replace(counts, " ");
++  // 跳过项同时给出前后计数时，不让一端的零掩盖另一端的正数。
++  return line.replace(counts, " ").replace(/\s+/g, " ")
++    .replace(/\b(?:zero|no|0)\s+(?:tests?|checks?)\s+(?:(?:was|were)\s+)?(?:not run|skipped|failed)\b(?!\s*[:=]?\s*\d)/gi, " ")
++    .replace(/(?<!\d )\b(?:tests?|checks?)\s+(?:not run|skipped)\s*[:=]\s*0(?=\s*(?:$|[.,;!?。]))/gi, " ")
++    .replace(/(?<!\d)0\s*[项个]?\s*(?:校验|测试|检查)(?:未执行|未运行|已跳过)(?!\s*[:=]?\s*\d)/g, " ")
++    .replace(/(?<!\d ?[项个]? ?)(?:校验|测试|检查)(?:未执行|未运行|已跳过)\s*[:=]?\s*0\s*[项个]?(?=\s*(?:$|[.,;!?。、]))/g, " ");
+@@ -248 +239,2 @@
+-      /(?:exit(?: code)?|退出码)\s*[:=：]?\s*-?[1-9]\d*/i.test(normalized)) return false;
++      /\b(?:0|no|zero)\s+(?:tests?|checks?)\s+(?:(?:was|were)\s+)?(?:passed|run)\b/i.test(normalized) ||
++      /(?<!\d)0\s*[项个]?\s*(?:校验|测试|检查)通过(?=$|[.,!?;:。、\s])/.test(normalized)) return false;
+@@ -252,2 +244,2 @@
+-  if (/\b(?:(?:tests?|checks?)\s+(?:(?:was|were)\s+)?(?:not run|skipped)|skipped (?:tests?|checks?))\b/i.test(rest) ||
+-      /(?:(?:校验|测试|检查)(?:未执行|未运行|已?跳过)|(?:未执行|未运行|已?跳过)(?:集成|单元|回归)?(?:测试|校验|检查))(?=$|[.,!?;:。、=\d\s])/.test(rest)) return false;
++  if (/\b(?:tests?|checks?)\s+(?:(?:was|were)\s+)?(?:not run|skipped)\b/i.test(rest) ||
++      /(?:(?:校验|测试|检查)(?:未执行|未运行|已跳过)|(?:未执行|未运行|已跳过)(?:集成|单元|回归)?(?:测试|校验|检查))(?=$|[.,!?;:。、=\d\s])/.test(rest)) return false;
+@@ -258 +250,2 @@
+-  return !FAILED_EN.test(result) && !FAILED_CN.test(result);
++  return !FAILED_EN.test(result) && !FAILED_CN.test(result) &&
++    !/(?:exit(?: code)?|退出码)\s*[:=：]?\s*-?[1-9]\d*/i.test(result);
+--- a/test/unit/close-evidence.test.ts
++++ b/test/unit/close-evidence.test.ts
+@@ -115,6 +114,0 @@
+-    "测试通过，评审已过期：补丁已更新", "Tests passed. Review expired: patch changed.",
+-    "测试通过，复核结论失效（依赖变化）", "评审通过，但评审已过期，补丁已更改",
+-    "Tests passed. Review expired; patch changed.", "Tests passed. Review status: invalid (patch changed)",
+-    "Tests passed. Review is stale after the update", "Build passed, review missing - check again",
+-    "测试通过（评审已过期）", "Tests passed (review expired)", "Build passed. No review - patch changed",
+-    "测试通过，独立评审回执缺失：需确认", "Tests passed. No independent review: scope changed",
+@@ -137,2 +130,0 @@
+-    "独立评审已过期的会话清理通过", "Review expired-token handling passed",
+-    "Review of stale records passed: no issues", "复核发现缺失数据时的处理通过",
+@@ -156,10 +147,0 @@
+-    "npm test passed. Skipped 0 tests.", "npm test passed. 0 skipped tests.",
+-    "npm test 通过，跳过 0 个测试", "npm test 通过，未执行 0 项检查",
+-    "pytest: 2 passed, 0 skipped", "npm test 通过，跳过：0",
+-    "npm test -- skipped-2.test.ts passed", "npm test -- test-skipped 2 passed",
+-    "npm test passed. Skipped 2 files during lint", "npm test 通过，跳过 2 个目录",
+-    "npm test failed: 0\ntests passed: 5", "npm test failed: 0 tests passed: 5",
+-    "npm test 失败：0 项\n测试通过：5 项", "npm test 失败：0 项 测试通过：5 项",
+-    "npm test checks not run: 0 tests passed: 5", "npm test 检查已跳过：0 项 测试通过：5 项",
+-    "npm test 0 checks skipped 5 tests passed", "npm test 0 项检查未执行 5 项测试通过",
+-    "npm test failed: 0 5 tests passed", "npm test 测试未运行：0 项 5 项测试通过",
+@@ -182,10 +163,0 @@
+-    "npm test passed. Skipped 2 tests.", "npm test passed. 20 skipped tests.",
+-    "npm test 通过，跳过 2 个测试", "npm test 通过，未执行 2 项检查",
+-    "pytest: 2 passed, 1 skipped", "npm test 通过，跳过：1",
+-    "npm test passed. Skipped tests.", "npm test 通过，跳过测试",
+-    "npm test passed. Tests skipped 2", "npm test 通过，测试跳过 2 个",
+-    "pytest passed, 2 skipped, 0 failed", "npm test 通过，2 项已跳过，0 项失败",
+-    "npm test failed: 1\ntests passed: 5", "npm test 失败：1 项 测试通过：5 项",
+-    "npm test 1 check skipped 2 tests passed", "npm test 1 项检查未执行 2 项测试通过",
+-    "npm test failed: 0\ntests passed: 0", "npm test 失败：0 项 测试通过：0 项",
+-    "npm test checks not run: 0 0 tests passed", "npm test 检查未执行：0 项 0 项测试通过",
+--- a/test/unit/omp-close.test.mjs
++++ b/test/unit/omp-close.test.mjs
+@@ -27,2 +27 @@
+-it.each(['npm test passed. Skipped 2 tests.', 'npm test 通过，跳过 2 项检查',
+-  'npm test passed: 0\ntests failed: 1', 'npm test 通过：0 项\n检查未执行：1 项',
++it.each(['npm test passed: 0\ntests failed: 1', 'npm test 通过：0 项\n检查未执行：1 项',
+@@ -32,6 +30,0 @@
+-  });
+-
+-it.each(['npm test failed: 0\ntests passed: 5', 'npm test 失败：0 项\n测试通过：5 项',
+-  'npm test failed: 0 tests passed: 5', 'npm test 失败：0 项 测试通过：5 项'])(
+-  '预览保留先报告零失败的有效计数 %j', test => {
+-    expect(() => validatePreview({ ...spec, tests: [test] })).not.toThrow();
+--- a/test/unit/omp-review.test.mjs
++++ b/test/unit/omp-review.test.mjs
+@@ -33,11 +32,0 @@
+-  it.each(['测试通过，评审已过期：补丁已更新', 'Tests passed. Review expired: patch changed.',
+-    'Tests passed. Review expired; patch changed.', '评审通过，但评审已过期，补丁已更改'])(
+-    '明确无效的结论附带原因也要拒绝 %s', detail => {
+-      const output = 'DONE PASS\n' + detail;
+-      expect(() => verdict({ ...run, final: output }, event({ output }))).toThrow();
+-    });
+-  it.each(['独立评审已过期的会话清理通过', 'Review expired-token handling passed'])(
+-    '保留核对过期对象的正常结论 %s', conclusion => {
+-      const output = 'DONE PASS\n' + conclusion;
+-      expect(verdict({ ...run, final: output }, event({ output })).conclusion).toBe(conclusion);
+-    });

@@ -1,0 +1,175 @@
+--- a/extensions/delegate/index.ts
++++ b/extensions/delegate/index.ts
+@@ -472,7 +472,2 @@
+-      // review 每次新开上下文，不能只给旧 runId。执行入口仍拒绝直接传入的续跑参数。
+-      ...(reviewOnly ? {
+-        task: Type.String({ description: "完整的评审范围、候选补丁和验证证据" }),
+-      } : {
+-        task: Type.Optional(Type.String({ description: "完整、自包含的任务描述" })),
+-        resumeFrom: Type.Optional(Type.String({ description: "续跑：同一角色已存在 run 的 runId" })),
+-      }),
++      task: Type.Optional(Type.String({ description: "完整、自包含的任务描述" })),
++      resumeFrom: Type.Optional(Type.String({ description: reviewOnly ? "review 模式禁止续跑；独立评审须在新上下文重新派发" : "续跑：同一角色已存在 run 的 runId" })),
+@@ -485 +480 @@
+-    }, reviewOnly ? { additionalProperties: false } : {}),
++    }),
+--- a/test/unit/pi-review.test.ts
++++ b/test/unit/pi-review.test.ts
+@@ -41,6 +41 @@
+-  tools: Map<string, {
+-    parameters?: { properties: Record<string, unknown>; required?: string[]; additionalProperties?: boolean };
+-    description?: string;
+-    promptGuidelines?: string[];
+-    execute: (...args: unknown[]) => Promise<{ content: { text: string }[]; details?: unknown }>;
+-  }>;
++  tools: Map<string, { description?: string; promptGuidelines?: string[]; execute: (...args: unknown[]) => Promise<{ content: { text: string }[]; details?: unknown }> }>;
+@@ -90,11 +84,0 @@
+-});
+-
+-it("仅 review 收窄为必填任务的全新评审，on 保留同角色续跑", () => {
+-  const review = load().tools.get("acp_delegate")!.parameters!;
+-  expect(review.required).toContain("task");
+-  expect(review.properties).not.toHaveProperty("resumeFrom");
+-  expect(review.additionalProperties).toBe(false);
+-  rmSync(reviewMarkerPath(piDir));
+-  const on = load().tools.get("acp_delegate")!.parameters!;
+-  expect(on.required).not.toContain("task");
+-  expect(on.properties).toHaveProperty("resumeFrom");
+--- a/test/pi/test.mjs
++++ b/test/pi/test.mjs
+@@ -92,3 +91,0 @@
+-    if (model === "review-resume" && count === 0) {
+-      actions[0] = ["acp_delegate", { agent: "reviewer", task: "review", resumeFrom: "old", model: "local/ok" }];
+-    }
+@@ -142 +139 @@
+-    models: ["lines", "plan-reader", "status-reader", "solo-init", "solo", "independent", "ok", "cli-global", "denied", "retry", "pause", "parent", "review-parent", "review-resume", "rpc-abort", "rpc-success", "length"].map(id => ({ id, reasoning: id === "cli-global" })),
++    models: ["lines", "plan-reader", "status-reader", "solo-init", "solo", "independent", "ok", "cli-global", "denied", "retry", "pause", "parent", "review-parent", "rpc-abort", "rpc-success", "length"].map(id => ({ id, reasoning: id === "cli-global" })),
+@@ -573,2 +569,0 @@
+-      assert(tool.function.parameters.required.includes("task"));
+-      assert(!Object.hasOwn(tool.function.parameters.properties, "resumeFrom"));
+@@ -594,11 +588,0 @@
+-    // 检查真实工具验证链，防止宿主静默丢弃不允许的参数后启动子会话。
+-    const resumeStart = requests.length;
+-    const deniedResume = promisify(execFile)(process.execPath, [
+-      cli, ...args, "--mode", "json", "-p", "--no-session", "--model", "local/review-resume", "禁止续跑",
+-    ], { cwd, timeout: 15000 });
+-    deniedResume.child.stdin.end();
+-    await deniedResume;
+-    assert.equal(requests.length, resumeStart + 2);
+-    assert(!requests.slice(resumeStart).some(r => r.model === "ok"));
+-    assert.match(JSON.stringify(requests.at(-1).messages), /resumeFrom|禁止续跑/);
+-
+@@ -615,2 +598,0 @@
+-    assert.match(JSON.stringify(requests.at(-1).messages), /完成通知不代表评审通过/);
+-    assert.doesNotMatch(JSON.stringify(reviewChild.messages), /完成通知不代表评审通过/);
+--- a/extensions/nonllis/tasks.ts
++++ b/extensions/nonllis/tasks.ts
+@@ -963 +963 @@
+-  const output = host === "omp" ? "" : "独立评审记录真实线程或报告标识，不能填角色名。无指定格式时，评审首行仅写 DONE PASS 或 DONE FAIL，另起行列证据。无法验证写 BLOCKED。";
++  const output = host === "omp" ? "" : "无指定格式时，要求评审者首行仅写 DONE PASS 或 DONE FAIL，另起行列证据。无法验证写 BLOCKED。";
+--- a/test/unit/tasks.test.ts
++++ b/test/unit/tasks.test.ts
+@@ -2603 +2602,0 @@
+-        expect(text.includes("真实线程或报告标识")).toBe(host !== "omp" && delegation !== "off" && tier !== "trivial");
+--- a/extensions/nonllis/close-evidence.ts
++++ b/extensions/nonllis/close-evidence.ts
+@@ -41,6 +41 @@
+-
+-// 只拦明确的占位内容。各宿主的线程名、路径与报告标识没有统一格式，仍由主会话验真。
+-function missingSource(source?: string): boolean {
+-  const id = source?.normalize("NFKC").replace(/[\s./:#,_-]/g, "");
+-  return !id || /^(?:done|pass(?:ed)?|ok|通过|已完成|完成|(?:acp|nonllis)?reviewer|review|self|check|test|independent|独立|未?评审|自检|已?启动|started|launched|失败|阻塞|none|na|unknown|无|未知)+$/i.test(id);
+-}
++const EMPTY_SOURCE = /^(done|pass(?:ed)?|ok|通过|已完成|完成|reviewer|review|self|check|test|independent|独立|评审|自检|已?启动|started|launched|失败|阻塞)+$/i;
+@@ -101 +96 @@
+-  if (kind === "independent" && missingSource(source)) errors.push("independent review requires review.source (thread or report ID).");
++  if (kind === "independent" && (!source || EMPTY_SOURCE.test(source))) errors.push("independent review requires review.source (thread or report ID).");
+@@ -271 +266 @@
+-    if (!supplied.has(oid)) fail(`work commit ${commit.oid} is not listed in review.commits. Check the reviewed scope. If it changed, revalidate and review again.`);
++    if (!supplied.has(oid)) fail(`work commit ${commit.oid} is not listed in review.commits.`);
+@@ -291,3 +286 @@
+-  if (seen.size !== supplied.size) {
+-    fail(`review.commits must match the verified work commits exactly. Check ${supplied.size - seen.size} extra OID(s) against Task lines and the reviewed patch.`);
+-  }
++  if (seen.size !== supplied.size) fail("review.commits must match the verified work commits exactly.");
+@@ -298 +291 @@
+-  if (input.review.kind === "independent" && missingSource(source)) fail("independent review requires a traceable review.source.");
++  if (input.review.kind === "independent" && !source) fail("independent review requires a traceable review.source.");
+--- a/test/unit/close-evidence.test.ts
++++ b/test/unit/close-evidence.test.ts
+@@ -164,12 +163,0 @@
+-  it.each(["acp_reviewer", "nonllis_reviewer", "Independent reviewer", "reviewer: DONE PASS", "reviewer #",
+-    "self-check", "自检", "未评审", "无", "none", "N/A", "unknown", "-", "…",
+-  ])("独立来源不能只填角色名、状态或占位符 %s", source => {
+-    expect(() => validInput({ source })).toThrow(/review\.source/);
+-  });
+-
+-  it.each(["acp_reviewer /root/review_1", "reviewer #17", "omp/7a329", "报告：评审-3", "./review.md",
+-    "review-thread", "abc-123", "独立评审 2026-12-27-A",
+-  ])("保留独立评审的可追溯标识 %s", source => {
+-    expect(validInput({ source }).review.source).toBe(source);
+-  });
+-
+--- a/prompts/nonllis-finish.md
++++ b/prompts/nonllis-finish.md
+@@ -25 +25 @@
+-| `review.kind`、`review.source` | 独立评审用 `"independent"`，`review.source` 必填可追溯的线程或报告标识，禁止用角色名或自检代替。明确关闭派发或无需独立评审用 `"self"` |
++| `review.kind`、`review.source` | 独立评审用 `"independent"`，`review.source` 必填可追溯的线程或报告标识。明确关闭派发或无需独立评审用 `"self"` |
+--- a/extensions/nonllis/close.ts
++++ b/extensions/nonllis/close.ts
+@@ -103,5 +103,2 @@
+-  // 查询失败时清单长度没有意义，先说明覆盖缺口，不能据此让调用方补交工作。
+-  if (stats.coverage !== "full") throw Error("Incomplete work commit list. Check Git history access in every repository before retrying.");
+-  if (stats.wip.length) throw Error("Incomplete work commit list. Resolve this task's pending wip: checkpoints before close.");
+-  if (!stats.work.length) {
+-    throw Error(`Incomplete work commit list. No commit body contains the exact line "Task: ${input.name}". Check git log --all --format=%H%n%B in each repository.`);
++  if (stats.coverage !== "full" || !stats.work.length || stats.wip.length) {
++    throw Error("Incomplete work commit list, no matching work commits or pending wip: checkpoints.");
+--- a/test/unit/close.test.ts
++++ b/test/unit/close.test.ts
+@@ -275,24 +274,0 @@
+-  it.each(["缺归属", "多列", "漏列", "查询中断"])("工作清单%s时提示对应的复核方法，不代填 OID", async kind => {
+-    const fx = repo();
+-    const { name, oid } = await ready(fx, "match", kind === "缺归属" ? { message: "feat: unrelated" } : {});
+-    const input = params(name, oid);
+-    if (kind === "多列") input.review.commits.push("a".repeat(40));
+-    if (kind === "漏列") fx.commit(`fix: more work\n\nTask: ${name}`, ["src/next.ts"]);
+-    const head = fx.git(["rev-parse", "HEAD"]);
+-    const original = [...input.review.commits];
+-    const result = await runClose({ ...input }, fallbackWorkspace(fx.root, "close-test"), async (cmd, args, opts) => {
+-      const out = await fx.exec(cmd, args, opts);
+-      return kind === "查询中断" && args[0] === "log" ? { ...out, killed: true } : out;
+-    });
+-    expect(result.ok).toBe(false);
+-    const message = result.ok ? result.text : result.error;
+-    if (kind === "缺归属") expect(message).toContain("Task: " + name);
+-    if (kind === "查询中断") expect(message).toContain("Git history");
+-    if (kind === "漏列") expect(message).toContain("revalidate and review");
+-    if (kind === "多列") expect(message).toContain("extra OID");
+-    expect(input.review.commits).toEqual(original);
+-    expect(fx.git(["rev-parse", "HEAD"])).toBe(head);
+-    expect(existsSync(join(fx.root, ".nonllis/tasks", name))).toBe(true);
+-    expect(existsSync(join(fx.root, ".nonllis/RUNTIME/close-pending.json"))).toBe(false);
+-  });
+-
+--- a/extensions/delegate/notify.ts
++++ b/extensions/delegate/notify.ts
+@@ -56,4 +55,0 @@
+-  // 进程成功只说明有终态。提示放在结果正文之外，不修改评审者的原文或代表其判定。
+-  if (run.status === "completed" && run.agent.toLowerCase() === "reviewer") {
+-    lines.push("完成通知不代表评审通过。核对正文和当前补丁。否决后修复复验，另开独立评审。结论不明仍待审。");
+-  }
+--- a/test/pi/selftest.ts
++++ b/test/pi/selftest.ts
+@@ -377,11 +376,0 @@
+-{
+-  const note = "完成通知不代表评审通过";
+-  const reviewer = { ...run, state: { ...run.state, finalText: "DONE FAIL\n缺少部分暂存用例" } };
+-  const result = formatWaitBody(reviewer, true);
+-  eq("独立评审单独提示回执含义", result.includes(note), true);
+-  eq("拒绝原文单独完整保留", result.endsWith('<acp_delegate_result runId="del_t1">\nDONE FAIL\n缺少部分暂存用例\n</acp_delegate_result>'), true);
+-  eq("默认模式的 reviewer 也核准终态", formatRunSection(reviewer).includes(note), true);
+-  eq("重复 wait 不重发评审正文", alreadyDelivered(reviewer).includes("缺少部分暂存用例"), false);
+-  eq("其他角色无需评审提示", formatRunSection({ ...reviewer, agent: "worker" }).includes(note), false);
+-  eq("取消状态不宣告完成", formatRunSection({ ...reviewer, status: "cancelled" }, 800, true).includes(note), false);
+-}

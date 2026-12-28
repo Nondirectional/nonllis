@@ -1,0 +1,137 @@
+--- a/omp/finish.mjs
++++ b/omp/finish.mjs
+@@ -34 +34 @@
+-  if (!stat) return [null, null];
++  if (!stat) return null;
+@@ -36 +36 @@
+-  return [digest(readFileSync(file)), stat.mode & 0o100];
++  return digest(readFileSync(file));
+@@ -45,3 +45,2 @@
+-    documents: digest(JSON.stringify(taskFiles.map(path => entries.get(path)[0]))),
+-    index: entries.get(specIndex)[0],
+-    dir, selected: spec.files.map(({ path }) => [path, entries.get(path)]),
++    documents: digest(JSON.stringify(taskFiles.map(path => entries.get(path)))),
++    index: entries.get(specIndex),
+@@ -51 +50 @@
+-    files: [...readable].filter(path => entries.get(path)[0]).map(path => join(info.root, path)),
++    files: [...readable].filter(path => entries.get(path)).map(path => join(info.root, path)),
+@@ -55,12 +54,3 @@
+-// 每笔回执仅记录当次授权的路径和摘要。后续评审可更新同一路径，不能覆盖
+-// 未再次评审的文件。旧回执仍按当时保存的资料与 Git 快照核验。
+-function reviewedScope(records) {
+-  const latest = records.at(-1).scope;
+-  if (!latest?.selected) return latest;
+-  const selected = new Map(records.flatMap(r => r.scope?.selected ?? []));
+-  return { ...latest, selected };
+-}
+-
+-// 收尾计划会移动任务、改写 task.json 和追加日志。恢复时核对计划原文，
+-// inspectFiles 与 verifyCloseModes 另外约束实际落盘状态和 Git 可执行位。
+-function verifyScope(root, hashes, scope, plan) {
++// 旧会话记录没有独立的资料摘要，保持原有 Git 与宿主身份校验。恢复时按收尾
++// 原始记录核实任务，不能拿归档后的 completed 状态替换实施时的验收资料。
++function verifyScope(root, hashes, scope) {
+@@ -69,12 +59,2 @@
+-  const journal = new Map(plan?.journal.map(w => [w.path, w.before === null ? null : digest(w.before)]));
+-  const changed = () => { throw Error('Reviewed task or specification changed. Revalidate and review again.'); };
+-  if (scope.documents !== original || scope.index !== content(root, specIndex)[0]) changed();
+-  for (const [path, expected] of scope.selected ?? []) {
+-    if (path.startsWith(scope.dir + '/')) {
+-      const file = path.slice(scope.dir.length + 1);
+-      if (expected[0] !== (Object.hasOwn(hashes, file) ? hashes[file] : null)) changed();
+-      if (plan) continue;
+-    }
+-    if (journal.has(path)) {
+-      if (journal.get(path) !== expected[0]) changed();
+-    } else if (!equal(content(root, path), expected)) changed();
++  if (scope.documents !== original || scope.index !== content(root, specIndex)) {
++    throw Error('Reviewed task or specification changed. Revalidate and review again.');
+@@ -155 +135 @@
+-      verifyScope(binding.ws.checkoutRoot, plan.original, item.scope, plan);
++      verifyScope(binding.ws.checkoutRoot, plan.original, item.scope);
+@@ -181 +160,0 @@
+-    const scope = reviewedScope(records);
+@@ -194 +173 @@
+-        verifyScope(root, pending.original, scope, pending);
++        verifyScope(root, pending.original, work.scope);
+@@ -219 +198 @@
+-        verifyScope: hashes => verifyScope(root, hashes, scope, pending),
++        verifyScope: hashes => verifyScope(root, hashes, work.scope),
+@@ -237 +216 @@
+-    verifyScope(root, record.original, scope, record);
++    verifyScope(root, record.original, work.scope);
+@@ -239 +218 @@
+-    draft = { spec, before: saved, stamp: next.stamp, caps: next.capabilities, input, plan, review, scope };
++    draft = { spec, before: saved, stamp: next.stamp, caps: next.capabilities, input, plan, review, scope: work.scope };
+--- a/test/omp/review-close.mjs
++++ b/test/omp/review-close.mjs
+@@ -99,10 +98,0 @@
+-  if (variant === 'refresh') {
+-    mkdirSync(join(root, dir, 'research'));
+-    const journal = '.nonllis/workspace/non/journal-1.md';
+-    write(journal, (existsSync(join(root, journal)) ? readFileSync(join(root, journal), 'utf8') : '') + 'Reviewed note\n');
+-    spec.files.push({ path: journal });
+-    for (const path of [dir + '/research/notes.md', 'scoped.txt', 'revised.txt']) {
+-      write(path, 'first review\n');
+-      spec.files.push({ path });
+-    }
+-  }
+@@ -286,41 +276,12 @@
+-  // 评审过的附件和代码即使只出现在第一笔提交，也不能被第二笔的回执遗漏。
+-  const dir = '.nonllis/tasks/' + name;
+-  const hidden = [path, dir + '/prd.md', dir + '/research/notes.md', 'scoped.txt', 'revised.txt'];
+-  const journal = join(fx.work, '.nonllis/workspace/non/journal-1.md');
+-  const readJournal = () => readFileSync(journal, 'utf8');
+-  const before = readJournal();
+-  const index = join(fx.work, '.nonllis/workspace/non/index.md');
+-  const readIndex = () => existsSync(index) ? readFileSync(index, 'utf8') : null;
+-  const indexBefore = readIndex();
+-  for (const followup of [false, true]) {
+-    if (followup) {
+-      write('revised.txt', 'second review\n');
+-      const spec = { subject: 'fix: revise one file', tests, files: [{ path: 'revised.txt' }] };
+-      assert.match((await run(cell('preview ' + JSON.stringify(spec)))).result, /second review/);
+-      assert.match((await run(judge)).result, /nonllis:commit/);
+-      assert.match((await run(cell('commit'))).result, /Verified work/);
+-    }
+-    const work = fx.git(['rev-parse', 'HEAD']);
+-    fx.git(['update-index', '--assume-unchanged', ...hidden]);
+-    const refused = async file => {
+-      assert.equal(fx.git(['diff', '--', file]), '');
+-      assert.match((await run(close)).result, /Reviewed task or specification changed/, file);
+-      assert(!existsSync(join(fx.work, '.nonllis/RUNTIME/close-pending.json')));
+-      assert(existsSync(join(fx.work, dir, 'task.json')));
+-      assert.equal(readJournal(), before);
+-      assert.equal(readIndex(), indexBefore);
+-      assert.equal(fx.git(['rev-parse', 'HEAD']), work);
+-      assert.equal(fx.git(['diff', '--cached']), staged);
+-    };
+-    for (const file of hidden) {
+-      const saved = readFileSync(join(fx.work, file), 'utf8');
+-      write(file, saved + 'changed after commit');
+-      await refused(file);
+-      write(file, saved);
+-    }
+-    for (const file of [dir + '/research/notes.md', 'scoped.txt']) {
+-      chmodSync(join(fx.work, file), 0o755);
+-      await refused(file);
+-      chmodSync(join(fx.work, file), 0o644);
+-    }
+-    fx.git(['update-index', '--no-assume-unchanged', ...hidden]);
++  const work = fx.git(['rev-parse', 'HEAD']);
++  // 已提交后仍要核对授权资料。即使 Git 忽略了改动，也必须在移动任务前拒绝。
++  const prd = '.nonllis/tasks/' + name + '/prd.md';
++  fx.git(['update-index', '--assume-unchanged', prd]);
++  for (const file of [path, prd]) {
++    const saved = readFileSync(join(fx.work, file), 'utf8');
++    write(file, saved + 'changed after commit');
++    assert.match((await run(close)).result, /Reviewed task or specification changed/);
++    assert(!existsSync(join(fx.work, '.nonllis/RUNTIME/close-pending.json')));
++    assert.equal(fx.git(['rev-parse', 'HEAD']), work);
++    assert.equal(fx.git(['diff', '--cached']), staged);
++    write(file, saved);
+@@ -327,0 +289 @@
++  fx.git(['update-index', '--no-assume-unchanged', path, prd]);
+@@ -332,2 +293,0 @@
+-  assert(readJournal().startsWith(before));
+-  assert.equal(readJournal().split('Verified scoped example').length, 2);

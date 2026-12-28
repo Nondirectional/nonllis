@@ -374,6 +374,17 @@ eq("failed 头", formatRunSection(run).split("\n")[0], "[acp_delegate FAILED ⚠
 }
 run.status = "completed"; run.exitCode = 0; run.injected = true;
 eq("alreadyDelivered", alreadyDelivered(run).includes("不重复正文"), true);
+{
+  const note = "完成通知不代表评审通过";
+  const reviewer = { ...run, state: { ...run.state, finalText: "DONE FAIL\n缺少部分暂存用例" } };
+  const result = formatWaitBody(reviewer, true);
+  eq("独立评审单独提示回执含义", result.includes(note), true);
+  eq("拒绝原文单独完整保留", result.endsWith('<acp_delegate_result runId="del_t1">\nDONE FAIL\n缺少部分暂存用例\n</acp_delegate_result>'), true);
+  eq("默认模式的 reviewer 也核准终态", formatRunSection(reviewer).includes(note), true);
+  eq("重复 wait 不重发评审正文", alreadyDelivered(reviewer).includes("缺少部分暂存用例"), false);
+  eq("其他角色无需评审提示", formatRunSection({ ...reviewer, agent: "worker" }).includes(note), false);
+  eq("取消状态不宣告完成", formatRunSection({ ...reviewer, status: "cancelled" }, 800, true).includes(note), false);
+}
 eq("taskTitle 跳过协议行", taskTitle("Active task: x\n\n真正标题"), "真正标题");
 eq("orderRuns 运行中在前", orderRuns([{ status: "completed", startedAt: 1, finishedAt: 5 } as any, { status: "running", startedAt: 2 } as any]).map(r => r.status), ["running", "completed"]);
 

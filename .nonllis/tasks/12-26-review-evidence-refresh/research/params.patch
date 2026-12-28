@@ -1,0 +1,10 @@
+diff --git a/extensions/nonllis/tools.ts b/extensions/nonllis/tools.ts
+index c03fff2..7587867 100644
+--- a/extensions/nonllis/tools.ts
++++ b/extensions/nonllis/tools.ts
+@@ -75 +75 @@ export const taskParameters = Type.Object({
+-  tests: Type.Optional(Type.Array(Type.String({ description: "Command + verified pass" }))),
++  tests: Type.Optional(Type.Array(Type.String({ description: "Command + verified result, e.g. npm test passed" }))),
+@@ -82 +82 @@ export const taskParameters = Type.Object({
+-    conclusion: Type.String({ description: "Scope + explicit pass" }),
++    conclusion: Type.String({ description: "Reviewed scope + explicit pass on the current changes" }),

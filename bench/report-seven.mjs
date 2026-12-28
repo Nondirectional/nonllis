@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from 'node:util';
 import { applicable, arm, groups, matchesGroup } from './groups.mjs';
 import { getCase, catalogue } from './cases.mjs';
-import { liveRoute, plan, preset } from './plan.mjs';
+import { liveRoute, reportPlan, preset } from './plan.mjs';
 import {
   valid,
   entries,
@@ -58,13 +58,12 @@ function conforming(row) {
     rounds > 2147483647 ||
     !identity(hosts?.node) ||
     !identity(hosts?.[host]) ||
-    model !== liveRoute.model ||
     effort !== liveRoute.effort ||
     !groups.includes(group)
   )
     return false;
   try {
-    const [expected] = plan([[host, mode, task]], {
+    const [expected] = reportPlan([[host, mode, task]], {
       kind,
       model,
       effort,
