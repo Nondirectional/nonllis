@@ -330,3 +330,17 @@
 - 记录　dispatch: worker=0 reviewer=2。首审后补只读规范，将管道回归改为限时子进程，复验复审通过。
 - 记录　限定主检出、常见入口和 npm 脚本。仅 Linux 离线测试。
 - 待办　P4.2 按路径回查历史任务与测试、诊断规范。
+
+
+## Session 73: P4.2 按路径检索历史经验并诊断规范健康度
+<!-- nonllis:session 73 -->
+
+- **Date**: 2026-12-28 · **Task**: 12-26-spec-history-doctor · **Branch**: `main`
+- 摘要　提供 spec doctor 规范诊断和同路径历史，回查归档、提交、日志及测试。
+- 提交　`53fcbaf63c1a641a67f89286ef20dad7fd1ccace` feat(spec): 按路径核对规范、归档历史与回归测试
+- 验证　npm run build、npm run typecheck、npm test 7217 项、git diff --check 通过
+- 验证　Node 22 子集 313 项、npm run test:install、test:pi、test:codex -- install、test:codex、test:omp 通过
+- 复核　independent review (acp_reviewer /root/review42_final): 独立复审核对三宿主只读查询、跨线同名、任务树、过期目标、旧指针、BOM 及规范，全部通过。
+- 记录　dispatch: worker=0 reviewer=5。前三轮修复同名任务、异地根和部分成员目标判断，第四轮通过后补 BOM 和规范，复验复审通过。
+- 记录　本仓 session-line.ts 找到五项历史，含 3836faa、Session 45 和同名回归测试。最近 128 笔无法覆盖所有历史，未评测模型效果。
+- 待办　V0.7 隔离构建和验收 0.7.0 本地包。
