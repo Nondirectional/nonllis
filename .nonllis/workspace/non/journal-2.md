@@ -299,3 +299,21 @@
 - 记录　90 对严格交付从 67 增至 71，业务通过从 77 降至 76，干净样本误报从 1 增至 2。共同收尾的 10 对首次成功从 1 增至 5，最终各 9。保留证据修复，不推断整体质量提升。
 - 记录　评测仅使用本机 Qwen high，两侧各保留一次基础设施错误和一次超时。旧路由仅供离线报告。
 - 待办　V0.6 在隔离检出构建和验收本地包。保留自由文本识别边界、首审结论缺失及流程反例供后续验收。
+
+
+## Session 71: V0.6 构建和验收 nonllis 0.6.0 本地发行包
+<!-- nonllis:session 71 -->
+
+- **Date**: 2026-12-28 · **Task**: 12-26-local-release-060 · **Branch**: `main`
+- 摘要　构建并验收 nonllis 0.6.0 本地包，验证三宿主版本、跨版本升级与旧任务接续。
+- 提交　`bc0d1c9c26a8dba1a96e330b00acbb08b3c7e9fc` chore(release): 构建 0.6.0 本地包并验证三宿主升级与旧任务接续
+- 验证　npm ci --offline 与 npm run build 两次隔离构建通过，npm 包逐字一致
+- 验证　npm run typecheck、npm test 7201 项、git diff --check 通过
+- 验证　node --test bench/test/*.test.mjs 299 项及 Node 22 CLI 与 MCP 子集 260 项通过
+- 验证　npm run test:pi、test:codex -- install、test:codex、test:delegate、test:install、test:omp 通过
+- 验证　verify.py 两归档各 128 件、MCP 握手、从 0.4.0 与 0.5.0 离线升级通过
+- 验证　session-upgrade.py 三端旧会话与新窗口预览、sha256sum -c SHA256SUMS 通过
+- 复核　independent review (acp_reviewer /root/review_v060): 独立评审通过，核对八个文件、构建与留档白名单、版本一致性、升级和三端回归证据及未暂存改动边界。
+- 记录　dispatch: worker=0 reviewer=1（约 1 分钟）。沿用既有插件和分发规范，补安装示例回归。
+- 记录　留档 dist/releases/0.6.0/，仅 Linux 本地回环验证。未发布、推送、变更用户安装或新增真实模型评测。
+- 待办　P4.1 从项目入口和脚本生成可核对的知识草稿。
