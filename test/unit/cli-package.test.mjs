@@ -13,6 +13,10 @@ const read = file => readFileSync(file, "utf8");
 const { version } = JSON.parse(read(join(root, "package.json")));
 const archive = join(root, "dist/nonllis-" + version + ".tgz");
 
+it("README 离线安装示例使用当前发行包", () => {
+  expect(read(join(root, "README.md"))).toContain(`npm install -g --offline ./nonllis-${version}.tgz`);
+});
+
 it("技能按需加载的参考资料在两个宿主的发布清单内", () => {
   const dir = "skills/nonllis-check/";
   const refs = [...read(join(root, dir, "SKILL.md")).matchAll(/\]\((references\/[\w.-]+\.md)\)/g)];
