@@ -1,0 +1,12 @@
+{
+  "name": "12-28-delegate-auto-ux",
+  "title": "修正 Pi 自动模型 selection 的误导文案与报错",
+  "status": "in_progress",
+  "created_at": "2026-12-28",
+  "completed_at": null,
+  "branch": "main",
+  "parent": null,
+  "notes": "",
+  "tier": "normal",
+  "tier_base": "normal"
+}

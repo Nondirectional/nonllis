@@ -144,7 +144,7 @@ export function buildTable(agents: AgentConfig[], ctx: SubmodelCtx): string {
   }
   if (agents.some(automatic)) {
     const choices = candidates(() => ctx.modelRegistry.getAvailable());
-    lines.push("自动选择候选（仅供 selection，须满足固定项和上限）", JSON.stringify(choices));
+    lines.push("自动选择候选（selection 须从下列 model / levels 中填具体 model 与 thinkingLevel，不要传 auto；须满足固定项和上限）", JSON.stringify(choices));
   }
   if (agents.length === 0) lines.push("  （没有找到任何角色文件）");
   lines.push(`  ${THINKING_TARGET_ID.padEnd(24)} ${describeThinkingSummary(agents)}`);

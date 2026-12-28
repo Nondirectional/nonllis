@@ -96,6 +96,21 @@ it.each(["balanced", "economy", "quality"])("自动项与显式值隔离，%s", 
   expect(() => chooseRun({}, { model: "auto" }, "p/b", [])).toThrow();
 });
 
+it("selection 拒绝 auto 字面量，并指出漏填的自动字段", () => {
+  const role = { model: "auto", thinking: "auto", auto: { strategy: "balanced" } };
+  const available = candidates(() => [{ provider: "p", id: "a", reasoning: false }]);
+  expect(() => chooseRun(role, { selection: { model: "auto", reason: "检索" } }, "p/a", available))
+    .toThrow(/selection 不接受 auto/);
+  expect(() => chooseRun({}, { model: "auto" }, "p/a", [])).toThrow(/selection 不接受 auto/);
+  expect(() => chooseRun(role, {}, "p/a", available)).toThrow(/selection\.model 与 selection\.thinkingLevel/);
+  expect(() => chooseRun(role, { selection: { model: "p/a", reason: "检索" } }, "p/a", available))
+    .toThrow(/selection\.thinkingLevel/);
+  expect(() => chooseRun(role, { selection: { thinkingLevel: "off", reason: "检索" } }, "p/a", available))
+    .toThrow(/selection\.model/);
+  expect(chooseRun(role, { selection: { model: "p/a", thinkingLevel: "off", reason: "检索" } }, "p/a", available).spec)
+    .toEqual({ model: "p/a", thinking: "off" });
+});
+
 it("只自动选模型时核对继承等级，保留 ID 中的 :auto", () => {
   const role = { model: "auto" };
   const input = { selection: { model: "p/id:auto", reason: "检索" } };

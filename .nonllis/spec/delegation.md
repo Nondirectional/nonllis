@@ -55,7 +55,7 @@ max-lines: 100
 - Codex 项目先读宿主设置和共享设置，再回退到项目和用户的 `acp-delegate.json`、宿主默认。用户级不读某个项目。生成的 TOML 只在相应作用域生效，变更后重新生成并新开会话。
 - 单字段重置保留另一字段，完整重置清除策略。Pi 生成单行 YAML 映射，手写多行字段只读，避免按行修改误吞相邻字段。模型可用性由宿主确认，语法检查无法验证在线可用性。
 - Codex、Pi 的 model 与 thinking 分别支持固定、继承与 `auto`。批量自动设置须明确指定 all。按字段合并 `auto.strategy`（默认 balanced，另有 economy 和 quality）和 `auto.maxThinking`。OMP 忽略共享自动项。派发开关、任务授权与必需评审独立生效。
-- 主会话依据实时清单按次选择，不回写偏好。Codex 描述与技能只能提示，须获授权且角色允许覆盖，省略自动字段的 TOML 赋值。Pi 仅用 selection 填自动项，核对固定或继承等级与上限。无法满足时停止，缺宿主回执须标未确认。
+- 主会话依据实时清单按次选择，不回写偏好。Codex 描述与技能只能提示，须获授权且角色允许覆盖，省略自动字段的 TOML 赋值。Pi 仅用 selection 为自动字段填具体 model 与 thinkingLevel（不传 auto 字面量），核对固定或继承等级与上限。无法满足时停止，缺宿主回执须标未确认。
 - Pi 自动路径用 `--model p/a --thinking low`，禁止拼为 `--model p/a:low`。宿主优先匹配完整 ID，可能命中同名模型并丢失等级。用真实请求核对两项，保留 `p/id:auto` 作为模型 ID。
 
 ```js

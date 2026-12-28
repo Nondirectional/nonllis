@@ -248,7 +248,7 @@ nonllis submodel pi reset worker
 
 项目可在 `.nonllis/agents.json` 写入 `{"worker":{"pi":{"model":"auto","thinking":"auto","auto":{"strategy":"economy","maxThinking":"medium"}}}}`。共享自动字段对 OMP 不生效。更新项目配置后重新安装项目级 Codex 角色。
 
-Pi 主会话用 `subagent_models list` 获取候选，通过 `acp_delegate.selection` 提交自动项和简短理由。Codex 通过角色描述和技能引导，须经用户明确授权且宿主允许覆盖，无法在宿主内强制执行策略。无合法组合或无法保证上限时停止派发。只有能保留约束时才回退宿主默认，并说明原因。选择结果不写回偏好，缺少宿主回执时标为未确认。
+Pi 主会话用 `subagent_models list` 获取候选，通过 `acp_delegate.selection` 为自动字段提交具体 model、thinkingLevel 与简短理由（不传 auto 字面量）。Codex 通过角色描述和技能引导，须经用户明确授权且宿主允许覆盖，无法在宿主内强制执行策略。无合法组合或无法保证上限时停止派发。只有能保留约束时才回退宿主默认，并说明原因。选择结果不写回偏好，缺少宿主回执时标为未确认。
 
 **CLI 只管理当前用户的全局偏好**，不接受 `--project`。Codex 更新 `$CODEX_HOME/acp-delegate.json` 和受管角色（默认 `~/.codex`），新开会话生效。Pi 更新 `$PI_CODING_AGENT_DIR/agents/` 中的角色（默认 `~/.pi/agent/agents/`），下次派发生效。自定义用户目录请使用绝对路径。已有项目覆盖仍可能影响实际派发，详见[模型偏好](#模型偏好)。
 

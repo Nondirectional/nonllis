@@ -30,9 +30,9 @@ export function chooseRun(role: RolePreferences, input: { model?: string; thinki
   const specified = splitModelSpec(input.model);
   const choice = input.selection;
   const effort = input.thinkingLevel ?? specified.thinking;
-  if (specified.model === "auto" || choice?.model === "auto" || input.thinkingLevel === "auto" ||
-      choice?.thinkingLevel === "auto") {
-    throw new Error("不能向 Pi 传递 auto，请提供具体值");
+  // auto 只是角色偏好的保留值：selection 必须由主会话填候选里的具体值，不能把 auto 当占位符传下去。
+  if (specified.model === "auto" || choice?.model === "auto") {
+    throw new Error("auto 是角色偏好保留值，selection 不接受 auto 字面量，请先用 subagent_models list 查询候选并填具体 model 与 thinkingLevel");
   }
   if (!automatic(role)) {
     if (choice) throw new Error("当前角色未开启自动选择");
@@ -60,7 +60,16 @@ export function chooseRun(role: RolePreferences, input: { model?: string; thinki
     reason = "无实时清单，回退父模型和 Pi 默认等级";
     return { spec: { model: parent }, report: describe(parent, undefined) };
   }
-  if ((autoModel || autoLevel) && !choice?.reason.trim()) throw new Error("请先用 subagent_models list 查询候选，在 selection 中提交自动项和简短理由");
+  const missing = [
+    autoModel && !choice?.model ? "selection.model" : "",
+    autoLevel && !choice?.thinkingLevel ? "selection.thinkingLevel" : "",
+  ].filter(Boolean);
+  if (missing.length) {
+    throw new Error("请先用 subagent_models list 查询候选，在 " + missing.join(" 与 ") + " 中填写具体值");
+  }
+  if ((autoModel || autoLevel) && !choice?.reason.trim()) {
+    throw new Error("请先用 subagent_models list 查询候选，在 selection 中提交具体值与简短理由");
+  }
   const candidate = available.find(c => c.model === model);
   if (model && splitModelSpec(model).thinking) throw new Error("模型 ID 与等级后缀冲突");
   if (!candidate || (autoLevel && !thinking) || (effective && !candidate.levels.includes(effective))) {

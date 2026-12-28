@@ -425,6 +425,48 @@ async function smoke(jiti) {
     assert.match(list.content[0].text, /worker.*local\/ok.*thinking=low/);
     await check(await launch("ok", { model: undefined }), "completed", /本地成功 ok/);
     console.log("Pi 命令写入、单字段重置、项目模型覆盖与下一次派发通过");
+    {
+      // 自动选择路径的宿主核对：工具 schema 与真实返回值都要指向具体值，不接受 auto 字面量。
+      const selectionSchema = tools.get("acp_delegate").parameters.properties.selection;
+      assert.match(selectionSchema.description, /填写具体 model 与 thinkingLevel/);
+      assert.match(selectionSchema.description, /不要传 auto 字面量/);
+      assert.doesNotMatch(selectionSchema.description, /仅填自动项/);
+      const projectModels = join(cwd, ".nonllis/agents.json");
+      const savedModels = readFileSync(projectModels, "utf8");
+      const savedGetAvailable = ctx.modelRegistry.getAvailable;
+      writeFileSync(projectModels, JSON.stringify({ worker: { pi: { model: "auto", thinking: "auto" } } }));
+      ctx.modelRegistry.getAvailable = () => [
+        { provider: "local", id: "a", reasoning: false },
+        { provider: "local", id: "ok", reasoning: true },
+      ];
+      try {
+        const list = await execute("subagent_models", { action: "list" });
+        assert.match(list.content[0].text, /不要传 auto/);
+        assert.match(list.content[0].text, /"model":"local\/a"/);
+        const auto = await execute("acp_delegate", {
+          agent: "worker", task: "auto ux", selection: { model: "auto", reason: "只读检查" },
+        });
+        assert.match(auto.content[0].text, /selection 不接受 auto/);
+        assert(!auto.details?.runId);
+        const missing = await execute("acp_delegate", {
+          agent: "worker", task: "auto ux", selection: { model: "local/a", reason: "只读检查" },
+        });
+        assert.match(missing.content[0].text, /selection\.thinkingLevel/);
+        assert(!missing.details?.runId);
+        const good = await execute("acp_delegate", {
+          agent: "worker", task: "auto ux",
+          selection: { model: "local/a", thinkingLevel: "off", reason: "只读检查" },
+        });
+        assert.match(good.content[0].text, /请求 auto\/auto，策略 balanced，选择 local\/a\/off/);
+        assert.match(good.content[0].text, /未确认/);
+        await check(good.details.runId, "completed", /本地成功 a/);
+      } finally {
+        writeFileSync(projectModels, savedModels);
+        if (savedGetAvailable) ctx.modelRegistry.getAvailable = savedGetAvailable;
+        else delete ctx.modelRegistry.getAvailable;
+      }
+      console.log("Pi 自动选择 schema 与 selection 报错、成功路径通过");
+    }
     const { makePolyrepo } = await jiti.import("../fixtures/polyrepo.ts");
     const fx = makePolyrepo(join(temp, "poly"), { lines: ["sf", "hy"] });
     mkdirSync(join(fx.platform, ".nonllis/spec/lines/sf"), { recursive: true });
