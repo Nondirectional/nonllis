@@ -441,3 +441,22 @@
 - 记录　xhigh 仅用于隔离实验。两次宿主退出和一次组别不匹配按原清单逐项补齐，原消耗留存。三次 Token 用量不完整。
 - 记录　八题旧版 98/144，新版 101/144 和 102/144。样本不支持提示回退，不能推断提高推理强度造成改善。
 - 待办　建议另行验证重复派发、独立评审回执缺失、结构化输出额外字段与完整审批流程。
+
+
+## Session 80: submodel 与 delegate 支持按任务自动选择子代理模型和思考强度
+<!-- nonllis:session 80 -->
+
+- **Date**: 2026-12-28 · **Task**: 12-28-submodel-auto · **Branch**: `main`
+- 摘要　Codex 和 Pi 支持按角色独立设置自动模型与思考等级，主会话按次选择，保留固定项、上限与评审权限。
+- 提交　`888910dac56377a8779a757fb7731326ecb5b222` feat(delegate): 支持按任务自动选择子代理模型与思考等级
+- 验证　npm run build 通过
+- 验证　npm run typecheck 通过
+- 验证　npm test 7252 项通过
+- 验证　npm run test:pi 通过
+- 验证　npm run test:delegate 通过
+- 验证　npm run test:codex 通过
+- 验证　npm run test:install 通过
+- 验证　npm run test:omp 前八组通过
+- 验证　OMP 原脚本 review-close.mjs 的 close 和 handoff 在 EMFILE 后单独重跑通过
+- 复核　independent review (/root/auto_confirm_review, /root/auto_spec_review, /root/auto_help_final): 独立复审通过。已核实自动选择实现、配置与角色兼容、宿主证据、测试和规范。最终 24 个文件与已评审树 2cccdd4e9559119b72d5f6f54c67502dfe6f391f 一致。
+- 记录　Codex 使用原生角色说明和技能提示，自动偏好不授予覆盖权限。Pi 自动路径分传模型和等级，避免同名 ID 歧义。
