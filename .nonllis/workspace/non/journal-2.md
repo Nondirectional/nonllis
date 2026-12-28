@@ -344,3 +344,19 @@
 - 记录　dispatch: worker=0 reviewer=5。前三轮修复同名任务、异地根和部分成员目标判断，第四轮通过后补 BOM 和规范，复验复审通过。
 - 记录　本仓 session-line.ts 找到五项历史，含 3836faa、Session 45 和同名回归测试。最近 128 笔无法覆盖所有历史，未评测模型效果。
 - 待办　V0.7 隔离构建和验收 0.7.0 本地包。
+
+
+## Session 74: V0.7 构建和验收 nonllis 0.7.0 本地发行包
+<!-- nonllis:session 74 -->
+
+- **Date**: 2026-12-28 · **Task**: 12-26-local-release-070 · **Branch**: `main`
+- 摘要　本地构建并验收 nonllis 0.7.0，验证三宿主版本、三版升级和旧会话使用项目知识查询。
+- 提交　`ea5a8008fe7d8e6347c945cc160ac7f3420249c7` chore(release): 构建 0.7.0 本地包并验证三宿主升级与旧任务接续
+- 验证　两次独立 npm ci --offline、npm run build、verify.py 128 件清单、CLI 与 MCP 握手、sha256sum -c SHA256SUMS 通过
+- 验证　npm run typecheck、npm test 7217 项、评测器 299 项、Node 22 子集 276 项、git diff --check 通过
+- 验证　npm run test:install、test:pi、test:codex -- install、test:codex、test:delegate 和 test:omp 通过
+- 验证　0.4.0、0.5.0、0.6.0 离线升级及 session-upgrade.py 三端预览通过
+- 复核　independent review (acp_reviewer /root/review070): 独立评审核对七个文件、版本来源、归档内容、隔离升级和旧会话回归证据，全部通过。
+- 记录　dispatch: worker=0 reviewer=1。沿用现有发行规范，保留两份清单的用户改动。
+- 记录　留档 dist/releases/0.7.0/。仅 Linux 本地回环，未验证 Node 20、其他平台及真实模型。未发布、推送或修改用户安装。
+- 待办　P5.1 提供只读规则解释、上下文与操作预检。

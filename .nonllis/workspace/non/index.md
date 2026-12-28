@@ -8,7 +8,7 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-2.md`
-- **Total Sessions**: 73
+- **Total Sessions**: 74
 - **Last Active**: 2026-12-28
 <!-- @@@/auto:current-status -->
 
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-2.md` | ~346 | Active |
+| `journal-2.md` | ~362 | Active |
 | `journal-1.md` | ~1989 | Archived |
 <!-- @@@/auto:active-documents -->
 
@@ -30,6 +30,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 74 | 2026-12-28 | V0.7 构建和验收 nonllis 0.7.0 本地发行包 | `ea5a8008fe7d8e6347c945cc160ac7f3420249c7` | `main` |
 | 73 | 2026-12-28 | P4.2 按路径检索历史经验并诊断规范健康度 | `53fcbaf63c1a641a67f89286ef20dad7fd1ccace` | `main` |
 | 72 | 2026-12-28 | P4.1 从项目入口和脚本生成可核对的知识草稿 | `ee712fe6b26e146b2f90c5b182089b3f0ff08dc0` | `main` |
 | 71 | 2026-12-28 | V0.6 构建和验收 nonllis 0.6.0 本地发行包 | `bc0d1c9c26a8dba1a96e330b00acbb08b3c7e9fc` | `main` |
