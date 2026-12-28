@@ -360,3 +360,18 @@
 - 记录　dispatch: worker=0 reviewer=1。沿用现有发行规范，保留两份清单的用户改动。
 - 记录　留档 dist/releases/0.7.0/。仅 Linux 本地回环，未验证 Node 20、其他平台及真实模型。未发布、推送或修改用户安装。
 - 待办　P5.1 提供只读规则解释、上下文与操作预检。
+
+
+## Session 75: P5.1 提供只读规则解释、上下文与操作预检
+<!-- nonllis:session 75 -->
+
+- **Date**: 2026-12-28 · **Task**: 12-26-explain-context-check · **Branch**: `main`
+- 摘要　增加 explain 和 check，解释正式任务评审要求、计划范围及收尾阻碍。
+- 提交　`72d03405f09ba2c3a766458659dc8923b0c399f0` feat(cli): 解释正式任务评审要求并只读预检收尾条件
+- 验证　隔离 npm run build、npm run typecheck、npm test 7231 项、npm run test:install、git diff --check 通过
+- 验证　三宿主共享逻辑 npm run test:pi、test:codex -- install、test:codex、test:omp 通过
+- 验证　本仓 Codex 会话对照和临时多仓回归通过
+- 复核　independent review (acp_reviewer /root/review51final): 独立复审通过，三宿主只读绑定、评审与计划路径、关联检出、同名歧义、恢复和规范符合验收。
+- 记录　dispatch: worker=0 reviewer=4。两轮修复缺失成员、未合流、omp 子目录及同名任务，复审后补规范，再验通过。
+- 记录　已验证 Linux 本地回环。预检区分计划和实际补丁，用户批准、工作提交和评审结论仍须核实。
+- 待办　P5.2 统计与全量 Qwen 对照。
