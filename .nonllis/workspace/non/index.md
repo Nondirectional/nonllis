@@ -8,8 +8,8 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-2.md`
-- **Total Sessions**: 69
-- **Last Active**: 2026-12-27
+- **Total Sessions**: 70
+- **Last Active**: 2026-12-28
 <!-- @@@/auto:current-status -->
 
 ---
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-2.md` | ~281 | Active |
+| `journal-2.md` | ~301 | Active |
 | `journal-1.md` | ~1989 | Archived |
 <!-- @@@/auto:active-documents -->
 
@@ -30,6 +30,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 70 | 2026-12-28 | P3.2 增强评审交接、证据绑定与复验 | `01320fdaf8cf253e1a8bc42efd6150fd58b9c700` | `main` |
 | 69 | 2026-12-27 | P3.1 实现前后按风险验证反例与回归 | `2dc2e6af53130b345ba6e74e78261539dd0cf81e` | `main` |
 | 68 | 2026-12-27 | P2.2 按阶段缩减重复上下文并验证恢复 | `71805e788c358ca25e21f6c0cfe59bf15ae23977` | `main` |
 | 67 | 2026-12-27 | P2.1 首次修改前推荐相关规范及命中原因 | `7b4ced651ae5f7a6ac710b9406146e1c3f9039fb` | `main` |
