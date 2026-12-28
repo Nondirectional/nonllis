@@ -317,3 +317,16 @@
 - 记录　dispatch: worker=0 reviewer=1（约 1 分钟）。沿用既有插件和分发规范，补安装示例回归。
 - 记录　留档 dist/releases/0.6.0/，仅 Linux 本地回环验证。未发布、推送、变更用户安装或新增真实模型评测。
 - 待办　P4.1 从项目入口和脚本生成可核对的知识草稿。
+
+
+## Session 72: P4.1 从项目入口和脚本生成可核对的知识草稿
+<!-- nonllis:session 72 -->
+
+- **Date**: 2026-12-28 · **Task**: 12-26-project-knowledge-draft · **Branch**: `main`
+- 摘要　提供 spec draft 的 Markdown 和 JSON 预览，按目录、说明和脚本列出可核对的项目知识。
+- 提交　`ee712fe6b26e146b2f90c5b182089b3f0ff08dc0` feat(spec): 只读预览项目入口、验证命令和来源
+- 验证　npm run build、npm run typecheck、npm test 7205 项、npm run test:install、git diff --check 通过
+- 复核　independent review (acp_reviewer /root/review41_final): 独立复审确认只读预览、文件边界、多仓隔离、管道回归、规范与发行包验证通过。
+- 记录　dispatch: worker=0 reviewer=2。首审后补只读规范，将管道回归改为限时子进程，复验复审通过。
+- 记录　限定主检出、常见入口和 npm 脚本。仅 Linux 离线测试。
+- 待办　P4.2 按路径回查历史任务与测试、诊断规范。
