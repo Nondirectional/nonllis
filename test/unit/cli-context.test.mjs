@@ -1,4 +1,6 @@
 /** 在真实 Git 与隔离的宿主目录中验证预览。源码测试不要求事先生成 dist。 */
+import { localDate } from '../../extensions/nonllis/tasks.ts';
+import { precheck, printCheck } from '../../cli/check.mjs';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { cpSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -490,6 +492,7 @@ it('允许已登记的关联检出继续读取自己的任务', async () => {
     expect(text).toContain('关联任务');
     expect(text).toContain(checkout);
     const routed = await matchSpecs(root, { host, session }, cwd);
+    expect((await precheck(root, { host, session }, cwd)).blockers.join()).toContain('先合入主检出');
     expect(routed.root).toBe(checkout);
     expect(routed.matches.map(m => m.file)).toEqual(['.nonllis/spec/linked.md']);
   }
@@ -1917,4 +1920,126 @@ it('规范元数据按路由保留 BOM，不能在无路径诊断中漏报', asy
   save(join(dot, 'spec/bom.md'), '\uFEFF' + rule('src'));
   expect((await diagnose('pi', ['src/a.ts'])).matches).toEqual([]);
   expect((await diagnose('pi', [])).issues).toEqual([{ kind: 'invalid-metadata', path: '.nonllis/spec/bom.md' }]);
+});
+
+it.each(hosts)('%s 正式任务预检不改变检出、索引或指针，计划不证明有测试覆盖', async host => {
+  git('init', '-q', '-b', 'main');
+  active();
+  save(join(dot, 'tasks', name, 'prd.md'), plan('src/a.test.ts'));
+  save(join(dot, 'spec/src.md'), rule('src'));
+  git('add', '.nonllis/spec/src.md');
+  const before = tree(home);
+  const check = paths => precheck(root, { host, session, paths }, cwd);
+  const unbound = await precheck(root, { host }, cwd);
+  expect(unbound.task).toBeNull();
+  expect(unbound.blockers.join()).toContain('--session');
+  expect(await check([])).toMatchObject({ tier: 'normal', defaultTier: true, task: name, blockers: [],
+    review: { kind: host === 'omp' ? 'independent' : 'unknown' }, specs: ['.nonllis/spec/src.md'] });
+  const result = await check(['lib/context.ts', './lib/context.ts']);
+  expect(result.review).toMatchObject({ kind: 'independent', facts: { files: 2, layers: 2, invariant: true } });
+  expect(result.review.reasons).toEqual(expect.arrayContaining(['跨层改动', '碰不变量']));
+  expect(printCheck(result, false)).toContain('待核实');
+  expect(printCheck(result, true)).not.toContain(session);
+  await expect(check(['../secret'])).rejects.toThrow('逻辑相对路径');
+  expect(tree(home)).toEqual(before);
+});
+
+it.each(hosts)('%s 保留正式提交的宿主要求、档位下限、设置异常与恢复提示', async host => {
+  const prefix = join(home, host === 'omp' ? '.omp/agent/nonllis-omp-'
+    : host === 'pi' ? '.pi/agent/nonllis-' : '.codex/nonllis-');
+  const check = (...paths) => precheck(root, { host, session, paths }, cwd);
+  active('trivial');
+  expect((await check()).review.kind).toBe(host === 'omp' ? 'independent' : 'self');
+  expect((await check('src/a', 'src/b', 'src/c')).blockers.join()).toContain('须升档');
+  active('large');
+  expect((await check()).review.kind).toBe('independent');
+  save(prefix + 'delegate.disabled', disabledMarker);
+  expect((await check()).review.kind).toBe('self');
+  save(prefix + 'delegate.disabled', 'broken');
+  expect((await check()).review.kind).toBe('unknown');
+  save(prefix + 'workflow.disabled', workflowMarker);
+  save(join(dot, 'tasks', name, 'task.json'), { name, status: 'in_progress', tier: 'normal', tier_base: 'large' });
+  save(join(dot, 'RUNTIME/close-pending.json'), '{}');
+  const before = tree(home);
+  const result = await check();
+  expect(result.blockers.join()).toMatch(/Workflow: off.*恢复 close.*低于基线/s);
+  expect(tree(home)).toEqual(before);
+});
+
+it('预检按成员根区分同名路径，同仓跨目录按成员内层级统计', async () => {
+  const { platform } = makePolyrepo(join(home, 'check'));
+  const dir = join(platform, '.nonllis/tasks/lines/hy', name);
+  save(join(dir, 'task.json'), { name, status: 'in_progress', line: 'hy' });
+  save(join(platform, '.nonllis/RUNTIME/sessions', session + '.json'), { task: name, checkout: '.', line: 'hy' });
+  const check = (...paths) => precheck(root, { host: 'pi', session, paths }, platform);
+  for (const path of ['frontend/src/a', 'backend/lib/a']) {
+    expect(await check('backend/src/a', path)).toMatchObject({ line: 'hy', review: { facts: { files: 2, layers: 2 } } });
+  }
+  await expect(check('lines/yt/backend/src/a')).rejects.toThrow('逻辑相对路径');
+});
+
+it.skipIf(!existsSync(cli))('发行 CLI 区分未绑定、项目外、设置错误与有效会话', () => {
+  active('normal');
+  const run = (args, base = cwd) => {
+    const p = spawnSync(process.execPath, [cli, ...args.split(' '), '--json'], { cwd: base, encoding: 'utf8', timeout: 5000 });
+    return { code: p.status, ...JSON.parse(p.stdout) };
+  };
+  expect(run('check pi', home)).toMatchObject({ code: 2, root: null });
+  expect(run('explain pi')).toMatchObject({ code: 0, task: null });
+  expect(run('check pi')).toMatchObject({ code: 2, task: null });
+  expect(run('check pi --session ' + session).blockers.join()).toContain('Git 检出根');
+  git('init', '-q', '-b', 'main');
+  expect(run('check pi --session ' + session)).toMatchObject({ code: 0, task: name });
+  save(join(dot, 'repos.json'), '{');
+  expect(run('check pi')).toMatchObject({ code: 1, error: expect.stringContaining('repos.json') });
+});
+
+it('客户线缺少成员会阻止正式收尾，正常共享仓不算回退', async () => {
+  const fx = makePolyrepo(join(home, 'missing-member'));
+  const { platform } = fx;
+  const dir = join(platform, '.nonllis/tasks/lines/hy', name);
+  save(join(dir, 'task.json'), { name, status: 'in_progress', line: 'hy' });
+  save(join(platform, '.nonllis/RUNTIME/sessions', session + '.json'), { task: name, checkout: '.', line: 'hy' });
+  const check = () => precheck(root, { host: 'pi', session, paths: ['backend/src/a'] }, platform);
+  renameSync(fx.lineRepo('hy', 'backend'), join(home, 'moved'));
+  expect((await check()).blockers.join()).toContain('backend');
+  expect((await check()).members[0]).toMatchObject({ fallback: true, root: join(platform, 'backend') });
+  const lines = { ...DEFAULT_REPOS_JSON.lines, repos: [DEFAULT_REPOS_JSON.lines.repos[1]] };
+  fx.writeReposJson({ ...DEFAULT_REPOS_JSON, lines });
+  expect(await check()).toMatchObject({ blockers: [], members: [
+    { fallback: false, root: join(platform, 'backend') }, { fallback: false, root: fx.lineRepo('hy', 'frontend') },
+  ] });
+});
+
+it('omp 正式收尾要求在根目录，Pi 和 Codex 仍能从子目录查询', async () => {
+  git('init', '-q', '-b', 'main');
+  active('normal');
+  const child = join(cwd, 'src');
+  mkdirSync(child);
+  for (const host of hosts) {
+    const result = await precheck(root, { host, session }, child);
+    expect(result.blockers).toEqual(host === 'omp' ? [expect.stringContaining('检出根目录')] : []);
+  }
+});
+
+it('选定客户线可以定位任务，但另一条线的同名活动目录会阻止正式收尾', async () => {
+  const { platform } = makePolyrepo(join(home, 'double'));
+  vi.stubEnv('NONLLIS_LINE', 'hy');
+  const dir = join(platform, '.nonllis/tasks/lines');
+  for (const line of ['hy', 'yt']) save(join(dir, line, name, 'task.json'), { name, status: 'in_progress', line });
+  save(join(platform, '.nonllis/RUNTIME/sessions', session + '.json'), { task: name, checkout: '.', line: 'hy' });
+  const before = tree(platform);
+  const result = await precheck(root, { host: 'pi', session }, platform);
+  expect(tree(platform)).toEqual(before);
+  expect(result.blockers.join()).toContain('唯一');
+  expect(result.line).toBe('hy');
+});
+
+it('本月同名归档须先核实，预检不修改已有记录', async () => {
+  active('normal');
+  save(join(dot, 'tasks/archive', localDate().slice(0, 7), name, 'task.json'), { name, status: 'completed' });
+  const before = tree(home);
+  const result = await precheck(root, { host: 'pi', session }, cwd);
+  expect(result.blockers.join()).toContain('归档目录');
+  expect(tree(home)).toEqual(before);
 });

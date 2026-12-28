@@ -74,6 +74,20 @@ Workflow 关闭时，框架停止要求建任务、写 PRD 和记日志。可用
 
 项目强制规则、已有任务、审批和评审要求继续生效。旧版 AGENTS.md 可能要求先建任务，冲突时先恢复 Workflow。接续前核对原 PRD 和客户线，再按名启动。若上次收尾中断，保留恢复记录并从主检出用原始证据重试 close。开关不会迁移项目、修改模型偏好或限制宿主本身的 shell 权限。
 
+## 解释评审要求与预检收尾
+
+```sh
+nonllis explain pi --session "$SESSION_ID" --path src/main.ts --path test/main.test.ts
+nonllis check codex --session "$THREAD_ID" --json
+nonllis check omp --profile work --session "$SESSION_ID"
+```
+
+两条命令共用只读检查，显示工作流来源、客户线、任务目录、代码根、档位和正式工作提交的评审要求。传入宿主原始会话 ID。不传时按新窗口处理，不接管其他窗口的任务。用 `context` 看完整指引，用 `spec doctor` 查诊断细节与历史。
+
+`--path` 和 PRD 中的计划文件合并，按成员仓内路径判断跨层、文件数和不变量。实际补丁可能不同。尤其是 `normal`，即使计划有测试文件，也仍须核实新增覆盖、接口和改动行数。omp 在 review 和 on 模式下每笔正式工作提交均要求受管独立评审。
+
+`check` 遇到已识别的阻碍（例如未绑定任务、工作流关闭、档位降低或待恢复收尾）退出 2。`explain` 成功生成说明时退出 0。解析或读取失败均退出 1。JSON 分列 `blockers`、`unknown`、`warnings` 和规范问题 `issues`。退出 0 不能证明已获审批、补丁已验证或可以提交。命令不执行收尾，也不更改 Git 或任务状态。
+
 ## 预览当前指引
 
 在项目目录检查本机 CLI 这份包会给主会话生成的内容。命令只读，离线运行，不创建会话或触发入口操作。

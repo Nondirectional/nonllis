@@ -2,6 +2,7 @@
 applies-to:
   - cli/inspect.mjs
   - cli/context.mjs
+  - cli/check.mjs
   - cli/spec.mjs
   - cli/doctor.mjs
   - cli/draft.mjs
@@ -66,14 +67,13 @@ max-lines: 80
 
 `git status` 可触发索引刷新、监视器、过滤器、追踪文件或按需获取对象。读取分离索引本身也可能更新共享索引的时间。只读入口统一用 `inspectionExec`，限定命令、禁用传输、关闭跟踪、阻止转换，在发现分离索引时跳过索引查询并提示结果不完整。每次调用显式传入目录，见 [polyrepo-execfn.md](./polyrepo-execfn.md)。
 
-```js
-// 错误。绕过了只读保护，默认目录还可能指向另一仓库。
-await makeExec(cwd)('git', ['status', '--porcelain'])
+例如用 `inspectionExec(cwd, warnings)` 绑定后调用 `exec('git', ['status', '--porcelain'], { cwd: member.root })`。直接用 `makeExec(cwd)` 会绕过只读保护，遗漏成员目录还可能查错仓。
 
-// 正确。把同一受限适配器传给绑定和渲染，提示随结果返回。
-const exec = inspectionExec(cwd, warnings)
-await exec('git', ['status', '--porcelain'], { cwd: member.root })
-```
+## 正式任务预检
+
+`explain` 和 `check` 共用绑定与计划。只把去重后的成员内路径传入收尾的路径判据。测试文件名不能证明新增覆盖，缺少行数和测试增量时不要填零。未命中计划风险的 normal 仍待核实。omp 在 on 和 review 模式下每笔正式工作提交都要受管独立评审。
+
+曾把可查询的目录当成可收尾的目录。用 `cli-context.test.mjs` 对照当前线可读但跨线重名、成员回退和正常共享仓、任务仍在关联检出、omp 从子目录调用。故障时保留任务上下文，`check` 报阻碍并退出 2。退出 0 也不授予提交权限。
 
 ## 回归
 

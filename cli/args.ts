@@ -16,6 +16,8 @@ nonllis init                                 初始化当前目录
 nonllis context <pi|codex|omp> [--session ID] [--phase start|turn|compact] [--entry 名称 | --guide 类型] [--json]
   只读预览当前包的指引及来源。默认预览新会话普通输入。仅 omp 接受 --profile，只有 turn 可选入口或类型。
   --guide 支持 ${guideNames.join("、")}。
+nonllis explain|check <pi|codex|omp> [--session ID] [--path 路径]... [--json]
+  只读解释正式任务的评审要求和收尾前提。check 有已知阻碍时退出 2。仅 omp 接受 --profile。
 nonllis spec draft [--json]                   只读预览当前目录的项目知识草稿，无需初始化
 nonllis spec doctor <pi|codex|omp> [--path 路径]... [--session ID] [--json]
   只读检查规范元数据，按显式路径和计划回查归档与回归测试。仅 omp 接受 --profile。
@@ -36,7 +38,7 @@ update 刷新已安装的宿主集成。升级 CLI 请先全局安装新版 tgz�
 nonllis --help | --version`;
 
 /** 只读参数独立解析，防止诊断参数误触安装或设置操作。 */
-function inspectionCommand(argv: string[], kind: "context" | "match" | "specDoctor") {
+function inspectionCommand(argv: string[], kind: "context" | "match" | "specDoctor" | "check" | "explain") {
   const { positionals, values, tokens } = parseArgs({
     args: argv, allowPositionals: true, tokens: true,
     options: {
@@ -72,6 +74,7 @@ export function parseCommand(argv: string[]) {
     }
     throw new Error("参数无效。\n" + usage);
   }
+  if (argv[0] === "check" || argv[0] === "explain") return inspectionCommand(argv.slice(1), argv[0]);
   if (argv[0] === "context") return inspectionCommand(argv.slice(1), "context");
   if (argv[0] === "spec" && argv[1] === "doctor") return inspectionCommand(argv.slice(2), "specDoctor");
   if (argv[0] === "spec" && argv[1] === "match") return inspectionCommand(argv.slice(2), "match");

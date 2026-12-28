@@ -1,0 +1,12 @@
+{
+  "name": "12-26-explain-context-check",
+  "title": "P5.1 提供只读规则解释、上下文与操作预检",
+  "status": "in_progress",
+  "created_at": "2026-12-26",
+  "completed_at": null,
+  "branch": "main",
+  "parent": "12-26-evaluation-first-roadmap",
+  "notes": "",
+  "tier": "large",
+  "tier_base": "large"
+}

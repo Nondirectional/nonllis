@@ -90,3 +90,12 @@ it("规范诊断与安装诊断独立，拒绝写入或无关参数", () => {
     expect(() => parseCommand(["spec", "doctor", "codex", ...args])).toThrow();
   }
 });
+
+it.each(["check", "explain"])("%s 只接受只读查询参数", command => {
+  expect(parseCommand([command, "omp", "--profile", "work", "--path", "a", "--path", "b"])).toMatchObject({
+    kind: command, host: "omp", profile: "work", paths: ["a", "b"],
+  });
+  for (const args of ["all", "pi --entry start", "pi --phase turn", "pi --profile x", "pi --session a --session b"]) {
+    expect(() => parseCommand([command, ...args.split(" ")])).toThrow();
+  }
+});

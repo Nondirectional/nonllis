@@ -618,16 +618,32 @@ async function git(exec: ExecFn, root: string, args: string[]): Promise<string> 
   return result.stdout;
 }
 
+/** 计划与实际提交共用路径判据。计划没有行数或测试增量，不能用零补齐。 */
+export function reviewPaths() {
+  const unique = new Set<string>();
+  const layers = new Set<string>();
+  let invariant = false;
+  return {
+    add(root: string, file: string) {
+      if (!file || TASK_META_RE.test(file)) return;
+      const base = file.split("/").pop() ?? file;
+      if (INVARIANT_FILES.has(base)) invariant = true;
+      // 去重按仓根+文件，避免跨仓同名文件合并，同时保留同一文件多次提交的增删累计。
+      unique.add(root + "\0" + file);
+      layers.add(root + "\0" + (file.includes("/") ? file.split("/")[0] : "."));
+    },
+    facts: () => ({ files: unique.size, layers: layers.size, invariant }),
+  };
+}
+
 /** 按仓根+文件去重累加 `--numstat -z`，只排除 `.nonllis/tasks/<name>/` 元数据。 */
 async function diffFacts(
   exec: ExecFn,
   work: Array<TaskCommit & { root: string }>,
 ): Promise<{ files: number; layers: number; lines: number; addedTests: number; invariant: boolean }> {
-  const unique = new Set<string>();
-  const layers = new Set<string>();
+  const paths = reviewPaths();
   let lines = 0;
   let addedTests = 0;
-  let invariant = false;
   for (const commit of work) {
     const root = resolve(commit.root);
     const raw = await git(exec, root, [
@@ -645,19 +661,16 @@ async function diffFacts(
       const deleted = record.slice(sep + 1, second) === "-" ? 0 : Number(record.slice(sep + 1, second)) || 0;
       lines += added + deleted;
       if (added > 0 && isTestFile(file)) addedTests += added;
-      const base = file.split("/").pop() ?? file;
-      if (INVARIANT_FILES.has(base)) invariant = true;
-      // 去重按仓根+文件，避免跨仓同名文件合并，同时保留同一文件多次提交的增删累计。
-      unique.add(root + "\0" + file);
-      layers.add(root + "\0" + (file.includes("/") ? file.split("/")[0] : "."));
+      paths.add(root, file);
     }
   }
-  return { files: unique.size, layers: layers.size, lines, addedTests, invariant };
+  return { ...paths.facts(), lines, addedTests };
 }
 
-function triggers(tier: Tier, facts: Awaited<ReturnType<typeof diffFacts>>): string[] {
+/** 只返回证据已覆盖的触发项。正式收尾始终传入完整的 Git 统计。 */
+export function reviewTriggers(tier: Tier, facts: { files: number; layers: number; invariant: boolean; lines?: number; addedTests?: number }): string[] {
   if (tier === "trivial") {
-    if (facts.layers > 1 || facts.files > 2 || facts.lines > 300 || facts.invariant) {
+    if (facts.layers > 1 || facts.files > 2 || facts.lines !== undefined && facts.lines > 300 || facts.invariant) {
       fail("trivial 判据已越界，须升档并按对应门禁复核");
     }
     return [];
@@ -665,7 +678,7 @@ function triggers(tier: Tier, facts: Awaited<ReturnType<typeof diffFacts>>): str
   const found: string[] = [];
   if (facts.layers >= 2) found.push("跨层改动");
   if (facts.addedTests === 0) found.push("无新增测试覆盖");
-  if (facts.lines > 300) found.push(`diff 超过 300 行（${facts.lines} 行）`);
+  if (facts.lines !== undefined && facts.lines > 300) found.push(`diff 超过 300 行（${facts.lines} 行）`);
   if (facts.invariant) found.push("碰不变量");
   return found;
 }
@@ -881,7 +894,7 @@ export async function verifyEvidence(
     fail("independent review is required (tier=large).");
   }
   if (floor !== "trivial" && (mode === "off" || input.review.kind === "independent")) return;
-  const found = triggers(floor, await diffFacts(exec, work));
+  const found = reviewTriggers(floor, await diffFacts(exec, work));
   if (found.length > 0) {
     fail(`independent review is required (tier=${floor}, ${found.join(", ")}).`);
   }
