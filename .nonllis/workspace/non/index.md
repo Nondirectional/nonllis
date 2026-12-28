@@ -8,7 +8,7 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-2.md`
-- **Total Sessions**: 80
+- **Total Sessions**: 81
 - **Last Active**: 2026-12-28
 <!-- @@@/auto:current-status -->
 
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-2.md` | ~462 | Active |
+| `journal-2.md` | ~484 | Active |
 | `journal-1.md` | ~1989 | Archived |
 <!-- @@@/auto:active-documents -->
 
@@ -30,6 +30,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 81 | 2026-12-28 | 发布 nonllis 0.9.0 到公共 npm 并同步 GitHub main | `891adda9260f39aeec53a98d146f0d7a72aba3f0` | `main` |
 | 80 | 2026-12-28 | submodel 与 delegate 支持按任务自动选择子代理模型和思考强度 | `888910dac56377a8779a757fb7731326ecb5b222` | `main` |
 | 79 | 2026-12-28 | 消融实验定位 0.4.0 至 0.8.0 的业务交付退化原因 | `a448991d9dc23d9c25de2fc857ff55cdec003826` | `main` |
 | 78 | 2026-12-28 | nonllis 迭代路线图与综合验收（评测先行 P0–P5） | `5960385898a609c7d389b8b52f3c14116fe12f1c` | `main` |

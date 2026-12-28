@@ -460,3 +460,25 @@
 - 验证　OMP 原脚本 review-close.mjs 的 close 和 handoff 在 EMFILE 后单独重跑通过
 - 复核　independent review (/root/auto_confirm_review, /root/auto_spec_review, /root/auto_help_final): 独立复审通过。已核实自动选择实现、配置与角色兼容、宿主证据、测试和规范。最终 24 个文件与已评审树 2cccdd4e9559119b72d5f6f54c67502dfe6f391f 一致。
 - 记录　Codex 使用原生角色说明和技能提示，自动偏好不授予覆盖权限。Pi 自动路径分传模型和等级，避免同名 ID 歧义。
+
+
+## Session 81: 发布 nonllis 0.9.0 到公共 npm 并同步 GitHub main
+<!-- nonllis:session 81 -->
+
+- **Date**: 2026-12-28 · **Task**: 12-28-npm-release-090 · **Branch**: `main`
+- 摘要　公共 npm 已发布 nonllis@0.9.0 并更新 latest，下载包与评审候选逐字节一致，GitHub main 已同步版本提交。
+- 提交　`891adda9260f39aeec53a98d146f0d7a72aba3f0` chore(release): 发布 nonllis 0.9.0
+- 验证　npm ci 通过
+- 验证　npm run build 通过
+- 验证　npm run typecheck 通过
+- 验证　npm test 在隔离目录补齐 Git 基线后 7252 项通过
+- 验证　npm run test:install 通过
+- 验证　npm run test:pi 通过
+- 验证　npm run test:delegate 通过
+- 验证　npm run test:codex 通过
+- 验证　npm run test:omp 通过
+- 验证　npm publish --dry-run 与 129 项白名单核对通过
+- 验证　npm view latest 0.9.0、SHA-512 与下载包 cmp 验证通过
+- 验证　npm install -g nonllis@latest 隔离全新安装和从 0.8.0 升级验证通过
+- 复核　independent review (/root/npm090_review): 独立评审通过，已核实发行字段、文档和任务材料共五个文件、隔离构建、三宿主验证、129 项包清单和发布摘要，提交树与候选树 900bd321 一致。
+- 记录　发布包 SRI 为 sha512-jZBRLGIeetLDZZ6ZuExZY7HAzc7cbvsEOQ4cIx7XvqI0wDYeiwuTets4PLcuaI1ydbNnzeUzRRKeJg/8R2tOTQ==。
