@@ -390,3 +390,19 @@
 - 记录　dispatch: worker=0 reviewer=5，终审约 2 分钟，前四次未单独计时。修复首审和旧标注、重试成本、超时矛盾与短提交号，复验通过。
 - 记录　Qwen 同请求路由，后端未知。严格 946→945，业务 1028→1002，流程已知 931→958/990。收尾一致性和评审派发风险仍在，仅供本地评估。
 - 待办　V0.8 隔离构建和验收本地发行包。
+
+
+## Session 77: V0.8 构建和验收 nonllis 0.8.0 本地发行包
+<!-- nonllis:session 77 -->
+
+- **Date**: 2026-12-28 · **Task**: 12-26-local-release-080 · **Branch**: `main`
+- 摘要　构建验收 nonllis 0.8.0 本地评估包，验证三宿主版本与旧项目升级。
+- 提交　`9c03a41fffd9b58ee198d4d16a4201d568a6da00` chore(release): 构建并验收 nonllis 0.8.0 本地评估包
+- 验证　两份隔离 npm ci --offline 和 npm run build、verify.py 核对 CLI、MCP、插件版本及四版离线升级通过
+- 验证　npm run typecheck、npm test 7241 项、node --test bench/test/*.test.mjs 299 项、Node 22 子集 300 项、git diff --cached --check 通过
+- 验证　npm run test:install、test:pi、test:codex -- install、test:codex、test:delegate、test:omp、session-upgrade.py 通过
+- 验证　sha256sum -c SHA256SUMS 及两组 audit.mjs 离线复算通过
+- 复核　independent review (acp_reviewer /root/review080): 独立评审通过，核对七份暂存文件、版本来源、128 文件白名单、两份构建、留档摘要、旧项目兼容与三宿主回归。
+- 记录　dispatch: worker=0 reviewer=1（约 1 分半）。原有清单改动保持未暂存。
+- 记录　留档 dist/releases/0.8.0/。Linux x64 回环验证，未测 Node 20 和其他平台。业务交付与误报仍有风险，未发布、推送或更新用户安装。
+- 待办　父任务另行汇总 P0–P5 全部验收结果，复核业务、评审和收尾风险。

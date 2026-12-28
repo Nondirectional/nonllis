@@ -1,9 +1,9 @@
 {
   "name": "12-26-local-release-080",
   "title": "V0.8 构建和验收 nonllis 0.8.0 本地发行包",
-  "status": "in_progress",
+  "status": "completed",
   "created_at": "2026-12-26",
-  "completed_at": null,
+  "completed_at": "2026-12-28",
   "branch": "main",
   "parent": "12-26-evaluation-first-roadmap",
   "notes": "",
