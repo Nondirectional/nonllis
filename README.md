@@ -2,13 +2,13 @@
 
 在 Pi、Codex CLI 和 omp 之间共享任务、工程规范、工作树、日志和五个子代理角色。在没有 `.nonllis/` 的目录也能调研、评审或管理模型。已有项目无需重新初始化，切换窗口时显式选择要接续的任务。
 
-本地版 0.7.0 新增两条只读命令。用 [`nonllis spec draft`](#预览项目知识草稿) 从项目入口和验证脚本生成草稿，用 [`nonllis spec doctor`](#检查规范并回查历史) 查规范覆盖、同路径历史和回归测试。已有项目可直接使用。
+本地评估版 0.8.0 新增三条只读命令。用 [`nonllis explain` 和 `nonllis check`](#解释评审要求与预检收尾) 查看评审要求和收尾阻碍，用 [`nonllis stats`](#查看交付统计) 汇总项目日志或评测明细。已有项目无需重新初始化。
 
 用 `nonllis context codex --json` 查看指引和来源，也可将宿主换成 `pi` 或 `omp`。七类任务建议由用户按需选择。仓库中的 `bench/` 可对照六种配置，查看交付、评审和用量明细。
 
 ## 快速上手
 
-需要 Node.js 20+、npm、Git 和所选宿主。只需安装你要使用的宿主。运行 `npm install -g nonllis` 安装 npm 上的最新版 CLI。安装本地版时，将构建好的包复制到目标设备，改用 `npm install -g --offline ./nonllis-0.7.0.tgz`。
+需要 Node.js 20+、npm、Git 和所选宿主。只需安装你要使用的宿主。运行 `npm install -g nonllis` 安装 npm 上的最新版 CLI。安装本地版时，将构建好的包复制到目标设备，改用 `npm install -g --offline ./nonllis-0.8.0.tgz`。
 
 安装 CLI 后，选择要接入的宿主。以下以 Codex 为例。
 
