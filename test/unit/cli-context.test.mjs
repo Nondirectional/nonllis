@@ -1130,6 +1130,14 @@ it('根成员按线异地检出时保留纪律根元数据，主检出的同名�
     .toEqual([['src/main.ts', 'planned'], ['src/other.ts', 'changed']]);
   expect(result.matches.find(m => m.file.endsWith('meta.md'))?.hits.map(h => h.path))
     .toContain('.nonllis/spec/shared/meta.md');
+  for (const [key, path] of Object.entries({ main: 'src/main.ts', private: 'lines/yt/backend/private.ts',
+    other: '.nonllis/spec/lines/yt/secret.md' })) save(join(dot, 'spec/shared', key + '.md'), rule(path));
+  const inspect = () => diagnose('pi', [], { session }, fx.platform);
+  const before = await inspect();
+  save(join(fx.platform, 'lines/yt/backend/private.ts'), 'private');
+  save(join(dot, 'spec/lines/yt/secret.md'), 'private');
+  expect(await inspect()).toEqual(before);
+  expect(before.issues.filter(i => i.kind === 'missing-target').map(i => i.rule)).toContain('src/main.ts');
 });
 
 it('线容器和成员都在根时，只过滤实际线前缀，保留单文件与本仓已有目录', async () => {
@@ -1231,6 +1239,8 @@ it('根成员作为最后的兜底，单字母成员也按较具体的逻辑路�
   expect(result.matches.find(m => m.file.endsWith('code.md'))?.hits).toEqual([
     { path: 'a/src/main.ts', memberPath: 'src/main.ts', rule: 'src/main.ts', kind: 'exact', source: 'both' },
   ]);
+  const report = await diagnose('pi', ['a/src/main.ts'], {}, fx.platform);
+  expect(report.issues.filter(i => i.kind === 'missing-target')).toEqual([]);
 });
 
 it.each([
@@ -1774,3 +1784,137 @@ it.each(['discover', 'held-discover', 'held', 'steady', 'detached', 'adopt', 'fa
     }
   },
 );
+
+const diagnose = (host, paths, options = {}, project = cwd) =>
+  matchSpecs(root, { kind: 'specDoctor', host, paths, ...options }, project);
+
+it.each(hosts)('%s 规范诊断关联同路径归档、日志和测试，历史原文不进入结果', async host => {
+  git('init', '-q', '-b', 'main');
+  active('normal');
+  save(join(dot, 'tasks', name, 'prd.md'), plan('src/a.ts'));
+  save(join(dot, 'spec/index.md'), '# Index');
+  save(join(dot, 'spec/base.md'), rule('src'));
+  save(join(dot, 'spec/gone.md'), rule('removed.ts'));
+  save(join(dot, 'spec/limit.md'), rule('src/*.ts').replace('read-when:', 'max-lines: 1\nread-when:'));
+  save(join(dot, 'spec/bad.md'), 'PRIVATE');
+  save(join(cwd, 'src/a.ts'), 'file');
+  save(join(cwd, 'test/aaa.ts'), 'test');
+  save(join(cwd, 'test/a.test.ts'), 'test');
+  save(join(cwd, 'test/gone.ts'), 'test');
+  git('add', '.');
+  git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'PRIVATE\n\nTask: 01-01-old');
+  const commit = git('rev-parse', 'HEAD').trim();
+  const archive = '.nonllis/tasks/archive/2026-01/01-01-old';
+  save(join(cwd, archive, 'task.json'), { name: '01-01-old', status: 'completed', title: 'PRIVATE' });
+  save(join(dot, 'workspace/non/journal-1.md'), '## Session 1: PRIVATE\n**Task**: 01-01-old\n| `' + commit + '` | PRIVATE |');
+  rmSync(join(cwd, 'test/gone.ts'));
+  const before = tree(home);
+  const result = await diagnose(host, ['other.ts'], { session });
+  expect(result.history).toEqual([expect.objectContaining({
+    task: '01-01-old', commit, paths: ['src/a.ts'], archive,
+    journal: { path: '.nonllis/workspace/non/journal-1.md', session: 1 },
+    tests: [{ path: 'test/a.test.ts', present: true, sameName: true },
+      { path: 'test/aaa.ts', present: true, sameName: false }, { path: 'test/gone.ts', present: false, sameName: false }],
+  })]);
+  expect(result.issues.map(i => i.kind)).toEqual(['uncovered', 'invalid-metadata', 'missing-target', 'over-limit']);
+  expect(printMatches(result, false)).toContain('已失效');
+  expect(printMatches(result, true)).not.toContain('PRIVATE');
+  expect((await diagnose(host, ['other.ts'])).history).toEqual([]);
+  expect((await diagnose(host, [])).issues).toHaveLength(3);
+  expect(tree(home)).toEqual(before);
+  save(join(dot, 'tasks/archive/2026-02/01-01-old/task.json'), { name: '01-01-old', status: 'completed', line: 'sf' });
+  expect((await diagnose(host, ['src/a.ts'])).history).toEqual([]);
+});
+
+it.each(hosts)('%s 旧指针按目录确认客户线，配置丢失时拒绝混入同名规范或历史', async host => {
+  const fx = makePolyrepo(join(home, 'doctor'), { lines: ['hy', 'sf'] });
+  const meta = join(fx.platform, '.nonllis');
+  save(join(meta, 'RUNTIME/sessions', keys[host] + '.json'), { task: name, checkout: '.' });
+  save(join(meta, 'tasks/lines/sf', name, 'task.json'), { name, title: 'task', status: 'in_progress' });
+  save(join(meta, 'spec/lines/sf/code.md'), rule('src'));
+  save(join(meta, 'spec/lines/hy/code.md'), rule('PRIVATE'));
+  const member = fx.lineRepo('sf', 'backend');
+  save(join(member, 'src/a.ts'), 'a');
+  save(join(member, 'test/a.test.ts'), 'test');
+  await fx.git(['add', 'src', 'test'], member);
+  await fx.git(['-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'test\n\nTask: 01-01-old'], member);
+  const oid = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: member, encoding: 'utf8' }).trim();
+  save(join(meta, 'workspace/non/journal-1.md'), '## Session 1: old\n**Task**: 01-01-old\n| `' + oid + '` | old |');
+  const archive = join(meta, 'tasks/archive/2026-01/01-01-old/task.json');
+  const record = { name: '01-01-old', status: 'completed', line: 'hy' };
+  save(archive, record);
+  const run = () => diagnose(host, ['backend/src/a.ts'], { session }, fx.platform);
+  const initial = await run();
+  expect(initial.line).toBe('sf');
+  expect(initial.matches.map(m => m.file)).toEqual(['.nonllis/spec/lines/sf/code.md']);
+  expect(initial.history).toEqual([]);
+  expect(JSON.stringify(initial)).not.toContain('PRIVATE');
+  save(archive, { ...record, line: 'sf' });
+  expect((await run()).history[0].tests[0].path).toBe('backend/test/a.test.ts');
+  save(join(fx.platform, 'shared.ts'), 'shared');
+  save(join(fx.platform, 'test/hy.test.ts'), 'hy');
+  await fx.git(['add', 'shared.ts', 'test'], fx.platform);
+  await fx.git(['-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'hy\n\nTask: 01-01-old'], fx.platform);
+  const platform = () => diagnose(host, ['shared.ts'], { session }, fx.platform);
+  expect((await platform()).history).toEqual([]);
+  save(join(meta, 'tasks/lines/hy/01-01-old/task.json'), { ...record, status: 'in_progress' });
+  expect((await platform()).history).toEqual([]);
+  expect((await run()).history).toEqual([]);
+  fx.removeReposJson();
+  const before = tree(fx.platform);
+  await expect(run()).rejects.toThrow(/Restore repos.json lines|客户线/);
+  expect(tree(fx.platform)).toEqual(before);
+});
+
+it('规范诊断不向父仓借历史，不允许自由 Git 参数', async () => {
+  git('init', '-q', '-b', 'main');
+  save(join(dot, 'spec/index.md'), '# Index');
+  const nested = join(cwd, 'sub');
+  save(join(nested, '.nonllis/spec/index.md'), '# Index');
+  git('add', '.');
+  git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'nested');
+  const info = await diagnose('pi', ['src/file'], {}, nested);
+  expect(info.history).toEqual([]);
+  expect(info.warnings.join()).toContain('Git');
+  await expect(inspectionExec(cwd)('git', ['log', '--all'], { cwd })).rejects.toThrow('Unexpected');
+  await expect(diagnose('pi', ['../escape'])).rejects.toThrow();
+});
+
+it('无路径诊断区分无法路由的 ./ 前缀和合法目录尾斜线', async () => {
+  save(join(cwd, 'src/a.ts'), 'file');
+  save(join(dot, 'spec/index.md'), '# Index');
+  save(join(dot, 'spec/base.md'), rule('./src/a.ts'));
+  save(join(dot, 'spec/dir.md'), rule('src/'));
+  expect((await diagnose('pi', [])).issues).toEqual([{ kind: 'invalid-rule', path: '.nonllis/spec/base.md' }]);
+});
+
+it('任务树未绑定根成员时仍查可见成员的裸规则，显式前缀不能跨仓回退', async () => {
+  const { fx, code } = await movingTree();
+  fx.writeReposJson({ repos: [...DEFAULT_REPOS_JSON.repos, { id: 'platform', path: '.' }] });
+  const base = join(fx.platform, '.nonllis/spec');
+  save(join(base, 'bare.md'), rule('new.ts'));
+  save(join(base, 'scoped.md'), rule('frontend/new.ts'));
+  save(join(code, 'new.ts'), 'new');
+  save(join(code, 'frontend/new.ts'), 'nested');
+  const result = await diagnose('pi', [], { session }, fx.platform);
+  expect(result.matches.map(m => m.file)).toContain('.nonllis/spec/bare.md');
+  expect(result.issues.filter(i => i.kind === 'missing-target').map(i => i.rule)).toEqual(['frontend/new.ts']);
+});
+
+it('清单声明本身不能证明成员目录已经存在', async () => {
+  const fx = makePolyrepo(join(home, 'future-member'), { lines: [] });
+  fx.writeReposJson({ repos: [{ id: 'future', path: 'future' }] });
+  save(join(fx.platform, '.nonllis/spec/shared/future.md'), rule('future/'));
+  const missing = async () => (await diagnose('pi', [], {}, fx.platform)).issues.filter(i => i.kind === 'missing-target');
+  expect(await missing()).toHaveLength(1);
+  mkdirSync(join(fx.platform, 'future'));
+  expect(await missing()).toEqual([]);
+});
+
+it('规范元数据按路由保留 BOM，不能在无路径诊断中漏报', async () => {
+  save(join(dot, 'spec/index.md'), '# Index');
+  save(join(cwd, 'src/a.ts'), 'file');
+  save(join(dot, 'spec/bom.md'), '\uFEFF' + rule('src'));
+  expect((await diagnose('pi', ['src/a.ts'])).matches).toEqual([]);
+  expect((await diagnose('pi', [])).issues).toEqual([{ kind: 'invalid-metadata', path: '.nonllis/spec/bom.md' }]);
+});

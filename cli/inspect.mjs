@@ -16,6 +16,10 @@ import { checkoutLocationMatches, isValidLineName, projectWorktrees, resolvePoly
 import { bind as ompBind, identity as ompIdentity } from '../omp/session.ts';
 import { ompHome } from './home.ts';
 
+// 不接收用户路径或修订参数。NUL 分隔能区分带换行的文件名和提交正文。
+export const historyArgs = Object.freeze(['log', '-128', '--no-notes', '--no-show-signature', '--no-color',
+  '--no-decorate', '--no-ext-diff', '--no-textconv', '--no-renames', '--name-only', '-z', '--format=%x00%H%x00%B', 'HEAD', '--']);
+
 // 多仓和关联工作树可能有各自的过滤器。预览只允许当前渲染器用到的只读查询，
 // 禁止刷新索引、递归启动子模块内的 Git、执行监视器或调用外部内容转换。
 export function inspectionExec(cwd, warnings = []) {
@@ -31,7 +35,8 @@ export function inspectionExec(cwd, warnings = []) {
     const [name, op] = args;
     const flags = ['--no-optional-locks', '-c', 'core.fsmonitor=false'];
     if (command !== 'git') throw Error('Unexpected command during inspection');
-    if (['status', 'ls-files', 'diff'].includes(name)) {
+    const history = name === 'log' && args.length === historyArgs.length && historyArgs.every((a, i) => args[i] === a);
+    if (history || ['status', 'ls-files', 'diff'].includes(name)) {
       // 仅仅读取分离索引也会刷新 sharedindex 的时间戳。不能通过读取索引本身判断是否启用。
       const location = await run('git', [...flags, 'rev-parse', '--absolute-git-dir', '--show-toplevel'], opts);
       if (location.killed || location.code !== 0) return location;
@@ -59,7 +64,7 @@ export function inspectionExec(cwd, warnings = []) {
     } else if (name === 'diff' && op === '--name-only' && !args.at(-1).startsWith('-') &&
         (args.length === 3 || (args.length === 4 && args[2] === '-z'))) {
       args = [name, '--no-ext-diff', '--no-textconv', ...args.slice(1), '--'];
-    } else if (!(name === 'worktree' && op === 'list' ||
+    } else if (!history && !(name === 'worktree' && op === 'list' ||
         ['rev-parse', 'for-each-ref', 'ls-files'].includes(name))) {
       throw Error('Unexpected command during inspection');
     }

@@ -81,3 +81,12 @@ it("规范查询仅允许路径或明确会话，重复路径由匹配器归并"
     "spec match pi --path x --json --json", "spec match pi --session a --session b", "spec match pi --path a --dry-run",
     "context pi --path a", "init --path a"]) expect(() => parseCommand(cmd.split(" ")), cmd).toThrow();
 });
+
+it("规范诊断与安装诊断独立，拒绝写入或无关参数", () => {
+  expect(parseCommand(["spec", "doctor", "pi"])).toMatchObject({ kind: "specDoctor", paths: [] });
+  expect(parseCommand(["spec", "doctor", "omp", "--profile", "work", "--path", "foo", "--json"]))
+    .toMatchObject({ kind: "specDoctor", profile: "work", paths: ["foo"], json: true });
+  for (const args of [["--dry-run"], ["--entry", "status"], ["--profile", "other"], ["--json", "--json"]]) {
+    expect(() => parseCommand(["spec", "doctor", "codex", ...args])).toThrow();
+  }
+});

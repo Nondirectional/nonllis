@@ -25,10 +25,11 @@ async function main(cmd) {
       return console.log(cmd.action ? setOmpSetting(home.agent, cmd.command, cmd.action) : manageOmp(root, home, cmd));
     }
     case "draft": return console.log(printDraft(draftSpec(), cmd.json));
+    case "specDoctor":
     case "match":
     case "context":
       try {
-        if (cmd.kind === "match") return console.log(printMatches(await matchSpecs(root, cmd), cmd.json));
+        if (cmd.kind !== "context") return console.log(printMatches(await matchSpecs(root, cmd), cmd.json));
         return console.log(printContext(await previewContext(root, cmd), cmd.json));
       } catch (error) {
         if (!cmd.json) throw error;

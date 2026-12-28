@@ -160,12 +160,31 @@ function otherLine(path: string, line?: string | null) {
   return match !== null && match[1] !== line;
 }
 
+/** 查询和路由共用检出归属，避免异地根成员回退到平台的同名文件。传入已校验的逻辑路径。 */
+export function specPathResolver(ctx: Scope, scope = layout(ctx)) {
+  const { members, lines } = scope;
+  const checkouts = lineCheckouts(ctx, lines);
+  const line = ctx.repos ? ctx.line ?? null : undefined;
+  const tree = ctx.repos && ctx.worktreePath && posix.normalize(ctx.worktreePath).replace(/\/$/, "");
+  const memberFor = (path: string) => members.find(p => p !== "." && under(path, p));
+  function locate(path: string) {
+    // 根成员的代码可在另一条线，纪律文件仍归平台。在两个检出之间按逻辑路径选择唯一的改动来源。
+    const member = memberFor(path);
+    const owner = member ?? (members.includes(".") && !under(path, ".nonllis") ? "." : undefined);
+    const repo = owner ? ctx.repos?.find(repo => repo.path === owner) : undefined;
+    if (otherLine(path, line) || physicalLine(path, member, checkouts, lines) || (tree && under(path, tree)) || (owner && !repo)) {
+      return null;
+    }
+    return { member, repo };
+  }
+  return { locate, memberFor };
+}
+
 /** 没有 exec 时只匹配计划，启动回执无须再次运行 Git。完整查询才读取每一项匹配依据。 */
 export async function specAdvice(ctx: Scope, exec?: ExecFn, explicit: string[] = [], all = false) {
   const warnings: string[] = [];
   const scope = layout(ctx);
-  const { members, lines } = scope;
-  const tree = ctx.repos && ctx.worktreePath && posix.normalize(ctx.worktreePath).replace(/\/$/, "");
+  const { members } = scope;
   const line = ctx.repos ? ctx.line ?? null : undefined;
   const specRoot = () => checkedPath(ctx.root, ".nonllis/spec", true);
   const dir = exec && specRoot();
@@ -173,17 +192,13 @@ export async function specAdvice(ctx: Scope, exec?: ExecFn, explicit: string[] =
   const changes = exec && (hasSpecs || all) ? await collectChangedFiles(exec, inputsFor(ctx)) : undefined;
   // Git 采集不能锁定用户的工作区。先复核布局，再同轮读取 PRD 和规范，避免混用新计划和旧规则。
   if (changes && JSON.stringify(scope) !== JSON.stringify(layout(ctx))) throw Error("成员布局已变化，请重新查询。");
-  const checkouts = lineCheckouts(ctx, lines);
+  const { locate } = specPathResolver(ctx, scope);
   const plan = readPlan(ctx);
   const candidates = new Map<string, SpecCandidate>();
   function add(path: string, planned: boolean, from?: string) {
-    // 根成员的代码可在另一条线，纪律文件仍归平台。在两个检出之间按逻辑路径选择唯一的改动来源。
-    const member = members.find(p => p !== "." && under(path, p));
-    const owner = member ?? (members.includes(".") && !under(path, ".nonllis") ? "." : undefined);
-    const repo = owner && ctx.repos?.find(repo => repo.path === owner);
-    if (otherLine(path, line) || physicalLine(path, member, checkouts, lines) || (tree && under(path, tree)) || (owner && !repo)) {
-      return false;
-    }
+    const target = locate(path);
+    if (!target) return false;
+    const { member, repo } = target;
     if (!planned && from !== (repo ? repo.root : ctx.root)) return false;
     const old = candidates.get(path);
     if (old) {

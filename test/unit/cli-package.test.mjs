@@ -106,6 +106,8 @@ it.skipIf(!existsSync(archive))("离线全局安装，从项目目录调用，�
   expect(run(bin, ["init"])).toContain("创建");
   expect(run(bin, ["init"])).toContain("跳过");
   for (const host of ["pi", "codex", "omp"]) {
+    const report = JSON.parse(run(bin, ["spec", "doctor", host, "--path", "new.ts", "--json"]));
+    expect(report.issues).toContainEqual({ kind: "uncovered", path: "new.ts" });
     const result = JSON.parse(run(bin, ["context", host, "--entry", "status", "--json"]));
     expect(result.entry.body).toContain("只读");
     const guided = JSON.parse(run(bin, ["context", host, "--guide", "review", "--json"]));

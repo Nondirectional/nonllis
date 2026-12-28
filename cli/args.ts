@@ -17,6 +17,8 @@ nonllis context <pi|codex|omp> [--session ID] [--phase start|turn|compact] [--en
   只读预览当前包的指引及来源。默认预览新会话普通输入。仅 omp 接受 --profile，只有 turn 可选入口或类型。
   --guide 支持 ${guideNames.join("、")}。
 nonllis spec draft [--json]                   只读预览当前目录的项目知识草稿，无需初始化
+nonllis spec doctor <pi|codex|omp> [--path 路径]... [--session ID] [--json]
+  只读检查规范元数据，按显式路径和计划回查归档与回归测试。仅 omp 接受 --profile。
 nonllis spec match <pi|codex|omp> [--path 路径]... [--session ID] [--json]
   只读匹配相对路径。指定会话时合并本任务 PRD 计划和 Git 改动，否则需显式提供路径。仅 omp 接受 --profile。
 nonllis submodel <codex|pi>                  交互配置全局偏好，非终端只列出
@@ -34,7 +36,7 @@ update 刷新已安装的宿主集成。升级 CLI 请先全局安装新版 tgz�
 nonllis --help | --version`;
 
 /** 只读参数独立解析，防止诊断参数误触安装或设置操作。 */
-function inspectionCommand(argv: string[], kind: "context" | "match") {
+function inspectionCommand(argv: string[], kind: "context" | "match" | "specDoctor") {
   const { positionals, values, tokens } = parseArgs({
     args: argv, allowPositionals: true, tokens: true,
     options: {
@@ -47,8 +49,8 @@ function inspectionCommand(argv: string[], kind: "context" | "match") {
   const { session, entry, guide, profile, phase = "turn" } = values;
   const keys = tokens.filter(t => t.kind === "option").map(t => t.name).filter(key => key !== "path");
   const paths = values.path ?? [];
-  const invalid = kind === "match"
-    ? (!session && !paths.length) || [entry, guide, values.phase].some(v => v !== undefined) || paths.some(p => !p)
+  const invalid = kind !== "context"
+    ? (kind === "match" && !session && !paths.length) || [entry, guide, values.phase].some(v => v !== undefined) || paths.some(p => !p)
     : paths.length > 0;
   if (invalid || positionals.length !== 1 || !["pi", "codex", "omp"].includes(host) ||
       new Set(keys).size !== keys.length || (profile !== undefined && host !== "omp") ||
@@ -58,7 +60,7 @@ function inspectionCommand(argv: string[], kind: "context" | "match") {
       [session, profile].some(v => v !== undefined && (!v || v !== v.trim() || /[\x00-\x1f\x7f]/.test(v)))) {
     throw new Error("参数无效。\n" + usage);
   }
-  if (kind === "match") return { kind, host, session, paths, profile, json: !!values.json } as const;
+  if (kind !== "context") return { kind, host, session, paths, profile, json: !!values.json } as const;
   return { kind, host, phase, session, entry, guide, profile, json: !!values.json } as const;
 }
 
@@ -71,6 +73,7 @@ export function parseCommand(argv: string[]) {
     throw new Error("参数无效。\n" + usage);
   }
   if (argv[0] === "context") return inspectionCommand(argv.slice(1), "context");
+  if (argv[0] === "spec" && argv[1] === "doctor") return inspectionCommand(argv.slice(2), "specDoctor");
   if (argv[0] === "spec" && argv[1] === "match") return inspectionCommand(argv.slice(2), "match");
   const { positionals, values } = parseArgs({
     args: argv, allowPositionals: true, options: {

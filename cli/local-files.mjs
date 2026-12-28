@@ -8,7 +8,7 @@ export function localStat(root, path, directory = false) {
   return stat;
 }
 
-export function localText(root, path, limit = 128 * 1024) {
+export function localText(root, path, limit = 128 * 1024, preserveBOM = false) {
   const before = localStat(root, path);
   if (!before) return;
   if (before.size > limit) throw Error('文件过大');
@@ -25,7 +25,7 @@ export function localText(root, path, limit = 128 * 1024) {
       n += count;
     }
     if (n !== stat.size) throw Error('文件大小变化');
-    return new TextDecoder('utf-8', { fatal: true }).decode(buffer.subarray(0, n));
+    return new TextDecoder('utf-8', { fatal: true, ignoreBOM: preserveBOM }).decode(buffer.subarray(0, n));
   } finally {
     closeSync(fd);
   }

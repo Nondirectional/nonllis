@@ -1,0 +1,12 @@
+{
+  "name": "12-26-spec-history-doctor",
+  "title": "P4.2 按路径检索历史经验并诊断规范健康度",
+  "status": "in_progress",
+  "created_at": "2026-12-26",
+  "completed_at": null,
+  "branch": "main",
+  "parent": "12-26-evaluation-first-roadmap",
+  "notes": "",
+  "tier": "large",
+  "tier_base": "large"
+}

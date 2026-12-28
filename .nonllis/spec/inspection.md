@@ -3,6 +3,7 @@ applies-to:
   - cli/inspect.mjs
   - cli/context.mjs
   - cli/spec.mjs
+  - cli/doctor.mjs
   - cli/draft.mjs
   - cli/local-files.mjs
   - extensions/nonllis/spec-advice.ts
@@ -56,6 +57,10 @@ max-lines: 80
 ## 未初始化的项目
 
 `spec draft` 的根是调用目录。只探测固定候选和主检出清单，用 `localText` 限制读取量与文件类型。只输出已知脚本名和说明位置。例如 `scripts.test` 即使含环境变量也只生成 `npm run test`，不回显正文。链接和无写端管道用构建后的 CLI 做限时回归，避免同步读取挂住测试进程。
+
+## 规范诊断和归档
+
+`spec doctor` 与路由共用 `specPathResolver` 和原始元数据语义，保留 BOM 和规则里的 `./`。用完整清单判断显式前缀，只在绑定检出核实目标。部分任务树仍检查可见成员的裸规则，异地根成员缺文件时不能拿平台文件补。曾只核对归档名，误把另一线的同名活动提交归入旧任务。遇到同名目录跳过，多仓还要凭同一日志段的任务名和工作提交确认。历史原文不参与注入。
 
 ## Git 也可能写文件
 
