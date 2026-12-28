@@ -23,8 +23,9 @@ import { writeFileAtomic } from "../nonllis/atomic.ts";
 import { defineTool, parseFrontmatter, type ExtensionAPI, type ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 
 import { discoverAgents, preferencePath, roleFiles, type AgentConfig } from "./agents.ts";
-import { builtinPreference, verifyModelFields, editModelFields, isThinkingLevel, parseModelSpec, parseThinkingSpec, THINKING_TEXT, type Change } from "./model-edit.ts";
+import { policyFlags, builtinPreference, verifyModelFields, editModelFields, isThinkingLevel, parseModelSpec, parseThinkingSpec, THINKING_TEXT, type Change } from "./model-edit.ts";
 export { parseModelSpec, parseThinkingSpec, setFrontmatterField, type Change } from "./model-edit.ts";
+import { automatic, candidates } from "./auto.ts";
 import { isSubagent, THINKING_LEVELS } from "./config.ts";
 
 // ---------------------------------------------------------------------------
@@ -61,6 +62,8 @@ export function buildTargets(agents: AgentConfig[]): Target[] {
  */
 export function findTarget(targets: Target[], id: string): Target | undefined {
   const wanted = id.trim().toLowerCase();
+  if (wanted === "all" && targets.some(t => t.id.toLowerCase() === "bc:all")) return undefined;
+  if (wanted === "all") return { kind: "role", role: "*", id: "all", short: "all", file: "", supportsThinking: true };
   // 1) 完整 id；2) 去掉 bc: 前缀后的 id（bc:thinking → thinking，让批量目标不会被同名角色抢走）；
   // 3) 裸角色名。前两步只在"非角色目标"上回退，所以自定义角色叫 thinking 时，裸写 thinking 仍命中批量目标。
   return (
@@ -109,7 +112,10 @@ function describeRole(agent: AgentConfig | undefined, ctx: SubmodelCtx): string 
   if (!agent) return "未找到角色文件";
   const parts = [agent.model ?? `(model 默认 → ${inheritText(ctx)})`];
   if (agent.thinking) parts.push(`thinking=${agent.thinking}`);
-  for (const key of ["model", "thinking"] as const) {
+  if (agent.model === "auto" || agent.thinking === "auto") {
+    parts.push("strategy=" + (agent.auto?.strategy ?? "balanced"), "maxThinking=" + (agent.auto?.maxThinking ?? "未设"));
+  }
+  for (const key of ["model", "thinking", "strategy", "maxThinking"] as const) {
     const origin = agent.origins?.[key];
     if (origin && origin !== agent.filePath) parts.push(`${key} 由 ${origin} 覆盖`);
   }
@@ -136,10 +142,14 @@ export function buildTable(agents: AgentConfig[], ctx: SubmodelCtx): string {
     const warning = registryWarning(a.model, ctx);
     if (warning) lines.push(`  ⚠ ${warning}`);
   }
+  if (agents.some(automatic)) {
+    const choices = candidates(() => ctx.modelRegistry.getAvailable());
+    lines.push("自动选择候选（仅供 selection，须满足固定项和上限）", JSON.stringify(choices));
+  }
   if (agents.length === 0) lines.push("  （没有找到任何角色文件）");
   lines.push(`  ${THINKING_TARGET_ID.padEnd(24)} ${describeThinkingSummary(agents)}`);
   lines.push("", "写入 Pi 角色文件，下次 acp_delegate 派发重读。.nonllis/agents.json 中 Pi 或共享配置优先，本命令不改该文件。");
-  lines.push(`修改：/submodel（交互）· /submodel set <${TARGET_PREFIX}role> <provider/id[:thinking]> · /submodel reset <${TARGET_PREFIX}role> [model|thinking]`);
+  lines.push(`修改：/submodel（交互）· /submodel set <${TARGET_PREFIX}role> <provider/id[:thinking]|auto> · /submodel reset <${TARGET_PREFIX}role> [model|thinking]`);
   return lines.join("\n");
 }
 
@@ -178,7 +188,7 @@ function listModels(ctx: SubmodelCtx): Array<{ value: string; label: string }> {
 
 /** 对 pi 模型注册表做校验（仅警告，不阻断：可能是刚加的模型还没进注册表）。 */
 function registryWarning(model: string | null | undefined, ctx: SubmodelCtx): string | undefined {
-  if (!model) return undefined;
+  if (!model || model === "auto") return undefined;
   const slash = model.indexOf("/");
   const provider = slash > 0 ? model.slice(0, slash) : "";
   const id = slash > 0 ? model.slice(slash + 1) : "";
@@ -226,8 +236,11 @@ function prepareEdit(role: AgentConfig, change: Change): Edit {
 /** 先校验角色与项目配置，再原子替换文件。部分失败时倒序还原，保留并报告并发修改。 */
 export function applyChange(agents: AgentConfig[], target: Target | undefined, change: Change, ctx: SubmodelCtx): ApplyResult {
   if (!target) return { ok: false, error: `未知 target。可用：${buildTargets(agents).map((t) => t.id).join(", ")}` };
-  if (change.thinking != null && !isThinkingLevel(change.thinking)) {
+  if (change.thinking != null && change.thinking !== "auto" && !isThinkingLevel(change.thinking)) {
     return { ok: false, error: `无效 thinking "${change.thinking}"，可选：${THINKING_TEXT}` };
+  }
+  if (target.kind === "thinking" && (change.thinking === "auto" || change.strategy !== undefined || change.maxThinking !== undefined)) {
+    return { ok: false, error: "批量自动配置请明确指定 all，如 /submodel set all thinking auto" };
   }
   if (target.kind === "thinking" && change.model !== undefined) return { ok: false, error: "bc:thinking 只改 thinking" };
   if (change.model === undefined && change.thinking === undefined) return { ok: false, error: "未提供需要修改的字段" };
@@ -235,7 +248,7 @@ export function applyChange(agents: AgentConfig[], target: Target | undefined, c
     const parsed = parseModelSpec(change.model, undefined);
     if ("error" in parsed) return { ok: false, error: parsed.error };
   }
-  const roles = target.kind === "thinking" ? agents : agents.filter(a => a.name === target.role);
+  const roles = target.kind === "thinking" || target.id === "all" ? agents : agents.filter(a => a.name === target.role);
   if (!roles.length) return { ok: false, error: "没有可写的角色文件" };
   const written: Edit[] = [];
   try {
@@ -293,7 +306,7 @@ export function formatResult(r: ApplyResult): string {
 // 交互流程
 // ---------------------------------------------------------------------------
 
-const INHERIT = "⟲ 清除角色文件的 model 和 thinking（项目覆盖保留）";
+const INHERIT = "⟲ 清除角色文件的 model、thinking 和自动策略（项目覆盖保留）";
 const MANUAL = "⌨ 手动输入 provider/id …";
 const KEEP = "（保持不变）";
 const CLEAR = "（清除）";
@@ -316,9 +329,11 @@ async function interactive(pi: ExtensionAPI, ctx: ExtensionCommandContext): Prom
     items.push(label);
   }
 
+  const batch = "all · 全部角色";
+  if (findTarget(targets, "all")) items.push(batch);
   const picked = await ctx.ui.select("子代理模型：选择要配置的目标（Esc 取消）", items);
   if (picked === undefined) return;
-  const target = byLabel.get(picked);
+  const target = picked === batch ? findTarget(targets, "all") : byLabel.get(picked);
   if (!target) return;
 
   const change: Change = {};
@@ -328,29 +343,56 @@ async function interactive(pi: ExtensionAPI, ctx: ExtensionCommandContext): Prom
     change.thinking = v === CLEAR ? null : v;
   } else {
     const models = listModels(ctx);
-    const choice = await ctx.ui.select(`${target.short}：选择模型`, [INHERIT, MANUAL, ...models.map((m) => m.label)]);
+    const choice = await ctx.ui.select(`${target.short}：选择模型`, [INHERIT, MANUAL, KEEP, CLEAR, "auto", ...models.map((m) => m.label)]);
     if (choice === undefined) return;
     if (choice === INHERIT) {
       change.model = null;
       change.thinking = null;
+    } else if (choice === CLEAR) {
+      change.model = null;
+    } else if (choice === "auto") {
+      change.model = "auto";
     } else if (choice === MANUAL) {
       const v = await ctx.ui.input(`${target.short}：输入模型 provider/id（可带 :thinking 后缀）`, "magpie/auto/deepseek-v4.1-flash:high");
       if (v === undefined) return;
       const spec = parseModelSpec(v, undefined);
       if ("error" in spec) return ctx.ui.notify(`❌ ${spec.error}`, "error");
       Object.assign(change, spec);
-    } else {
+    } else if (choice !== KEEP) {
       const hit = models.find((m) => m.label === choice);
       if (!hit) return;
       change.model = hit.value;
     }
-    if (change.model !== null) {
-      const tv = await ctx.ui.select(`${target.short}：thinking level`, [KEEP, CLEAR, ...THINKING_LEVELS]);
+    if (choice !== INHERIT) {
+      const tv = await ctx.ui.select(`${target.short}：thinking level`, [KEEP, CLEAR, ...THINKING_LEVELS, "auto"]);
       if (tv === undefined) return;
       if (tv !== KEEP) change.thinking = tv === CLEAR ? null : tv;
     }
   }
 
+  if (change.model === "auto" || change.thinking === "auto") {
+    const strategy = await ctx.ui.select("自动策略", [KEEP, "balanced", "economy", "quality"]);
+    if (!strategy) return;
+    const cap = await ctx.ui.select("思考上限", [KEEP, "inherit", ...THINKING_LEVELS]);
+    if (!cap) return;
+    if (strategy !== KEEP) change.strategy = strategy;
+    if (cap !== KEEP) change.maxThinking = cap;
+  }
+  if (change.model === undefined && change.thinking === undefined) return;
+  const affected = target.kind === "thinking" || target.id === "all" ? agents : agents.filter(a => a.name === target.role);
+  const preview = affected.map(a => a.name + " · " + preferencePath(a) + "\n当前 " + describeRole(a, ctx));
+  const updates = Object.entries(change).map(([key, value]) =>
+    key + " → " + (value === null || value === "inherit" && key === "maxThinking" ? "清除" : value));
+  if (change.model === null && change.thinking === null) updates.push("自动策略与上限 → 清除");
+  const summary = [...updates, "项目覆盖保留，未列字段不变。", ...preview].join("\n");
+  if (!await ctx.ui.confirm("确认写入 " + target.short, summary)) return;
+  const latest = discoverAgents(ctx.cwd);
+  for (const role of affected) {
+    const current = latest.find(a => a.name === role.name);
+    if (!current || current.filePath !== role.filePath || describeRole(current, ctx) !== describeRole(role, ctx)) {
+      return ctx.ui.notify("角色偏好已改变，请重新打开菜单", "warning");
+    }
+  }
   const result = target.kind === "thinking" && change.thinking === null ? resetTarget(agents, target, ctx) : applyChange(agents, target, change, ctx);
   ctx.ui.notify(formatResult(result), result.ok ? "info" : "error");
 }
@@ -359,7 +401,7 @@ async function interactive(pi: ExtensionAPI, ctx: ExtensionCommandContext): Prom
 // 入口
 // ---------------------------------------------------------------------------
 
-const USAGE_SET = `用法：/submodel set bc:<role> <provider/id[:thinking]> [thinking] · /submodel set bc:<role> thinking <level> · /submodel set ${THINKING_TARGET_ID} <${THINKING_TEXT}>`;
+const USAGE_SET = `用法：/submodel set bc:<role> <provider/id[:thinking]|auto> [thinking] · /submodel set bc:<role> thinking <level> · /submodel set ${THINKING_TARGET_ID} <${THINKING_TEXT}>`;
 
 /** 主会话专用。子进程既不注册模型工具，也不提供配置命令。 */
 export function registerSubmodel(pi: ExtensionAPI): void {
@@ -395,6 +437,12 @@ export function registerSubmodel(pi: ExtensionAPI): void {
         return;
       }
       if (sub === "set" || sub === "reset") {
+        let flags: Change = {};
+        try {
+          if (sub === "set") flags = policyFlags(rest);
+        } catch (error) {
+          return ctx.ui.notify((error as Error).message, "warning");
+        }
         const [targetId, modelSpec, thinkingArg] = rest;
         if (!targetId) return ctx.ui.notify(sub === "set" ? USAGE_SET : "用法：/submodel reset <target>", "warning");
         const target = findTarget(targets, targetId);
@@ -409,7 +457,7 @@ export function registerSubmodel(pi: ExtensionAPI): void {
         const spec = target.kind === "thinking" ? parseThinkingSpec(modelSpec)
           : modelSpec === "thinking" ? parseThinkingSpec(thinkingArg) : parseModelSpec(modelSpec, thinkingArg);
         if ("error" in spec) return ctx.ui.notify(`❌ ${spec.error}`, "error");
-        const r = applyChange(agents, target, spec, ctx);
+        const r = applyChange(agents, target, { ...spec, ...flags }, ctx);
         return ctx.ui.notify(formatResult(r), r.ok ? "info" : "error");
       }
       ctx.ui.notify(`未知子命令 "${sub}"。可用：/submodel · show · set · reset`, "warning");
@@ -421,13 +469,15 @@ export function registerSubmodel(pi: ExtensionAPI): void {
       name: "subagent_models",
       label: "子代理模型配置",
       description:
-        `Pi 角色模型。list 查 target。set 指定 target 和 model(provider/id[:thinking]) 或 thinking，${THINKING_TARGET_ID} 只改 thinking。reset 需 target，可指定 field。先复述目标和动作。仅写 Pi 角色，.nonllis/agents.json 优先且不变。`,
+        `Pi 角色模型。list 查 target。set 支持 all 和 auto，指定 target 和 model(provider/id[:thinking]) 或 thinking，${THINKING_TARGET_ID} 只改 thinking。reset 需 target，可指定 field。先复述目标和动作。仅写 Pi 角色，.nonllis/agents.json 优先且不变。`,
       parameters: Type.Object({
         action: Type.Union([Type.Literal("list"), Type.Literal("set"), Type.Literal("reset")]),
         field: Type.Optional(Type.Union([Type.Literal("model"), Type.Literal("thinking")])),
         target: Type.Optional(Type.String({ description: `${THINKING_TARGET_ID} | bc:<role>，例如 bc:reviewer` })),
         model: Type.Optional(Type.String({ description: "provider/id，例如 magpie/auto/deepseek-v4.1-flash；可带 :level 后缀" })),
         thinking: Type.Optional(Type.String({ description: THINKING_TEXT })),
+        strategy: Type.Optional(Type.String({ description: "economy | balanced | quality" })),
+        maxThinking: Type.Optional(Type.String({ description: "思考上限，inherit 清除" })),
       }),
       async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
         const text = (t: string) => ({ content: [{ type: "text" as const, text: t }], details: { action: params.action, target: params.target } });
@@ -448,7 +498,7 @@ export function registerSubmodel(pi: ExtensionAPI): void {
               ? parseModelSpec(params.model, params.thinking)
               : parseThinkingSpec(params.thinking);
         if ("error" in spec) return text(`❌ ${spec.error}`);
-        return text(formatResult(applyChange(agents, target, spec, sctx)));
+        return text(formatResult(applyChange(agents, target, { ...spec, strategy: params.strategy, maxThinking: params.maxThinking }, sctx)));
       },
     }),
   );

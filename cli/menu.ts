@@ -118,15 +118,25 @@ export async function menu(models: Models, host: "pi" | "codex", home: string,
     input.resume();
     const role = await choose("角色", [...roleNames, "全部角色"]);
     let args: string[];
-    if (role === "全部角色") args = ["thinking", "all", await choose("思考等级", models.levels)];
+    const levels = [...models.levels, "auto"];
+    if (role === "全部角色") {
+      const choice = await choose("思考等级", [...levels, "模型与思考均自动"]);
+      args = choice === "模型与思考均自动" ? ["set", "all", "auto", "auto"] : ["thinking", "all", choice];
+    }
     else {
-      const op = await choose("操作", ["修改模型", "修改思考等级", "重置模型", "重置思考等级", "重置两项"]);
-      if (op === "修改模型") {
-        args = ["set", role, await pickModel(role)];
-        const level = await choose("思考等级", ["保留原值", ...models.levels]);
+      const op = await choose("操作", ["修改模型", "修改思考等级", "重置模型", "重置思考等级", "重置两项", "自动选择模型"]);
+      if (op === "修改模型" || op === "自动选择模型") {
+        args = ["set", role, op === "自动选择模型" ? "auto" : await pickModel(role)];
+        const level = await choose("思考等级", ["保留原值", ...levels]);
         if (level !== "保留原值") args.push(level);
-      } else if (op === "修改思考等级") args = ["thinking", role, await choose("思考等级", models.levels)];
+      } else if (op === "修改思考等级") args = ["thinking", role, await choose("思考等级", levels)];
       else args = ["reset", role, ...({ 重置模型: ["model"], 重置思考等级: ["thinking"] }[op] ?? [])];
+    }
+    if (args.includes("auto")) {
+      const strategy = await choose("自动策略", ["保留原值", "balanced", "economy", "quality"]);
+      const cap = await choose("思考上限", ["保留原值", "inherit", ...models.levels]);
+      if (strategy !== "保留原值") args.push("--strategy", strategy);
+      if (cap !== "保留原值") args.push("--max-thinking", cap);
     }
     models.change(args, true);
     if (await choose("写入全局配置？", ["取消", "确认"]) !== "确认") throw cancel;

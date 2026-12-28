@@ -2,9 +2,9 @@
 import { lstatSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parse } from "yaml";
-import { roleNames } from "../delegate/models.mjs";
+import { roleNames, validateAuto, type RolePreferences } from "../delegate/models.mjs";
 import { normalizeThinking, splitModelSpec, THINKING_LEVELS } from "../extensions/delegate/config.ts";
-import { builtinPreference, verifyModelFields, editModelFields, parseModelSpec, parseThinkingSpec, splitFrontmatter, type Change } from "../extensions/delegate/model-edit.ts";
+import { policyFlags, builtinPreference, verifyModelFields, editModelFields, parseModelSpec, parseThinkingSpec, splitFrontmatter, type Change } from "../extensions/delegate/model-edit.ts";
 
 type Edit = { path: string; before: string | null; after: string };
 const stat = (path: string) => lstatSync(path, { throwIfNoEntry: false });
@@ -19,10 +19,11 @@ function fields(src: string, path: string) {
   }
   if (!header.has || typeof data?.name !== "string" || typeof data.description !== "string" ||
       (data.model !== undefined && typeof data.model !== "string") ||
-      (data.thinking !== undefined && !normalizeThinking(data.thinking))) {
+      (data.thinking !== undefined && data.thinking !== "auto" && !normalizeThinking(data.thinking))) {
     throw new Error("Pi 角色字段无效 " + path);
   }
-  return data as { name: string; model?: string; thinking?: string };
+  if (data.auto !== undefined) validateAuto(data.auto, THINKING_LEVELS);
+  return data as RolePreferences & { name: string };
 }
 
 function snapshot(root: string, home: string) {
@@ -55,9 +56,10 @@ function snapshot(root: string, home: string) {
   });
 }
 
-function describe(data: { model?: string; thinking?: string }) {
+function describe(data: RolePreferences) {
   const spec = splitModelSpec(data.model);
-  return [spec.model ?? "继承", data.thinking ?? spec.thinking ?? "继承"].join(" / ");
+  return [spec.model ?? "继承", data.thinking ?? spec.thinking ?? "继承"].join(" / ") +
+    (data.model === "auto" || data.thinking === "auto" ? " strategy=" + (data.auto?.strategy ?? "balanced") + " maxThinking=" + (data.auto?.maxThinking ?? "未设") : "");
 }
 
 function parseChange([action, , value, level]: string[]): Change {
@@ -80,7 +82,8 @@ export function piModels(root: string, home: string, commit: (files: Edit[]) => 
       }
     },
     change(args: string[], dryRun: boolean) {
-      const change = parseChange(args);
+      const positional = [...args];
+      const change = { ...policyFlags(positional), ...parseChange(positional) };
       const fresh = snapshot(root, home);
       const edits: Edit[] = [];
       for (const [index, role] of initial.entries()) {

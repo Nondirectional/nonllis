@@ -25,7 +25,7 @@ export const releaseFiles = [
   "agents/_shared/subagent-conduct.md", ...roleNames.map(name => "agents/" + name + ".md"),
   "delegate/models.mjs", "delegate/skills.mjs", "delegate/guides.mjs", "delegate/context.ts", "delegate/guidance.ts", "delegate/toggle.ts", "cli/home.ts",
   "extensions/delegate/LICENSE",
-  ...files("extensions/delegate", "agents config events fleet index model-edit notify runner submodel", ".ts"),
+  ...files("extensions/delegate", "agents auto config events fleet index model-edit notify runner submodel", ".ts"),
   ...files("extensions/nonllis", "atomic capabilities close close-files close-evidence context git index init journal pointers provision repos-config " +
     "runtime session-line spec-advice spec-routing task-name tasks tier tools workflow workspace worktree-config worktree", ".ts"),
   ...entries.map(piSource).filter(Boolean),

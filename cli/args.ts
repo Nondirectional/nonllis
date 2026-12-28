@@ -26,9 +26,10 @@ nonllis spec match <pi|codex|omp> [--path 路径]... [--session ID] [--json]
   只读匹配相对路径。指定会话时合并本任务 PRD 计划和 Git 改动，否则需显式提供路径。仅 omp 接受 --profile。
 nonllis submodel <codex|pi>                  交互配置全局偏好，非终端只列出
 nonllis submodel <codex|pi> list
-nonllis submodel <codex|pi> set <角色> <模型 ID> [等级] [--dry-run]
-nonllis submodel <codex|pi> thinking <角色|all> <等级> [--dry-run]
-nonllis submodel <codex|pi> reset <角色> [model|thinking] [--dry-run]
+nonllis submodel <codex|pi> set <角色|all> <模型 ID|auto> [等级|auto] [--strategy economy|balanced|quality] [--max-thinking 等级|inherit] [--dry-run]
+    set all 指定固定模型时必须同时给出等级或 auto。仅设置自动模型可用 set all auto。
+nonllis submodel <codex|pi> thinking <角色|all> <等级|auto> [--strategy 策略] [--max-thinking 等级|inherit] [--dry-run]
+nonllis submodel <codex|pi> reset <角色|all> [model|thinking] [--dry-run]
 nonllis workflow <on|off|status> [codex|pi|all] 切换或查询当前用户的工作流，省略宿主为 all，默认开启
 nonllis delegate <on|off|review|status> [codex|pi|all] 切换或查询当前用户的派发模式，省略宿主为 all
 
@@ -87,6 +88,16 @@ export function parseCommand(argv: string[]) {
   if (argv[0] === "context") return inspectionCommand(argv.slice(1), "context");
   if (argv[0] === "spec" && argv[1] === "doctor") return inspectionCommand(argv.slice(2), "specDoctor");
   if (argv[0] === "spec" && argv[1] === "match") return inspectionCommand(argv.slice(2), "match");
+  const policy: string[] = [];
+  if (argv[0] === "submodel" && ["set", "thinking"].includes(argv[2])) {
+    argv = [...argv];
+    for (const key of ["--strategy", "--max-thinking"]) {
+      const i = argv.indexOf(key);
+      if (i < 0) continue;
+      if (i < 5 || !argv[i+1] || argv[i+1].startsWith("-")) throw new Error("参数无效");
+      policy.push(...argv.splice(i, 2));
+    }
+  }
   const { positionals, values } = parseArgs({
     args: argv, allowPositionals: true, options: {
       help: { type: "boolean", short: "h" }, version: { type: "boolean", short: "v" },
@@ -132,12 +143,12 @@ export function parseCommand(argv: string[]) {
     const [action, role, field] = args;
     const single = roleNames.includes(role);
     const valid = !args.length || (action === "list" && args.length === 1)
-      || (single && action === "set" && [3, 4].includes(args.length))
+      || ((single || (role === "all" && (field === "auto" || args.length === 4))) && action === "set" && [3, 4].includes(args.length))
       || (action === "thinking" && (single || role === "all") && args.length === 3)
-      || (single && action === "reset" && (args.length === 2 ||
+      || ((single || role === "all") && action === "reset" && (args.length === 2 ||
         (args.length === 3 && ["model", "thinking"].includes(field))));
     if (valid && (!dryRun || args.length >= 2) && args.every(arg => arg.trim().length && !arg.startsWith("--"))) {
-      return { kind: "models", host, args, dryRun } as const;
+      return { kind: "models", host, args: [...args, ...policy], dryRun } as const;
     }
   }
   throw new Error("参数无效。\n" + usage);

@@ -99,3 +99,26 @@ it("Pi 模型栏拒绝隐含的等级后缀，保留原值时只提交新模型"
   await result;
   expect(models.change).toHaveBeenLastCalledWith(["set", "oracle", "local/new"], false);
 });
+
+it("自动选择预览可取消，显式确认才写入策略", async () => {
+  const keys = "\r" + down.repeat(5) + "\r" + down.repeat(3) + "\r" + down + "\r" + down.repeat(2) + "\r";
+  const args = ["set", "oracle", "auto", "auto", "--strategy", "balanced", "--max-thinking", "low"];
+  const cancel = session(keys + "\r");
+  await cancel.result;
+  expect(cancel.models.change.mock.calls).toEqual([[args, true]]);
+  const save = session(keys + down + "\r");
+  await save.result;
+  expect(save.models.change.mock.calls).toEqual([[args, true], [args, false]]);
+});
+
+it.each(["oracle", "all"])("只改 %s 思考等级为自动时可清除上限，保留模型", async role => {
+  const keys = (role === "all" ? down.repeat(5) + "\r" : "\r" + down + "\r") +
+    down.repeat(2) + "\r" + down.repeat(3) + "\r" + down + "\r";
+  const args = ["thinking", role, "auto", "--strategy", "quality", "--max-thinking", "inherit"];
+  const cancel = session(keys + "\r");
+  await cancel.result;
+  expect(cancel.models.change.mock.calls).toEqual([[args, true]]);
+  const save = session(keys + down + "\r");
+  await save.result;
+  expect(save.models.change.mock.calls).toEqual([[args, true], [args, false]]);
+});

@@ -1,4 +1,5 @@
 /** Pi 扩展与独立 CLI 共用字段编辑和参数校验，保持此模块不依赖宿主 SDK。 */
+import { validateAuto, type AutoPolicy } from "../../delegate/models.mjs";
 import { isDeepStrictEqual } from "node:util";
 import { splitModelSpec, THINKING_LEVELS, type ThinkingLevel } from "./config.ts";
 
@@ -77,10 +78,12 @@ export function setFrontmatterField(src: string, key: string, value: string | nu
 // 解析与校验
 // ---------------------------------------------------------------------------
 
-export const THINKING_TEXT = THINKING_LEVELS.join(" | ");
+export const THINKING_TEXT = [...THINKING_LEVELS, "auto"].join(" | ");
 
 /** undefined = 不改；null = 清除；string = 设置 */
 export interface Change {
+  strategy?: string;
+  maxThinking?: string;
   model?: string | null;
   thinking?: string | null;
 }
@@ -103,8 +106,8 @@ export function parseModelSpec(spec: string, thinking: string | undefined): Chan
   }
   if (!model) return { error: "model 不能为空" };
   const th = thinking?.trim() || suffix;
-  if (th !== undefined && !isThinkingLevel(th)) return { error: `无效 thinking "${th}"，可选：${THINKING_TEXT}` };
-  if (!/^[^\s/]+\/\S+$/.test(model)) return { error: `model 需为 provider/id 格式，收到 "${model}"` };
+  if (th !== undefined && th !== "auto" && !isThinkingLevel(th)) return { error: `无效 thinking "${th}"，可选：${THINKING_TEXT}` };
+  if (model !== "auto" && !/^[^\s/]+\/\S+$/.test(model)) return { error: `model 需为 provider/id 格式，收到 "${model}"` };
   return th !== undefined ? { model, thinking: th } : { model };
 }
 
@@ -112,8 +115,31 @@ export function parseModelSpec(spec: string, thinking: string | undefined): Chan
 export function parseThinkingSpec(spec: string | undefined): Change | { error: string } {
   const level = spec?.trim();
   if (!level) return { error: `需要 thinking 等级，可选：${THINKING_TEXT}` };
-  if (!isThinkingLevel(level)) return { error: `无效 thinking "${level}"，可选：${THINKING_TEXT}` };
+  if (level !== "auto" && !isThinkingLevel(level)) return { error: `无效 thinking "${level}"，可选：${THINKING_TEXT}` };
   return { thinking: level };
+}
+
+export function policyFlags(args: string[]): Change {
+  const policy: Change = {};
+  for (const [flag, key] of [["--strategy", "strategy"], ["--max-thinking", "maxThinking"]] as const) {
+    const i = args.indexOf(flag);
+    if (i === -1) continue;
+    if (i < 2 || !args[i+1] || args.lastIndexOf(flag) !== i) throw new Error("无效参数 " + flag);
+    policy[key] = args.splice(i, 2)[1];
+  }
+  return policy;
+}
+
+function nextPolicy(before: Record<string, unknown>, change: Change): AutoPolicy | null | undefined {
+  if (change.model === null && change.thinking === null) return null;
+  if (change.strategy === undefined && change.maxThinking === undefined) return;
+  if (before.auto !== undefined) validateAuto(before.auto, THINKING_LEVELS);
+  const auto = { ...before.auto };
+  if (change.strategy !== undefined) auto.strategy = change.strategy;
+  if (change.maxThinking === "inherit") delete auto.maxThinking;
+  else if (change.maxThinking !== undefined) auto.maxThinking = change.maxThinking;
+  validateAuto(auto, THINKING_LEVELS);
+  return Object.keys(auto).length ? auto : null;
 }
 
 /** 保留未指定字段，包括旧式模型后缀里的等级。 */
@@ -129,6 +155,8 @@ export function editModelFields(src: string, frontmatter: Record<string, unknown
   }
   if (change.model !== undefined) after = setFrontmatterField(after, "model", change.model);
   if (change.thinking !== undefined) after = setFrontmatterField(after, "thinking", change.thinking);
+  const policy = nextPolicy(frontmatter, change);
+  if (policy !== undefined) after = setFrontmatterField(after, "auto", policy && JSON.stringify(policy));
   return after;
 }
 
@@ -143,6 +171,17 @@ export function verifyModelFields(before: Record<string, unknown>, after: Record
   for (const key of ["model", "thinking"] as const) {
     if (change[key] === null) delete expected[key];
     else if (change[key] !== undefined) expected[key] = change[key];
+  }
+  const policy = nextPolicy(before, change);
+  if (policy === null) delete expected.auto;
+  else if (policy) expected.auto = policy;
+  const auto = expected.auto;
+  if (auto !== undefined) {
+    validateAuto(auto, THINKING_LEVELS);
+    if (expected.model === "auto" && auto.maxThinking && isThinkingLevel(expected.thinking) &&
+        THINKING_LEVELS.indexOf(expected.thinking) > THINKING_LEVELS.indexOf(auto.maxThinking as ThinkingLevel)) {
+      throw new Error("固定思考等级超过自动策略上限");
+    }
   }
   if (!isDeepStrictEqual(expected, after)) throw new Error(path + " 的角色字段无法安全写回");
 }

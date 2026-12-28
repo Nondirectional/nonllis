@@ -38,6 +38,10 @@ class Provider(BaseHTTPRequestHandler):
                 "type": "function_call", "namespace": "multi_agent_v1", "name": "spawn_agent",
                 "call_id": "call_" + role,
                 "arguments": json.dumps({"agent_type": role, "fork_context": False,
+                                         **({"model": "gpt-6.2-sol", "reasoning_effort": "low"}
+                                            if role == "acp_researcher" and self.server.auto else
+                                            {"model": "gpt-6.2-astra", "reasoning_effort": "low"}
+                                            if role == "acp_reviewer" and self.server.auto else {}),
                                          "message": role + "_ONLY Return OK without running any commands."}),
             } for role in ROLES]
         events = [
@@ -68,6 +72,7 @@ def smoke(project, coexist=False):
         def run(*args):
             subprocess.run(args, cwd=cwd, env=env, stdout=subprocess.DEVNULL, check=True, timeout=30, stdin=subprocess.DEVNULL)
 
+        server.auto = coexist
         if coexist:
             run("node", CLI, "install")
         if project:
@@ -86,9 +91,14 @@ def smoke(project, coexist=False):
                 run("node", nonllis, "submodel", "codex", "set", "reviewer", "gpt-6.2-sol", "high")
             else:
                 run("node", helper, "set", "reviewer", "gpt-6.2-sol", "high")
+        if coexist:
+            run("node", helper, "set", "researcher", "auto", "auto", "--strategy", "economy", "--max-thinking", "medium")
         target = cwd / ".codex" if project else codex
         roles = {p.stem: tomllib.loads(p.read_text(encoding="utf8")) for p in (target / "agents").glob("acp_*.toml")}
         assert len(roles) == 5
+        if coexist:
+            assert "model" not in roles["acp_researcher"]
+            assert "model_reasoning_effort" not in roles["acp_researcher"]
         (codex / "config.toml").write_text(f'''analytics.enabled = false
 check_for_update_on_startup = false
 projects.{json.dumps(str(cwd))}.trust_level = "trusted"
@@ -109,7 +119,7 @@ stream_max_retries = 0
             # 只信任临时 HOME 中的测试副本，验证真实子线程 Hook 与主线程隔离。
             "codex", "exec", "--dangerously-bypass-hook-trust", "--ephemeral", "--strict-config", "--skip-git-repo-check",
             "-s", "read-only", "--json",
-            SENTINEL + " Read $nonllis:nonllis-status and $submodel usage. Use $acp-delegate to spawn an acp_reviewer and an acp_researcher in parallel.",
+            SENTINEL + " Read $nonllis:nonllis-status and $submodel usage. Use $acp-delegate to spawn an acp_reviewer and an acp_researcher in parallel." + (" Select a different model and effort for acp_researcher." if coexist else ""),
         ], cwd=cwd, env=env, timeout=45, stdin=subprocess.DEVNULL, capture_output=True, text=True)
         server.shutdown()
         assert result.returncode == 0, result.stderr + result.stdout
@@ -134,8 +144,14 @@ stream_max_retries = 0
             assert SENTINEL not in text and role + "_ONLY" in text
             assert all(other + "_ONLY" not in text for other in ROLES if other != role)
             if role == "acp_reviewer":
+                if coexist:
+                    assert "These settings cannot be changed" in json.dumps(first["tools"])
                 assert child["model"] == "gpt-6.2-sol", child["model"]
                 assert child["reasoning"]["effort"] == "high", child.get("reasoning")
+            elif coexist:
+                assert "strategy=economy" in json.dumps(first["tools"])
+                assert child["model"] == "gpt-6.2-sol", child["model"]
+                assert child["reasoning"]["effort"] == "low", child.get("reasoning")
             else:
                 assert child["model"] == "gpt-5.4", child["model"]
         print("两级共存" if coexist else "项目级" if project else "用户级", "通过：五个角色可见，两个 Skill 已加载，指定模型和思考等级已生效，两个原生子线程分别收到完整角色指令且未复制主对话。")

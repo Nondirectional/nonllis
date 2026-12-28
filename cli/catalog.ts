@@ -8,7 +8,7 @@ export function catalog(host: "codex" | "pi", home: string, current: Record<stri
   levels: readonly string[]) {
   const ids = new Set<string>();
   function add(id: unknown) {
-    if (typeof id !== "string" || !id || /[\s\x00-\x1f\x7f-\x9f]/u.test(id)) return;
+    if (id === "auto" || typeof id !== "string" || !id || /[\s\x00-\x1f\x7f-\x9f]/u.test(id)) return;
     if (host === "pi") {
       const parsed = parseModelSpec(id, undefined);
       if ("error" in parsed || splitModelSpec(id).thinking) return;

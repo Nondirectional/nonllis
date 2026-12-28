@@ -89,6 +89,11 @@ function mockProvider(requests) {
         actions[0] = ["read", { path: join(base, link) }];
       }
     }
+    if (model === "review-cap" && count === 0) {
+      actions[0] = ["acp_delegate", { agent: "reviewer", task: "review", selection: {
+        model: "local/cli-global", thinkingLevel: "high", reason: "跨模块评审",
+      } }];
+    }
     if (model === "review-resume" && count === 0) {
       actions[0] = ["acp_delegate", { agent: "reviewer", task: "review", resumeFrom: "old", model: "local/ok" }];
     }
@@ -113,7 +118,7 @@ function mockProvider(requests) {
     } else if ((model === "parent" || model === "pause" || model === "review-parent") && last.role === "user") {
       const name = model === "pause" ? "read" : "acp_delegate";
       const args = model === "review-parent"
-        ? { agent: "reviewer", task: "independent review", model: "local/ok" }
+        ? { agent: "reviewer", task: "independent review", selection: { model: "local/a", thinkingLevel: "low", reason: "只读检查" } }
         : model === "parent"
           ? { agent: "worker", task: "child", model: "local/ok" }
           : { path: "marker.txt" };
@@ -139,7 +144,7 @@ async function smoke(jiti) {
   const provider = {
     baseUrl: "http://127.0.0.1:" + server.address().port + "/v1",
     api: "openai-completions", apiKey: "offline",
-    models: ["lines", "plan-reader", "status-reader", "solo-init", "solo", "independent", "ok", "cli-global", "denied", "retry", "pause", "parent", "review-parent", "review-resume", "rpc-abort", "rpc-success", "length"].map(id => ({ id, reasoning: id === "cli-global" })),
+    models: ["lines", "plan-reader", "status-reader", "solo-init", "solo", "independent", "ok", "a", "a:low", "cli-global", "denied", "retry", "pause", "parent", "review-parent", "review-cap", "review-resume", "rpc-abort", "rpc-success", "length"].map(id => ({ id, reasoning: ["a", "a:low", "cli-global"].includes(id) })),
   };
   writeFileSync(join(cwd, "marker.txt"), "RESUME_MARKER");
   writeFileSync(join(agentDir, "models.json"), JSON.stringify({ providers: { local: provider } }));
@@ -396,8 +401,25 @@ async function smoke(jiti) {
       worker: { model: "local/denied", pi: { model: "local/ok" } },
     }));
     const submodel = commands.get("submodel").handler;
+    await submodel("set thinking auto", ctx);
+    assert.match(notes.at(-1), /明确指定 all/);
+    const batch = await execute("subagent_models", { action: "set", target: "bc:thinking", thinking: "auto" });
+    assert.match(batch.content[0].text, /明确指定 all/);
     await submodel("set bc:worker local/denied:low", ctx);
     assert.match(notes.at(-1), /local\/ok.*agents\.json/);
+    const roleSnapshot = () => Object.fromEntries(readdirSync(join(agentDir, "agents")).map(file =>
+      [file, readFileSync(join(agentDir, "agents", file), "utf8")]));
+    const oldRoles = roleSnapshot();
+    let preview;
+    await submodel("", { ...ctx, ui: { ...ctx.ui,
+      select: async (_, items) => items.find(item => item.startsWith("all ·") || item.includes("清除角色文件")),
+      confirm: async (_, body) => { preview = body; return false; },
+    } });
+    assert.match(preview, /自动策略与上限 → 清除/);
+    for (const role of ["oracle", "planner", "researcher", "reviewer", "worker"]) {
+      assert(preview.includes(role + ".md"), role);
+    }
+    assert.deepEqual(roleSnapshot(), oldRoles);
     await submodel("reset bc:worker model", ctx);
     const list = await execute("subagent_models", { action: "list" });
     assert.match(list.content[0].text, /worker.*local\/ok.*thinking=low/);
@@ -602,14 +624,30 @@ async function smoke(jiti) {
     assert(!requests.slice(resumeStart).some(r => r.model === "ok"));
     assert.match(JSON.stringify(requests.at(-1).messages), /resumeFrom|禁止续跑/);
 
+    const policyPath = join(cwd, ".nonllis/agents.json");
+    const beforeAuto = readFileSync(policyPath, "utf8");
+    const auto = JSON.stringify({ reviewer: { pi: { model: "auto", thinking: "auto", auto: { maxThinking: "low" } } } });
+    writeFileSync(policyPath, auto);
+    const limitStart = requests.length;
+    const blocked = promisify(execFile)(process.execPath, [
+      cli, ...args, "--mode", "json", "-p", "--no-session", "--model", "local/review-cap", "review",
+    ], { cwd, timeout: 15000 });
+    blocked.child.stdin.end();
+    await blocked;
+    assert.deepEqual(requests.slice(limitStart).map(r => r.model), ["review-cap", "review-cap"]);
+    assert.match(JSON.stringify(requests.at(-1).messages), /无法保证思考上限 low/);
     const reviewStart = requests.length;
     const allowedReview = promisify(execFile)(process.execPath, [
       cli, ...args, "--mode", "json", "-p", "--no-session", "--model", "local/review-parent", "delegate reviewer",
     ], { cwd, timeout: 25000 });
     allowedReview.child.stdin.end();
     await allowedReview;
-    assert(requests.slice(reviewStart).some(r => r.model === "ok"));
-    const reviewChild = requests.slice(reviewStart).find(r => r.model === "ok");
+    assert.equal(readFileSync(policyPath, "utf8"), auto);
+    writeFileSync(policyPath, beforeAuto);
+    assert.match(JSON.stringify(requests.at(-1).messages), /宿主实际值未确认/);
+    assert(!requests.slice(reviewStart).some(r => r.model === "a:low"));
+    const reviewChild = requests.slice(reviewStart).find(r => r.model === "a");
+    assert.equal(reviewChild?.reasoning_effort, "low");
     assert(!names(reviewChild).some(n => /^(acp_delegate|nonllis_|subagent_models)/.test(n)));
     assert.match(JSON.stringify(requests.at(-1).messages), /本地成功|acp_delegate completed|独立 review/);
     assert.match(JSON.stringify(requests.at(-1).messages), /完成通知不代表评审通过/);

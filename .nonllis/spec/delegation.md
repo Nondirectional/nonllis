@@ -21,6 +21,7 @@ applies-to:
   - test/unit/delegate-context.test.ts
   - test/unit/delegate-install.test.ts
   - test/unit/delegate-models.test.ts
+  - test/unit/delegate-auto.test.mjs
   - test/unit/delegate-roles.test.ts
   - test/unit/delegate-runner.test.ts
 read-when: 改共享角色、派发上下文、Pi 子进程、Codex 角色安装、偏好文件或分发流程时
@@ -52,19 +53,17 @@ max-lines: 100
 - Pi 显式调用优先，其后为项目宿主设置、共享设置和原有角色文件。子进程带 `PI_ACP_DELEGATE_DEPTH`，不注册派发与生命周期工具。
 - Pi 首次设置内置模型时，两种入口均保留头部并用 `builtinPreference` 生成引用。仅同名内置角色且正文去空白后完整等于 `<!-- nonllis:use-builtin -->` 时跟随包内描述、正文与守则。保留额外片段和工具收紧。旧文件按自定义正文处理，禁止按角色名批量替换。
 - Codex 项目先读宿主设置和共享设置，再回退到项目和用户的 `acp-delegate.json`、宿主默认。用户级不读某个项目。生成的 TOML 只在相应作用域生效，变更后重新生成并新开会话。
-- 单字段重置必须保留另一字段。模型可用性由本机宿主确认，不能将语法检查当作在线验证。
+- 单字段重置保留另一字段，完整重置清除策略。Pi 生成单行 YAML 映射，手写多行字段只读，避免按行修改误吞相邻字段。模型可用性由宿主确认，语法检查无法验证在线可用性。
+- Codex、Pi 的 model 与 thinking 分别支持固定、继承与 `auto`。批量自动设置须明确指定 all。按字段合并 `auto.strategy`（默认 balanced，另有 economy 和 quality）和 `auto.maxThinking`。OMP 忽略共享自动项。派发开关、任务授权与必需评审独立生效。
+- 主会话依据实时清单按次选择，不回写偏好。Codex 描述与技能只能提示，须获授权且角色允许覆盖，省略自动字段的 TOML 赋值。Pi 仅用 selection 填自动项，核对固定或继承等级与上限。无法满足时停止，缺宿主回执须标未确认。
+- Pi 自动路径用 `--model p/a --thinking low`，禁止拼为 `--model p/a:low`。宿主优先匹配完整 ID，可能命中同名模型并丢失等级。用真实请求核对两项，保留 `p/id:auto` 作为模型 ID。
 
 ```js
 // 错误。子进程切换 cwd 后相对路径可能指向另一台设备的发行目录或错误的用户目录。
 execFileSync(bin, args, { cwd: root });
 // 正确。在调用方解析并固定两个宿主的数据目录。
 execFileSync(bin, args, { cwd: root, env: { ...process.env, CODEX_HOME: codexHome, PI_CODING_AGENT_DIR: piHome } });
-```
-
-```ts
-// 错误。把包内全文复制给用户会让模型选择固定旧版提示词。
-edits.push({ path, before, after });
-// 正确。仅新建偏好时引用模板，保留手写正文。
+// 不要复制模板全文固化旧版提示词。仅新建偏好时引用模板，保留手写正文。
 edits.push({ path, before, after: before === null ? builtinPreference(after) : after });
 ```
 

@@ -11,17 +11,27 @@ function record(value, path) {
   return Object.entries(value);
 }
 
+export function validateAuto(auto, allowed, path = "auto") {
+  for (const [key, value] of record(auto, path)) {
+    if (key === "strategy" && ["economy", "balanced", "quality"].includes(value)) continue;
+    if (key === "maxThinking" && allowed.includes(value)) continue;
+    throw new Error(path + "." + key + " 无效");
+  }
+}
+
 function validate(value, path, host) {
   for (const [key, setting] of record(value, path)) {
     if (!host && Object.hasOwn(levels, key)) {
       validate(setting, path + "." + key, key);
+    } else if (key === "auto" && host !== "omp") {
+      validateAuto(setting, host ? levels[host] : common, path + ".auto");
     } else if (key === "model") {
-      if (typeof setting !== "string" || !setting || /[\s\x00-\x1f\x7f]/u.test(setting)) {
+      if ((host === "omp" && setting === "auto") || typeof setting !== "string" || !setting || /[\s\x00-\x1f\x7f]/u.test(setting)) {
         throw new Error(path + ".model 需要非空模型 ID");
       }
     } else if (key === "thinking") {
       const allowed = host ? levels[host] : common;
-      if (!allowed.includes(setting)) throw new Error(path + ".thinking 仅支持 " + allowed.join("、"));
+      if (!(setting === "auto" && host !== "omp") && !allowed.includes(setting)) throw new Error(path + ".thinking 仅支持 " + allowed.join("、"));
     } else {
       throw new Error("未知模型配置字段 " + path + "." + key);
     }
@@ -52,7 +62,10 @@ export function readProjectModels(root, host) {
     const effective = {};
     for (const key of ["model", "thinking"]) {
       const value = config[host]?.[key] ?? config[key];
-      if (value !== undefined) effective[key] = value;
+      if (value !== undefined && !(host === "omp" && value === "auto")) effective[key] = value;
+    }
+    if (host !== "omp" && (config.auto || config[host]?.auto)) {
+      effective.auto = { ...config.auto, ...config[host]?.auto };
     }
     if (Object.keys(effective).length) result[name] = effective;
   }

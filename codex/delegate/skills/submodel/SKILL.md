@@ -19,3 +19,5 @@ description: 查看、设置或重置 acp-delegate 五个 Codex 子代理角色�
 接受自然语言及带 acp_ 前缀的角色名。仅在明确要求持久修改时执行写操作。修改前运行 list，能获取模型清单时核对目标模型和保留的等级。若组合不受支持，列出可选值让用户选择。不要把未经处理的输入拼成 shell 命令，逐个安全引用参数。遇到歧义、缺参或写入冲突时说明具体问题，不覆盖手改文件。
 
 按脚本结果简报作用域和变更，区分预览与实际写入。新开 Codex 会话加载更新，已运行的线程不变。配置生效依赖宿主支持按角色派发。
+
+模型和等级独立支持 auto。示例 `set all auto auto --strategy balanced --max-thinking high`，`set worker auto high`。策略可选 economy、balanced、quality。上限用 --max-thinking inherit 清除。仅核对固定值，auto 由主会话在派发时按 $acp-delegate 选择，受宿主授权限制。旧模型 ID 恰为 auto 时先提示歧义，禁止静默迁移。

@@ -13,10 +13,10 @@ import {
   parseFrontmatter,
 } from "@earendil-works/pi-coding-agent";
 
-import { readProjectModels, type RolePreferences } from "../../delegate/models.mjs";
+import { validateAuto, readProjectModels, type RolePreferences } from "../../delegate/models.mjs";
 import { BUILTIN_PROMPT } from "./model-edit.ts";
 import { findRoot } from "../nonllis/runtime.ts";
-import { normalizeThinking, splitModelSpec } from "./config.ts";
+import { THINKING_LEVELS, normalizeThinking, splitModelSpec } from "./config.ts";
 
 export interface AgentConfig {
   name: string;
@@ -27,6 +27,7 @@ export interface AgentConfig {
   model?: string;
   /** 默认思考等级。 */
   thinking?: string;
+  auto?: RolePreferences["auto"];
   /** frontmatter 声明引入的共享片段名（提示词分层 L2），自检断言用；undefined = 没写 include。 */
   include?: string[];
   /** 来自包内模板，或正文仅引用包内模板（含 builtinPreference 写入的用户偏好）且无额外 include。 */
@@ -35,7 +36,7 @@ export interface AgentConfig {
   systemPrompt: string;
   source: "builtin" | "user" | "project";
   /** 每个字段都可能来自不同文件，供 /submodel 展示实际生效的覆盖。 */
-  origins?: { model?: string; thinking?: string };
+  origins?: Partial<Record<"model" | "thinking" | "strategy" | "maxThinking", string>>;
   filePath: string;
 }
 
@@ -148,9 +149,14 @@ function loadAgentsFromDir(dir: string, source: AgentConfig["source"], templates
     if (source === "builtin" || (inherited && include?.every(n => n === "subagent-conduct"))) agent.trustedBuiltin = true;
     if (typeof frontmatter.model === "string" && frontmatter.model.trim()) agent.model = frontmatter.model.trim();
     if (typeof frontmatter.thinking === "string") {
-      const t = normalizeThinking(frontmatter.thinking);
+      const t = frontmatter.thinking === "auto" ? "auto" : normalizeThinking(frontmatter.thinking);
       if (t) agent.thinking = t;
+      else if (agent.model === "auto") throw new Error(filePath + " 无效的固定思考等级");
       else console.error(`[acp-delegate] ${filePath} 的 thinking=${JSON.stringify(frontmatter.thinking)} 不是合法等级，忽略`);
+    }
+    if (frontmatter.auto !== undefined) {
+      validateAuto(frontmatter.auto, THINKING_LEVELS, filePath);
+      agent.auto = frontmatter.auto;
     }
     out.push(agent);
   }
@@ -190,6 +196,12 @@ function overlay(agent: AgentConfig, prefs: RolePreferences, origin: string): vo
   const { model, thinking } = splitModelSpec(prefs.model);
   const level = prefs.thinking ?? thinking;
   agent.origins ??= {};
+  if (prefs.auto) {
+    agent.auto = { ...agent.auto, ...prefs.auto };
+    for (const key of ["strategy", "maxThinking"] as const) {
+      if (prefs.auto[key] !== undefined) agent.origins[key] = origin;
+    }
+  }
   if (model) {
     agent.model = model;
     agent.origins.model = origin;

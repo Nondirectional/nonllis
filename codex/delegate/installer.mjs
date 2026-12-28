@@ -59,18 +59,32 @@ function validate(options, roles) {
     }
     for (const [key, value] of Object.entries(settings)) {
       if (key === 'model' && typeof value === 'string' && value.trim() && !/[\s\x00-\x1f\x7f]/.test(value)) continue;
-      if (key === 'model_reasoning_effort' && efforts.includes(value)) continue;
+      if (key === 'auto' && record(value) && Object.entries(value).every(([k, v]) =>
+        k === 'strategy' ? ['economy', 'balanced', 'quality'].includes(v) : k === 'maxThinking' && efforts.includes(v))) continue;
+      if (key === 'model_reasoning_effort' && (value === 'auto' || efforts.includes(value))) continue;
       throw new Error('不支持的设置或取值 ' + name + '.' + key);
     }
   }
 }
 
+function policyText(settings) {
+  const { model, model_reasoning_effort: effort, auto } = settings ?? {};
+  if (model !== 'auto' && effort !== 'auto') return '';
+  const cap = auto?.maxThinking;
+  if (cap && effort && effort !== 'auto' && efforts.indexOf(effort) > efforts.indexOf(cap)) {
+    throw new Error('固定思考等级超过自动策略上限');
+  }
+  return ' 主会话派发前按 $acp-delegate 的自动规则选择，须有明确授权并查 list_agent_models，不传 auto，无法满足上限时停止。model=' + (model ?? '继承') +
+    ' thinking=' + (effort ?? '继承') + ' strategy=' + (auto?.strategy ?? 'balanced') +
+    ' maxThinking=' + (cap ?? '未设');
+}
+
 function render(role, conduct, settings) {
   const fields = {
     name: 'acp_' + role.name,
-    description: role.description,
-    model: settings?.model,
-    model_reasoning_effort: settings?.model_reasoning_effort,
+    description: role.description + policyText(settings),
+    model: settings?.model === 'auto' ? undefined : settings?.model,
+    model_reasoning_effort: settings?.model_reasoning_effort === 'auto' ? undefined : settings?.model_reasoning_effort,
   };
   const lines = Object.entries(fields).filter(([, value]) => value !== undefined)
     .map(([key, value]) => key + ' = ' + JSON.stringify(value));
@@ -162,7 +176,7 @@ function apply({ path, before, after }) {
 }
 
 const modelUsage = `submodel [list]
-submodel set <角色|all> <模型 ID> [思考等级]
+submodel set <角色|all> <模型 ID|auto> [思考等级|auto] [--strategy economy|balanced|quality] [--max-thinking 等级|inherit]
 submodel thinking <角色|all> <思考等级>
 submodel reset <角色|all> [model|thinking]
 角色：oracle、planner、researcher、reviewer、worker。可加 acp_ 前缀。
@@ -181,6 +195,14 @@ function standalone({ license, roles, conduct, models }, scope) {
 }
 
 function changeOptions(roles, options, overrides, args) {
+  const policy = {};
+  args = [...args];
+  for (const [flag, key] of [['--strategy', 'strategy'], ['--max-thinking', 'maxThinking']]) {
+    const i = args.indexOf(flag);
+    if (i < 0) continue;
+    if (!['set', 'thinking'].includes(args[0]) || i < 3 || !args[i+1]) throw new Error(modelUsage);
+    policy[key] = args.splice(i, 2)[1];
+  }
   const [action, target, value, level] = args;
   const name = target?.replace(/^acp_/, '');
   const selected = roles.filter(role => name === 'all' || role.name === name);
@@ -206,6 +228,14 @@ function changeOptions(roles, options, overrides, args) {
       else if (overrides[role.name]?.[key] !== undefined) {
         throw new Error(role.name + '.' + key + ' 由 .nonllis/agents.json 指定，未更改偏好');
       } else config[key] = next;
+    }
+    if (action === 'reset' && !value) delete config.auto;
+    for (const [key, v] of Object.entries(policy)) {
+      if (overrides[role.name]?.auto?.[key] !== undefined) throw new Error(key + ' 由项目指定');
+      config.auto ??= {};
+      if (key === 'maxThinking' && v === 'inherit') delete config.auto[key];
+      else config.auto[key] = v;
+      if (!Object.keys(config.auto).length) delete config.auto;
     }
     if (Object.keys(config).length) options[role.name] = config;
     else delete options[role.name];
@@ -242,8 +272,8 @@ function settings(bundle, codex, project, user) {
   const overrides = {};
   if (project) {
     checkDirectories(project, ['.nonllis']);
-    for (const [name, { model, thinking }] of Object.entries(bundle.readProjectModels(project, 'codex'))) {
-      overrides[name] = {};
+    for (const [name, { model, thinking, auto }] of Object.entries(bundle.readProjectModels(project, 'codex'))) {
+      overrides[name] = auto ? { auto } : {};
       if (model !== undefined) overrides[name].model = model;
       if (thinking !== undefined) overrides[name].model_reasoning_effort = thinking;
     }
@@ -266,6 +296,11 @@ function settings(bundle, codex, project, user) {
       const origin = {};
       for (const [source, layer] of layers) {
         for (const [key, value] of Object.entries(layer[name] ?? {})) {
+          if (key === 'auto') {
+            config.auto = { ...config.auto, ...value };
+            for (const field of Object.keys(value)) origin[field] = source;
+            continue;
+          }
           config[key] = value;
           origin[key] = source;
         }
@@ -273,7 +308,8 @@ function settings(bundle, codex, project, user) {
       if (report) {
         const warn = files && files[index].action !== '一致' ? '\t[与安装文件不一致]' : '';
         console.log([name, config.model ?? '继承', config.model_reasoning_effort ?? '继承',
-          (origin.model ?? '宿主') + ' / ' + (origin.model_reasoning_effort ?? '宿主')].join('\t') + warn);
+          (origin.model ?? '宿主') + ' / ' + (origin.model_reasoning_effort ?? '宿主')].join('\t') + policyText(config) +
+          (config.auto ? ' 策略来源=' + (origin.strategy ?? '默认') + ' 上限来源=' + (origin.maxThinking ?? '未设') : '') + warn);
       }
     }
     if (report) console.log('仅校验配置格式，未验证在线模型和思考等级的可用性。');
@@ -291,6 +327,7 @@ function submodel(bundle, roles, state, args, dryRun) {
   const original = JSON.stringify(options);
   changeOptions(bundle.roles, options, overrides, args);
   const resolved = effective(true);
+  for (const role of bundle.roles) policyText(resolved[role.name]);
   if (dryRun) return console.log('预览完成，未写入文件。');
   if (JSON.stringify(options) === original) return console.log('无需变更。');
   const changes = files.map(({ path, before }, index) => {
@@ -305,8 +342,12 @@ function submodel(bundle, roles, state, args, dryRun) {
 }
 
 function roleFiles(bundle, roles, options, remove) {
-  return bundle.roles.map((role, index) => plan(roles[index],
-    render(role, bundle.conduct, options[role.name]), remove));
+  return bundle.roles.map((role, index) => {
+    if (!remove && options[role.name]?.model === 'auto' && /^model = "auto"$/m.test(roles[index].before ?? '')) {
+      throw new Error(role.name + ' 的旧模型 ID auto 与自动选择同名，请先确认并迁移旧偏好');
+    }
+    return plan(roles[index], render(role, bundle.conduct, options[role.name]), remove);
+  });
 }
 
 // CLI 固定使用用户层，不能从当前目录推断项目。预览会调整内存中的偏好，
@@ -333,11 +374,19 @@ export function codexModels(bundle, home) {
 }
 
 function main(bundle, scope) {
-  const { values, positionals } = parseArgs({
+  const { values, positionals, tokens } = parseArgs({
+    tokens: true,
     allowPositionals: true,
-    options: { project: { type: 'string' }, 'dry-run': { type: 'boolean' }, help: { type: 'boolean', short: 'h' } },
+    options: { strategy: { type: 'string' }, 'max-thinking': { type: 'string' }, project: { type: 'string' }, 'dry-run': { type: 'boolean' }, help: { type: 'boolean', short: 'h' } },
   });
   const command = scope ? 'submodel' : positionals.shift();
+  for (const key of ['strategy', 'max-thinking']) {
+    if (values[key] !== undefined) {
+      if (tokens.filter(t => t.kind === 'option' && t.name === key).length > 1) throw new Error(modelUsage);
+      if (command !== 'submodel' || !['set', 'thinking'].includes(positionals[0])) throw new Error(modelUsage);
+      positionals.push('--' + key, values[key]);
+    }
+  }
   if (values.help || (!command && !scope) || (command === 'submodel' && positionals.length === 1 && positionals[0] === 'help')) return console.log(command === 'submodel' ? modelUsage : usage);
   if (command !== 'submodel' && (positionals.length || !['install', 'update', 'check', 'uninstall'].includes(command))) {
     throw new Error(usage);

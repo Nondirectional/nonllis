@@ -235,11 +235,20 @@ nonllis submodel codex set reviewer gpt-6.2-sol high --dry-run
 nonllis submodel codex set reviewer gpt-6.2-sol high
 nonllis submodel pi set worker provider/model-id medium
 nonllis submodel pi thinking all high
+nonllis submodel codex set all auto auto --strategy balanced --max-thinking high
+nonllis submodel pi set worker provider/model-id auto --strategy quality
+nonllis submodel pi set reviewer auto high
 nonllis submodel codex reset reviewer thinking
 nonllis submodel pi reset worker
 ```
 
 两端都支持 `list`、`set`、`thinking` 和 `reset`。请把示例 ID 换成本机可用模型。省略等级会保留原值。`reset` 可指定 `model` 或 `thinking`，省略时清除两项。修改可加 `--dry-run` 预览。
+
+模型、思考等级都能单独设为 `auto`，每次由主 Agent 按任务风险、上下文和成本从宿主可用组合中选取。省略策略默认 `balanced`，`economy` 优先低开销，`quality` 优先可靠性。`--max-thinking inherit` 清除本层上限。完整重置同时清除策略。旧模型 ID 恰为 `auto` 时请在升级前改为无歧义的 ID。
+
+项目可在 `.nonllis/agents.json` 写入 `{"worker":{"pi":{"model":"auto","thinking":"auto","auto":{"strategy":"economy","maxThinking":"medium"}}}}`。共享自动字段对 OMP 不生效。更新项目配置后重新安装项目级 Codex 角色。
+
+Pi 主会话用 `subagent_models list` 获取候选，通过 `acp_delegate.selection` 提交自动项和简短理由。Codex 通过角色描述和技能引导，须经用户明确授权且宿主允许覆盖，无法在宿主内强制执行策略。无合法组合或无法保证上限时停止派发。只有能保留约束时才回退宿主默认，并说明原因。选择结果不写回偏好，缺少宿主回执时标为未确认。
 
 **CLI 只管理当前用户的全局偏好**，不接受 `--project`。Codex 更新 `$CODEX_HOME/acp-delegate.json` 和受管角色（默认 `~/.codex`），新开会话生效。Pi 更新 `$PI_CODING_AGENT_DIR/agents/` 中的角色（默认 `~/.pi/agent/agents/`），下次派发生效。自定义用户目录请使用绝对路径。已有项目覆盖仍可能影响实际派发，详见[模型偏好](#模型偏好)。
 

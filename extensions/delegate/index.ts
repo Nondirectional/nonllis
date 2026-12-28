@@ -14,6 +14,7 @@ import { isAbsolute, resolve } from "node:path";
 
 import { Type } from "typebox";
 import type { Component } from "@earendil-works/pi-tui";
+import { SettingsManager } from "@earendil-works/pi-coding-agent";
 import type { ExtensionAPI, ExtensionContext, ExtensionUIContext } from "@earendil-works/pi-coding-agent";
 
 import { roleGuidelines } from "../../delegate/guidance.ts";
@@ -31,7 +32,6 @@ import {
   formatModelArg,
   resolvePerCallTimeoutMs,
   resolvePolicy,
-  resolveRunModel,
   resolveWaitTimeoutMs,
   shouldInjectSystemNote,
   THINKING_LEVELS,
@@ -40,6 +40,7 @@ import {
 import { DELEGATE_SYSTEM_NOTE, NOTIFICATION_NOTE, NOTIFY_CUSTOM_TYPE, Notifier, alreadyDelivered, formatWaitBody } from "./notify.ts";
 import { Runner, type DelegateRun } from "./runner.ts";
 import { fleetSnapshot, fmtDuration, plain, widgetLines, widgetModel, widgetSegments } from "./fleet.ts";
+import { automatic, candidates, chooseRun, type Selection } from "./auto.ts";
 import { registerSubmodel } from "./submodel.ts";
 
 // pi-tui 由 pi 宿主以 ESM 别名提供（jiti 模块映射），createRequire 走的是 CJS 解析，看不到它——
@@ -69,6 +70,7 @@ interface DelegateInput {
   cwd?: string;
   model?: string;
   thinkingLevel?: string;
+  selection?: Selection;
   async?: boolean;
   showThinking?: boolean;
   timeoutMinutes?: number;
@@ -336,8 +338,25 @@ export default function (pi: ExtensionAPI) {
 
     // 模型/思考：input > 项目偏好 > 角色文件 > 父会话。父模型从 ctx.model 拿（provider/id）。
     const parentModel = ctx.model?.provider && ctx.model?.id ? `${ctx.model.provider}/${ctx.model.id}` : undefined;
-    const ms = resolveRunModel(input, { model: role.model, thinking: role.thinking }, parentModel);
-    const modelArg = formatModelArg(ms);
+    const requested = resolveCwd(input, resumeRun?.cwd ?? ctxCwd);
+    const cwd = realpathSync(requested);
+    let decision;
+    try {
+      decision = chooseRun(role, input, parentModel, automatic(role) ? candidates(() => ctx.modelRegistry.getAvailable()) : [], model => {
+        // 续跑可能从会话恢复不同等级。无法核实时不猜测宿主默认值。
+        if (resumeRun) return;
+        const settings = SettingsManager.create(cwd);
+        if (settings.drainErrors().length) return;
+        const slash = model.indexOf("/");
+        return settings.getModelThinkingLevel(model.slice(0, slash), model.slice(slash + 1)) ??
+          settings.getDefaultThinkingLevel() ?? "medium"; // Pi SDK DEFAULT_THINKING_LEVEL
+      });
+    } catch (error) {
+      return text("未派发 " + role.name + "：" + (error as Error).message);
+    }
+    const { spec: ms, report } = decision;
+    // Pi 优先精确匹配完整模型 ID。自动路径必须分传，避免把 a 和 low 解析成另一个模型 a:low。
+    const modelArg = automatic(role) ? ms.model : formatModelArg(ms);
     const oneShot = hostIsOneShot(ctx.mode);
     const wantAsync = input.async !== false && !oneShot;
     const timeoutMs = resolvePerCallTimeoutMs(
@@ -345,8 +364,6 @@ export default function (pi: ExtensionAPI) {
       wantAsync ? policy.asyncTimeoutMs : policy.syncTimeoutMs,
     );
 
-    const requested = resolveCwd(input, resumeRun?.cwd ?? ctxCwd);
-    const cwd = realpathSync(requested);
     // 工作流关闭后，仍可独立协作。不能通过指定别的 cwd 或续跑绕过当前任务的只读限制。
     const workflow = effectiveWorkflow(initialWorkflow, workflowMode("pi"));
     const readOnly = role.trustedBuiltin && role.name.toLowerCase() !== "worker" && role.tools;
@@ -390,8 +407,7 @@ export default function (pi: ExtensionAPI) {
         systemPrompt: role.systemPrompt,
         tools: role.tools,
         modelArg,
-        // 有模型串时 thinking 已拼进 --model；没有时单独传 --thinking（off 也要传，本机默认 max）
-        thinkingArg: modelArg ? undefined : ms.thinking,
+        thinkingArg: automatic(role) || !modelArg ? ms.thinking : undefined,
         cwd,
         resumeSessionFile: resumeRun?.sessionFile,
         depth: depth + 1,
@@ -415,7 +431,7 @@ export default function (pi: ExtensionAPI) {
 
     if (wantAsync) {
       return text(
-        `已派发 **${role.name}** (runId \`${run.runId}\`)，后台运行中。\n` +
+        report + `已派发 **${role.name}** (runId \`${run.runId}\`)，后台运行中。\n` +
           `结果文件: ${run.outFile}\n` +
           `不要轮询。需要结果时用 acp_delegate_wait({ runId: "${run.runId}" })，或等完成通知自动送达。\n` +
           `看门狗: 空闲 ${policy.idleTimeoutMs ? Math.round(policy.idleTimeoutMs / 60000) + "m" : "关"} / 总时限 ${timeoutMs ? Math.round(timeoutMs / 60000) + "m" : "关"}。`,
@@ -426,7 +442,9 @@ export default function (pi: ExtensionAPI) {
     // 同步：父就在这等。
     // 由子进程看门狗执行硬时限，避免信号送达前同步宿主先返回“仍在运行”。
     const done = await runner.wait(run);
-    return waitResult(done, timeoutMs ?? 0);
+    const result = waitResult(done, timeoutMs ?? 0);
+    if (report) result.content.unshift({ type: "text", text: report });
+    return result;
   }
 
   /** 等待和同步派发共用交付记录，已发通知时只提示读取路径。 */
@@ -477,8 +495,13 @@ export default function (pi: ExtensionAPI) {
         resumeFrom: Type.Optional(Type.String({ description: "续跑：同一角色已存在 run 的 runId" })),
       }),
       cwd: Type.Optional(Type.String({ description: "子代理工作目录，默认当前目录" })),
-      model: Type.Optional(Type.String({ description: "覆盖角色默认模型，provider/id[:thinking]" })),
+      model: Type.Optional(Type.String({ description: "仅供用户明确单次指定，provider/id[:thinking]。自动选择用 selection。" })),
       thinkingLevel: Type.Optional(ThinkingEnum),
+      selection: Type.Optional(Type.Object({
+        model: Type.Optional(Type.String()),
+        thinkingLevel: Type.Optional(ThinkingEnum),
+        reason: Type.String(),
+      }, { description: "派发前用 subagent_models list 查 auto 和可用组合。仅填自动项及简短理由。按任务风险、上下文和成本选择。economy 优先经济，balanced 平衡风险，quality 优先可靠。外层 model 和 thinkingLevel 仅供用户明确单次指定。" })),
       async: Type.Optional(Type.Boolean({ description: "默认 true（一次性宿主自动降级同步）" })),
       showThinking: Type.Optional(Type.Boolean({ description: "兼容字段，暂未使用" })),
       timeoutMinutes: Type.Optional(Type.Number({ description: "本次硬时限（分钟），覆盖默认" })),
