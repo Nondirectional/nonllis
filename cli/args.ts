@@ -16,6 +16,7 @@ nonllis init                                 初始化当前目录
 nonllis context <pi|codex|omp> [--session ID] [--phase start|turn|compact] [--entry 名称 | --guide 类型] [--json]
   只读预览当前包的指引及来源。默认预览新会话普通输入。仅 omp 接受 --profile，只有 turn 可选入口或类型。
   --guide 支持 ${guideNames.join("、")}。
+nonllis spec draft [--json]                   只读预览当前目录的项目知识草稿，无需初始化
 nonllis spec match <pi|codex|omp> [--path 路径]... [--session ID] [--json]
   只读匹配相对路径。指定会话时合并本任务 PRD 计划和 Git 改动，否则需显式提供路径。仅 omp 接受 --profile。
 nonllis submodel <codex|pi>                  交互配置全局偏好，非终端只列出
@@ -62,6 +63,13 @@ function inspectionCommand(argv: string[], kind: "context" | "match") {
 }
 
 export function parseCommand(argv: string[]) {
+  if (argv[0] === "spec" && argv[1] === "draft") {
+    if (argv.length === 3 && ["-h", "--help"].includes(argv[2])) return { kind: "help", usage } as const;
+    if (argv.length === 2 || (argv.length === 3 && argv[2] === "--json")) {
+      return { kind: "draft", json: argv.length === 3 } as const;
+    }
+    throw new Error("参数无效。\n" + usage);
+  }
   if (argv[0] === "context") return inspectionCommand(argv.slice(1), "context");
   if (argv[0] === "spec" && argv[1] === "match") return inspectionCommand(argv.slice(2), "match");
   const { positionals, values } = parseArgs({

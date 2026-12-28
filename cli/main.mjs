@@ -5,6 +5,7 @@ import { join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseCommand } from "./args.ts";
 import { previewContext, printContext } from "./context.mjs";
+import { draftSpec, printDraft } from "./draft.mjs";
 import { matchSpecs, printMatches } from "./spec.mjs";
 import { setOmpSetting, setDelegation, setWorkflow } from "./delegate.ts";
 import { manageOmp } from "./omp.mjs";
@@ -23,6 +24,7 @@ async function main(cmd) {
       const home = ompHome(root, cmd.profile);
       return console.log(cmd.action ? setOmpSetting(home.agent, cmd.command, cmd.action) : manageOmp(root, home, cmd));
     }
+    case "draft": return console.log(printDraft(draftSpec(), cmd.json));
     case "match":
     case "context":
       try {

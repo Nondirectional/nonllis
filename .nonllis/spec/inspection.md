@@ -3,6 +3,8 @@ applies-to:
   - cli/inspect.mjs
   - cli/context.mjs
   - cli/spec.mjs
+  - cli/draft.mjs
+  - cli/local-files.mjs
   - extensions/nonllis/spec-advice.ts
   - delegate/context.ts
   - delegate/guides.mjs
@@ -50,6 +52,10 @@ max-lines: 80
 - `renderSnapshot` 供三个宿主复用。在读取异步数据前保留原会话视图、任务与检出状态，返回前复核。用 `sameSessionView` 检查原工作区，避免只验证一次刷新后的对象。只读命令也要复查最初的绑定。
 - `inspectionGuard` 对关联检出检查登记和分支。`checkoutStamp` 用于识别同一轮内可观察的 Git 目录与 HEAD 变化。它没有锁定工作区，不能代替下一轮重新绑定。遇到切换时丢弃混合结果，保留重新核对提示。
 - 反例包括 Git 查询中切换任务、客户线或检出，任务记录不变但实际成员已变，以及当前检出和绑定检出都有同名副本。逐项检查启动、常规输入、恢复、查询和最终回执，不能把旧计划与新检出拼在一起。
+
+## 未初始化的项目
+
+`spec draft` 的根是调用目录。只探测固定候选和主检出清单，用 `localText` 限制读取量与文件类型。只输出已知脚本名和说明位置。例如 `scripts.test` 即使含环境变量也只生成 `npm run test`，不回显正文。链接和无写端管道用构建后的 CLI 做限时回归，避免同步读取挂住测试进程。
 
 ## Git 也可能写文件
 

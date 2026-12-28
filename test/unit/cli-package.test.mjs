@@ -100,6 +100,7 @@ it.skipIf(!existsSync(archive))("离线全局安装，从项目目录调用，�
     }
   }
   for (const path of [".nonllis", "node_modules", "test", ".openidea"]) expect(existsSync(join(pkg, path))).toBe(false);
+  expect(JSON.parse(run(bin, ["spec", "draft", "--json"])).facts).toEqual([]);
   run(bin, ["init", "--project", "."], 1);
   expect(existsSync(join(cwd, ".nonllis"))).toBe(false);
   expect(run(bin, ["init"])).toContain("创建");
