@@ -482,3 +482,23 @@
 - 验证　npm install -g nonllis@latest 隔离全新安装和从 0.8.0 升级验证通过
 - 复核　independent review (/root/npm090_review): 独立评审通过，已核实发行字段、文档和任务材料共五个文件、隔离构建、三宿主验证、129 项包清单和发布摘要，提交树与候选树 900bd321 一致。
 - 记录　发布包 SRI 为 sha512-jZBRLGIeetLDZZ6ZuExZY7HAzc7cbvsEOQ4cIx7XvqI0wDYeiwuTets4PLcuaI1ydbNnzeUzRRKeJg/8R2tOTQ==。
+
+
+## Session 82: 退役 OMP 宿主
+<!-- nonllis:session 82 -->
+
+- **Date**: 2026-12-30 · **Task**: 12-30-retire-omp · **Branch**: `feat/retire-omp`
+- 摘要　退役 OMP 宿主，仅保留 Pi 和 Codex；保留历史配置与数据，并给出旧版迁移说明。
+- 提交　`922fc4c05e045c8ac1e09844ec8e2e97f2765e90` feat(host): retire OMP integration
+- 验证　npm ci --ignore-scripts 通过
+- 验证　npm run build 通过
+- 验证　npm run typecheck 通过
+- 验证　npm test -- --maxWorkers=2 --minWorkers=1 --testTimeout=30000：66 文件、4609 项全部通过
+- 验证　npm run test:codex 真实 CLI 回环烟测通过
+- 验证　npm run test:pi 自检 359 项与真实宿主烟测通过
+- 验证　npm run test:install 双端安装、升级、卸载及发行物检查通过
+- 验证　git diff --cached --check 通过；合入后 tree 与最终评审候选一致
+- 复核　independent review (01a2c542-d874-72e2-ab25-5e055ba38d84): 独立评审通过：核对全部 73 文件，确认 Pi/Codex 行为、授权和评审门禁、历史配置与会话隔离、迁移文档及回归测试；没有可操作缺陷。
+- 记录　用户批准只退役 OMP，明确独立评审通过后合入本地 main；本地另两笔未推送提交保留，不推送、不发布 npm。
+- 记录　云端 socket/app-server 环境限制在 4090D 真实复验全部解决。
+- 记录　dispatch: reviewer=1；独立评审 PASS。
