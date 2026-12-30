@@ -48,7 +48,6 @@ import {
 import { loadReposConfig } from "./repos-config.ts";
 import { safeRelativePath } from "./provision.ts";
 import { hostWorkflow, workflowTier } from "./workflow.ts";
-import { ompCommitRule } from "../../delegate/skills.mjs";
 import type { Capabilities } from "./capabilities.ts";
 import type { DelegateMode } from "../../delegate/toggle.ts";
 import {
@@ -960,7 +959,7 @@ function startReviewRule(block: string, tier: Tier, host: Capabilities["host"], 
   const line = block.split("\n").find(s => workflowTier(s) === tier);
   if (!line) return "[nonllis-warning] Check the workflow for required review before proceeding.";
   const condition = tier === "normal" ? "任一条件即必审，哪怕只改一行。只运行已有测试也属于无新增覆盖。仅未触发时逐行自检。" : "";
-  const output = host === "omp" ? "" : "独立评审记录真实线程或报告标识，不能填角色名。无指定格式时，评审首行仅写 DONE PASS 或 DONE FAIL，另起行列证据。无法验证写 BLOCKED。";
+  const output = "独立评审记录真实线程或报告标识，不能填角色名。无指定格式时，评审首行仅写 DONE PASS 或 DONE FAIL，另起行列证据。无法验证写 BLOCKED。";
   // Codex 发行包已转换角色名，直接加载源码的宿主也要给出可调用的角色。
   const threshold = host === "codex" ? line.replace("`reviewer`", "`acp_reviewer`") : line;
   return threshold + "\n" + condition +
@@ -982,7 +981,6 @@ function startNextLine(
   if (typeof delegation === "object") {
     return `${next}. [nonllis-warning] Resolve the delegation settings first. Keep required reviews pending. ${defer}`;
   }
-  const commit = host === "omp" ? " " + ompCommitRule(delegation) : "";
   try {
     const workflow = hostWorkflow(ws.checkoutRoot, packageRoot, ["in_progress"], host, delegation);
     const local = join(ws.checkoutRoot, ".nonllis", "workflow.local.md");
@@ -992,10 +990,10 @@ function startNextLine(
       return `${next} and follow the project workflow in ${files}. [nonllis-warning] Resolve the missing in_progress block first. Do not bypass its approval gates. ${defer}`;
     }
     if (workflow.source === "project" || workflow.local !== null) {
-      return `${next} and follow the project workflow in ${files} before implementation. Do not bypass its approval gates.${commit} ${defer}`;
+      return `${next} and follow the project workflow in ${files} before implementation. Do not bypass its approval gates. ${defer}`;
     }
     const review = startReviewRule(block, tier ?? "normal", host, delegation === "off");
-    return `${next} per ${skillPrefix}nonllis-check prepare. Verify after edits.\n${review}${commit} ${defer}`;
+    return `${next} per ${skillPrefix}nonllis-check prepare. Verify after edits.\n${review} ${defer}`;
   } catch {
     // 指针已在磁盘上。保留 start 的真实结果，读不到规则时不授权继续实施。
     return `${next}. [nonllis-warning] Cannot read workflow. Resolve before implementation. ${defer}`;

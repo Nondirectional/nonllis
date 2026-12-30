@@ -4,7 +4,7 @@ import { lstatSync, readdirSync, realpathSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { bind as codexBind, makeExec, sessionKey } from '../codex/session.ts';
 import { inspectionGuard, readDelegateContext } from '../delegate/context.ts';
-import { delegateMode, ompSetting, workflowMode } from '../delegate/toggle.ts';
+import { delegateMode, workflowMode } from '../delegate/toggle.ts';
 import { readMetadataText } from '../extensions/nonllis/atomic.ts';
 import { checkedPath } from '../extensions/nonllis/close-files.ts';
 import { isCodexSessionKey, readSessionPointer } from '../extensions/nonllis/pointers.ts';
@@ -13,8 +13,6 @@ import { findRoot } from '../extensions/nonllis/runtime.ts';
 import { sessionView } from '../extensions/nonllis/session-line.ts';
 import { checkoutLocationMatches, isValidLineName, projectWorktrees, resolvePolyWorkspace,
   resolveWorkspace, sanitizeSessionKey } from '../extensions/nonllis/workspace.ts';
-import { bind as ompBind, identity as ompIdentity } from '../omp/session.ts';
-import { ompHome } from './home.ts';
 
 // 不接收用户路径或修订参数。NUL 分隔能区分带换行的文件名和提交正文。
 export const historyArgs = Object.freeze(['log', '-128', '--no-notes', '--no-show-signature', '--no-color',
@@ -81,18 +79,6 @@ function regular(root, path) {
   return !!stat;
 }
 
-function capabilities(cmd, env) {
-  const { host } = cmd;
-  if (host !== 'omp') return { host, workflow: workflowMode(host, env), delegation: delegateMode(host, env) };
-  try {
-    const { agent } = ompHome(undefined, cmd.profile, env);
-    return { host, workflow: ompSetting(agent, 'workflow').mode, delegation: ompSetting(agent, 'delegate').mode };
-  } catch (error) {
-    const warning = String(error);
-    return { host, workflow: { warning }, delegation: { warning } };
-  }
-}
-
 // CLI 可先构建，Codex 插件还可能单独重建。只从本包清单读取经校验的名字。
 function codexLineKeys(pkg) {
   const file = checkedPath(pkg, 'dist/codex/plugins/nonllis/.mcp.json');
@@ -104,8 +90,7 @@ function codexLineKeys(pkg) {
   return keys.slice(1);
 }
 
-function inspectionKey(host, id, ctx) {
-  if (host === 'omp') return ompIdentity(ctx).key;
+function inspectionKey(host, id) {
   if (host === 'codex') return sessionKey(id);
   const key = sanitizeSessionKey(id);
   const folded = key.toLowerCase();
@@ -167,17 +152,16 @@ async function preflight(root, key, exec) {
 export async function inspectWorkspace(pkg, cmd, cwd = process.cwd(), env = process.env) {
   cwd = realpathSync(cwd);
   const { host } = cmd;
+  if (host !== 'pi' && host !== 'codex') throw Error('Unsupported host: ' + host);
   const id = cmd.session ?? randomUUID();
   const warnings = [];
   const exec = inspectionExec(cwd, warnings);
   const root = findRoot(cwd);
-  let caps = host === 'codex' ? undefined : capabilities(cmd, env);
-  const ctx = { cwd, agent: { kind: 'main' }, sessionManager: { getSessionId: () => id } };
-  const key = inspectionKey(host, id, ctx);
+  let caps = host === 'codex' ? undefined : { host, workflow: workflowMode(host, env), delegation: delegateMode(host, env) };
+  const key = inspectionKey(host, id);
   const checked = root ? await preflight(root, key, exec) : null;
   let binding, inspected;
-  if (host === 'omp') binding = await ompBind(ctx, exec, caps);
-  else if (host === 'codex') {
+  if (host === 'codex') {
     binding = await codexBind(cwd, key, env, { exec, lineKeys: codexLineKeys(pkg) });
     caps = { host, delegation: binding.delegation, workflow: binding.workflow };
   } else {
@@ -198,26 +182,22 @@ export async function inspectWorkspace(pkg, cmd, cwd = process.cwd(), env = proc
     ws.inspectionRoots = checked.roots;
     if (cmd.session && !checked.pointer) warnings.push('此会话没有任务指针，未采用共享镜像。');
     const view = sessionView(ws, undefined, true);
-    if (view && !view.ok) {
-      if (!binding.repair) throw Error(view.error);
-      warnings.push(view.error);
-    } else {
-      const effective = view?.ws ?? ws;
-      const active = readDelegateContext(effective);
-      inspected = { ws: effective, active, view };
-      if (active) {
-        if ('warning' in active) throw Error(active.warning);
-        inspected.guard = await inspectionGuard(effective, active, exec);
-        if (inspected.guard.warning) throw Error(inspected.guard.warning);
-        checkedPath(active.root, '.nonllis/spec', true);
-      }
+    if (view && !view.ok) throw Error(view.error);
+    const effective = view?.ws ?? ws;
+    const active = readDelegateContext(effective);
+    inspected = { ws: effective, active, view };
+    if (active) {
+      if ('warning' in active) throw Error(active.warning);
+      inspected.guard = await inspectionGuard(effective, active, exec);
+      if (inspected.guard.warning) throw Error(inspected.guard.warning);
+      checkedPath(active.root, '.nonllis/spec', true);
     }
   }
-  return { binding, caps, ctx, warnings, inspected };
+  return { binding, caps, warnings, inspected };
 }
 
 export function packageFor(root, host) {
-  if (host === 'omp') return join(root, 'dist/omp/nonllis');
   if (host === 'codex') return join(root, 'dist/codex/plugins/nonllis');
-  return root;
+  if (host === 'pi') return root;
+  throw Error('Unsupported host: ' + host);
 }

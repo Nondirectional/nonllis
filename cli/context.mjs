@@ -5,17 +5,14 @@ import { aliases, readEntry } from '../delegate/skills.mjs';
 import { modeNotice } from '../delegate/toggle.ts';
 import { DELEGATE_SYSTEM_NOTE, NOTIFICATION_NOTE } from '../extensions/delegate/notify.ts';
 import { renderPiSections } from '../extensions/nonllis/runtime.ts';
-import { expand } from '../omp/entries.mjs';
-import { ompContext } from '../omp/host.mjs';
 import { inspectWorkspace, packageFor } from './inspect.mjs';
 
 function entryFor(key, root, caps, sources) {
   const { host } = caps;
-  const entry = readEntry(root, host, key, host === 'omp');
+  const entry = readEntry(root, host, key);
   if (!entry.file) return { key, native: true, body: '' };
   sources.push({ kind: 'entry', file: entry.file, section: entry.section });
   let body = entry.body;
-  if (host === 'omp') body = expand(root, key, '', caps.delegation);
   if (host === 'pi') body = body.replaceAll('$ARGUMENTS', '');
   const prompt = host === 'codex' ? '$nonllis:nonllis-' + key
     : entry.file.endsWith('SKILL.md') ? '<skill name="nonllis-' + key + '" location="' + entry.file + '">' : body;
@@ -23,7 +20,7 @@ function entryFor(key, root, caps, sources) {
 }
 
 export async function previewContext(root, cmd, cwd, env) {
-  const { binding, caps, ctx, warnings } = await inspectWorkspace(root, cmd, cwd, env);
+  const { binding, caps, warnings } = await inspectWorkspace(root, cmd, cwd, env);
   const { ws, exec } = binding;
   const { host, phase, entry: key } = cmd;
   const pkg = packageFor(root, host);
@@ -38,9 +35,8 @@ export async function previewContext(root, cmd, cwd, env) {
   let entry;
   if (key) {
     // Pi 和 Codex 的 status 是独立的只读模板，项目外和 Core 模式仍可见。
-    // omp 则先检查关闭与修复提示。写入类模板在无权限或配置不明时不预览。
-    const status = key === 'status' && (host !== 'omp' || (caps.workflow === 'on' && !binding.repair));
-    const allowed = caps.workflow === 'on' && typeof caps.delegation === 'string' && !binding.repair &&
+    const status = key === 'status';
+    const allowed = caps.workflow === 'on' && typeof caps.delegation === 'string' &&
       (ws || key === 'init');
     if (status || allowed) entry = entryFor(key, pkg, caps, sources);
     else warnings.push('当前设置或工作区只提供状态提示，未展开此入口。');
@@ -52,11 +48,6 @@ export async function previewContext(root, cmd, cwd, env) {
     const name = phase === 'turn' ? 'UserPromptSubmit' : 'SessionStart';
     const result = await codexContext(name, { source: phase, prompt }, binding, pkg, { source, onAlias, onGuide });
     if (result.hookSpecificOutput) sections[name] = result.hookSpecificOutput.additionalContext;
-  } else if (host === 'omp') {
-    const text = await ompContext(binding, ctx, pkg, {
-      prompt, source, onGuide, onRule: (file, kind) => sources.push({ kind, file }),
-    });
-    if (text) sections.before_agent_start = text;
   } else {
     sections = await renderPiSections(ws, exec, pkg, caps, { firstTurn: phase === 'start', prompt, source, onAlias, onGuide });
     if (caps.delegation !== 'on') sections.nonllis_delegation = modeNotice(caps.delegation);
@@ -71,7 +62,7 @@ export async function previewContext(root, cmd, cwd, env) {
   if (entry) {
     delete entry.prompt;
     if (entry.native) warnings.push('这是 Pi 原生命令，没有提示模板。');
-    else if (ws && caps.workflow === 'on' && host !== 'omp' &&
+    else if (ws && caps.workflow === 'on' &&
              Object.hasOwn(aliases, key) && !sources.some(s => s.kind === 'alias')) {
       warnings.push('未附带兼容章节，按包内入口说明定位。');
     }

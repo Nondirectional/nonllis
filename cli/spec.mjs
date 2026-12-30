@@ -9,7 +9,7 @@ import { inspectWorkspace } from './inspect.mjs';
 
 export async function matchSpecs(root, cmd, cwd, env) {
   const { inspected, binding, warnings } = await inspectWorkspace(root, cmd, cwd, env);
-  if (!inspected || binding.repair) throw Error('请先确认 nonllis 项目、客户线和会话状态。');
+  if (!inspected) throw Error('请先确认 nonllis 项目、客户线和会话状态。');
   const { ws, active } = inspected;
   if (cmd.session && !active) throw Error('未找到此会话的活动任务，请核对宿主和会话 ID。');
   const scope = cmd.session ? active : { root: ws.checkoutRoot, line: ws.line, repos: ws.repos };

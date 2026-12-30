@@ -58,7 +58,7 @@ it.each(["codex", "pi"])("%s 五个角色九种组合、预览与重置", host =
   }
 });
 
-it("逐字段合并策略，OMP 忽略共享自动项", ({ onTestFinished }) => {
+it("逐字段合并策略，忽略历史 OMP 覆盖", ({ onTestFinished }) => {
   const home = fixture(onTestFinished);
   mkdirSync(join(home, ".nonllis"));
   const save = auto => writeFileSync(join(home, ".nonllis/agents.json"), JSON.stringify({
@@ -66,7 +66,8 @@ it("逐字段合并策略，OMP 忽略共享自动项", ({ onTestFinished }) => 
   }));
   save({ strategy: "balanced", maxThinking: "medium" });
   expect(readProjectModels(home, "pi").worker.auto).toEqual({ strategy: "quality", maxThinking: "medium" });
-  expect(readProjectModels(home, "omp")).toEqual({ worker: { model: "local" } });
+  expect(readProjectModels(home, "codex").worker).toEqual({ model: "auto", thinking: "auto", auto: { strategy: "balanced", maxThinking: "medium" } });
+  expect(() => readProjectModels(home, "omp")).toThrow("未知宿主");
   for (const invalid of [{ extra: true }, { maxThinking: "auto" }, { strategy: "fast" }]) {
     save(invalid);
     expect(() => readProjectModels(home, "pi")).toThrow();

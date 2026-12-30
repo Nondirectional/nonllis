@@ -10,12 +10,11 @@ import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 
 const mode = process.argv[2] ?? "all";
-assert(["probe", "install", "all", "handoff"].includes(mode));
+assert(["probe", "install", "all"].includes(mode));
 const dist = fileURLToPath(new URL("../../dist/codex", import.meta.url));
 assert(existsSync(join(dist, "plugins/nonllis/mcp.cjs")), "Run npm run build:codex first");
 const root = realpathSync(mkdtempSync(join(tmpdir(), "nonllis cli-")));
-const handoff = mode === "handoff";
-const cwd = handoff ? process.cwd() : join(root, "work");
+const cwd = join(root, "work");
 const market = join(root, "local");
 const env = { PATH: process.env.PATH, HOME: root, CODEX_HOME: join(root, "cfg"), LANG: "en_US.UTF-8", NONLLIS_LINE: "qa" };
 const run = (bin, ...args) => execFileSync(bin, args, { cwd, env, timeout: 20000, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
@@ -80,14 +79,11 @@ async function turn(calls, { resume, fork, trusted = true, message = "nonllis fi
 }
 
 async function check() {
-  if (handoff) {
-    assert(cwd.startsWith(join(realpathSync(tmpdir()), "nonllis-omp-")) && cwd.endsWith("/repo"));
-    delete env.NONLLIS_LINE;
-  } else mkdirSync(cwd);
   if (mode === "install") delete env.CODEX_HOME;
   else mkdirSync(env.CODEX_HOME);
   cpSync(dist, market, { recursive: true });
-  if (!handoff) {
+  mkdirSync(cwd);
+  {
     git("init", "-q", "-b", "main");
     git("config", "user.name", "Fixture");
     git("config", "user.email", "fixture@example.invalid");
@@ -104,16 +100,6 @@ async function check() {
   }
   plugin("marketplace", "add", market);
   plugin("add", selector);
-  if (handoff) {
-    const name = process.argv[3];
-    assert.match(name, /^\d\d-\d\d-example$/);
-    const started = await turn([["nonllis_task", { action: "start", name }]]);
-    assert.match(started.state, /Status: no_task/);
-    assert(JSON.stringify(requests.at(-1).input).includes("Adopted " + name));
-    const resumed = await turn([], { resume: started.id });
-    assert(resumed.state.includes("Active task: .nonllis/tasks/" + name));
-    return;
-  }
   const empty = await turn([], { message: "$nonllis:nonllis-status" });
   assert(JSON.stringify(empty.first.input).includes("<name>nonllis:nonllis-status</name>"), "Codex did not expand the status skill");
   assert(!empty.state);

@@ -41,14 +41,11 @@ it.each(["install", "uninstall", "doctor bad", "update all pi", "init here", "in
 });
 
 it("context 使用独立参数，不会触发已安装宿主的设置变更", () => {
-  for (const host of ["pi", "codex", "omp"]) {
+  for (const host of ["pi", "codex"]) {
     expect(parseCommand(["context", host, "--json", "--session", "example", "--entry", "before-dev"])).toMatchObject({
       kind: "context", host, phase: "turn", entry: "before-dev", session: "example", json: true,
     });
   }
-  expect(parseCommand(["context", "omp", "--profile", "work", "--phase", "compact"])).toMatchObject({
-    host: "omp", profile: "work", phase: "compact",
-  });
 });
 
 it.each(["context", "context all", "context pi --profile work", "context pi --entry ../settings",
@@ -71,10 +68,7 @@ it("按需指引严格选择一种类型，仅预览普通用户输入", () => {
 
 it("规范查询仅允许路径或明确会话，重复路径由匹配器归并", () => {
   expect(parseCommand(["spec", "match", "pi", "--path", "one", "--path", "two", "--json"])).toEqual({
-    kind: "match", host: "pi", profile: undefined, session: undefined, paths: ["one", "two"], json: true,
-  });
-  expect(parseCommand(["spec", "match", "omp", "--profile", "work", "--session", "s"])).toMatchObject({
-    kind: "match", host: "omp", profile: "work", session: "s", paths: [],
+    kind: "match", host: "pi", session: undefined, paths: ["one", "two"], json: true,
   });
   for (const cmd of ["spec match", "spec match pi", "spec match all --path a", "spec match codex --path=",
     "spec match pi --path a --profile work", "spec match omp --path a --entry fix", "spec match pi --session s --phase turn",
@@ -84,18 +78,17 @@ it("规范查询仅允许路径或明确会话，重复路径由匹配器归并"
 
 it("规范诊断与安装诊断独立，拒绝写入或无关参数", () => {
   expect(parseCommand(["spec", "doctor", "pi"])).toMatchObject({ kind: "specDoctor", paths: [] });
-  expect(parseCommand(["spec", "doctor", "omp", "--profile", "work", "--path", "foo", "--json"]))
-    .toMatchObject({ kind: "specDoctor", profile: "work", paths: ["foo"], json: true });
   for (const args of [["--dry-run"], ["--entry", "status"], ["--profile", "other"], ["--json", "--json"]]) {
     expect(() => parseCommand(["spec", "doctor", "codex", ...args])).toThrow();
   }
 });
 
 it.each(["check", "explain"])("%s 只接受只读查询参数", command => {
-  expect(parseCommand([command, "omp", "--profile", "work", "--path", "a", "--path", "b"])).toMatchObject({
-    kind: command, host: "omp", profile: "work", paths: ["a", "b"],
-  });
   for (const args of ["all", "pi --entry start", "pi --phase turn", "pi --profile x", "pi --session a --session b"]) {
     expect(() => parseCommand([command, ...args.split(" ")])).toThrow();
   }
+});
+
+it.each(["install omp", "update omp", "uninstall omp", "doctor omp", "workflow status omp", "delegate on omp", "submodel omp list", "context omp", "check omp", "explain omp", "spec doctor omp", "spec match omp --path a"])("拒绝已退役宿主 %s", command => {
+  expect(() => parseCommand(command.split(" "))).toThrow();
 });

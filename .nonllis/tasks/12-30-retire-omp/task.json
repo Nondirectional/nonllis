@@ -1,0 +1,12 @@
+{
+  "name": "12-30-retire-omp",
+  "title": "退役 OMP 宿主",
+  "status": "in_progress",
+  "created_at": "2026-12-30",
+  "completed_at": null,
+  "branch": "feat/retire-omp",
+  "parent": null,
+  "notes": "",
+  "tier": "large",
+  "tier_base": "large"
+}

@@ -4,7 +4,7 @@ import { join } from "node:path";
 
 export const roleNames = Object.freeze(["oracle", "planner", "researcher", "reviewer", "worker"]);
 const common = ["minimal", "low", "medium", "high", "xhigh", "max"];
-const levels = { omp: [...common, "off"], pi: [...common, "off"], codex: [...common, "none", "ultra", "persistent"] };
+const levels = { pi: [...common, "off"], codex: [...common, "none", "ultra", "persistent"] };
 
 function record(value, path) {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error(path + " 需要 JSON 对象");
@@ -21,17 +21,19 @@ export function validateAuto(auto, allowed, path = "auto") {
 
 function validate(value, path, host) {
   for (const [key, setting] of record(value, path)) {
+    // 已退役的宿主覆盖留在历史配置中，不参与 Pi 或 Codex 解析。
+    if (!host && key === "omp") continue;
     if (!host && Object.hasOwn(levels, key)) {
       validate(setting, path + "." + key, key);
-    } else if (key === "auto" && host !== "omp") {
+    } else if (key === "auto") {
       validateAuto(setting, host ? levels[host] : common, path + ".auto");
     } else if (key === "model") {
-      if ((host === "omp" && setting === "auto") || typeof setting !== "string" || !setting || /[\s\x00-\x1f\x7f]/u.test(setting)) {
+      if (typeof setting !== "string" || !setting || /[\s\x00-\x1f\x7f]/u.test(setting)) {
         throw new Error(path + ".model 需要非空模型 ID");
       }
     } else if (key === "thinking") {
       const allowed = host ? levels[host] : common;
-      if (!(setting === "auto" && host !== "omp") && !allowed.includes(setting)) throw new Error(path + ".thinking 仅支持 " + allowed.join("、"));
+      if (setting !== "auto" && !allowed.includes(setting)) throw new Error(path + ".thinking 仅支持 " + allowed.join("、"));
     } else {
       throw new Error("未知模型配置字段 " + path + "." + key);
     }
@@ -58,13 +60,13 @@ export function readProjectModels(root, host) {
   const result = {};
   for (const [name, config] of record(source, file)) {
     if (!roleNames.includes(name)) throw new Error(file + " 未知角色 " + name);
-    validate(config, host === "omp" ? file + ":" + name : name);
+    validate(config, name);
     const effective = {};
     for (const key of ["model", "thinking"]) {
       const value = config[host]?.[key] ?? config[key];
-      if (value !== undefined && !(host === "omp" && value === "auto")) effective[key] = value;
+      if (value !== undefined) effective[key] = value;
     }
-    if (host !== "omp" && (config.auto || config[host]?.auto)) {
+    if (config.auto || config[host]?.auto) {
       effective.auto = { ...config.auto, ...config[host]?.auto };
     }
     if (Object.keys(effective).length) result[name] = effective;

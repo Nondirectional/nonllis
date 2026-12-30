@@ -33,7 +33,7 @@ import { sameSessionView, sessionView } from "./session-line.ts";
 import { taskGuide, type GuideObserver } from "../../delegate/guides.mjs";
 import { readActiveTask, readTaskJson } from "./tasks.ts";
 import { hostWorkflow, resolveWorkflow, type ResolvedWorkflow } from "./workflow.ts";
-import { aliasContext, ompCommitRule, type AliasObserver } from "../../delegate/skills.mjs";
+import { aliasContext, type AliasObserver } from "../../delegate/skills.mjs";
 import { checkoutStamp, type Workspace } from "./workspace.ts";
 
 /** 记录实际读取的来源，避免预览在渲染后重新猜测优先级。 */
@@ -145,7 +145,6 @@ export async function renderState(
   // 项目覆盖的 workflow.md 优先，回退 package 内置；缺块由 context 可见报错
   const delegation = options.capabilities?.delegation ?? options.delegation ?? "on";
   const host = options.capabilities?.host ?? "pi";
-  const managed = !coreOnly && host === "omp";
   const workflow = hostWorkflow(ws.checkoutRoot, packageRoot, WORKFLOW_STATUSES, host, delegation, coreOnly);
   options.source?.(workflow);
   // worktree 装配状态与 spec 路由要读盘 / 跑 git，异步采集后交给纯函数构造
@@ -170,7 +169,6 @@ export async function renderState(
     before.root === current.root && JSON.stringify(before.repos) === JSON.stringify(current.repos) &&
     JSON.stringify(before.task) === JSON.stringify(current.task);
   const state = buildStateSection({ ws, workflow, coreOnly, ...(unchanged ? extras : {}), taskPaths, onReady: options.onReady });
-  if (managed && current?.task.status === "in_progress") return state.trimEnd() + "\n" + ompCommitRule(delegation) + "\n";
   if (!coreOnly) return state;
   return [recoveryWarning(ws), state].filter(Boolean).join("\n");
 }
@@ -277,7 +275,7 @@ async function startupPart(
   return withSource(buildStartupSection(ws, { branch: branchName, dirty }, journalInfo, workflow, undefined, coreOnly));
 }
 
-/** 三端共享最终核对。任一段的异步查询都可能让另一段中的分支、代码路径或规范过时。 */
+/** 两端共享最终核对。任一段的异步查询都可能让另一段中的分支、代码路径或规范过时。 */
 export async function renderSnapshot(
   ws: Workspace, exec: ExecFn, packageRoot: string, caps: Capabilities,
   options: { startup: boolean; state: boolean; source?: WorkflowSourceObserver; onReady?: () => void },

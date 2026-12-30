@@ -119,7 +119,7 @@ it("Pi 和 Codex 只读快照同源，规划只读，执行规则不重复，设
   expect(hook.hookSpecificOutput?.additionalContext?.length).toBeLessThan(5000);
 });
 
-it.each(["pi", "codex", "omp"] as const)("%s 区分常规验证和正式提交，保留项目覆盖", async host => {
+it.each(["pi", "codex"] as const)("%s 区分常规验证和正式提交，保留项目覆盖", async host => {
   const { ws, tmp, dot, task, pointer, dir } = fixture();
   const pkg = host === "codex" ? join(tmp, "plugin") : process.cwd();
   if (host === "codex") {
@@ -127,11 +127,9 @@ it.each(["pi", "codex", "omp"] as const)("%s 区分常规验证和正式提交�
   }
   const state = (delegation: "on" | "review" | "off" | { warning: string }, workflow: "on" | "off" = "on") =>
     renderState(ws, noGit, pkg, { capabilities: { host, workflow, delegation } });
-  if (host === "omp") expect(await state("on")).not.toMatch(/On only:|researcher/);
   pointer();
   task(dir, { status: "planning" });
   expect(await state("review")).not.toContain("每笔正式工作提交");
-  if (host === "omp") expect(await state("on")).toContain("`nonllis_researcher` via native task");
   for (const tier of ["trivial", "normal", "large"]) {
     task(dir, { tier });
     for (const mode of ["on", "review", "off"] as const) {
@@ -144,15 +142,7 @@ it.each(["pi", "codex", "omp"] as const)("%s 区分常规验证和正式提交�
         expect(text).toContain("stale required reviews stay pending and block commits and close-out");
       } else expect(text).toContain("review every diff line and new file");
       expect(text).toContain("stop before commit, archive and journal");
-      if (host === "omp") {
-        expect(text).toContain("每笔正式工作提交");
-        expect(text).not.toMatch(/via acp_delegate|no design or independent review/);
-        expect(text).not.toMatch(/`(?:worker|researcher|reviewer)`/);
-        expect(text.includes("`nonllis_worker` via native task")).toBe(mode === "on");
-        if (mode !== "off" && tier !== "trivial") expect(text).toContain("independent read-only `nonllis_reviewer`");
-        expect(text.includes("nonllis_reviewer")).toBe(mode !== "off");
-        expect(text.includes("填写 self")).toBe(mode === "off");
-      } else {
+      {
         expect(text).not.toContain("每笔正式工作提交");
         if (mode !== "off") {
           expect(text).toContain(tier === "trivial" ? "no design or independent review"
@@ -168,7 +158,7 @@ it.each(["pi", "codex", "omp"] as const)("%s 区分常规验证和正式提交�
   const custom = await state("review");
   expect(custom).toContain("PROJECT via acp_delegate");
   expect(custom).toContain("LOCAL no design or independent review. `reviewer`");
-  expect(custom.includes("每笔正式工作提交")).toBe(host === "omp");
+  expect(custom.includes("每笔正式工作提交")).toBe(false);
 });
 
 it.each(["pi", "codex"])("%s 内置摘要可独立恢复，异常不授权自检，正文小于原始字节预算", async host => {

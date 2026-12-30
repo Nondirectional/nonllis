@@ -12,7 +12,6 @@
 
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { ompRoleNames } from "../../delegate/skills.mjs";
 import type { DelegateMode } from "../../delegate/toggle.ts";
 import type { Capabilities } from "./capabilities.ts";
 import type { Tier } from "./tier.ts";
@@ -121,12 +120,7 @@ export function hostWorkflow(
     else workflow.blocks.delete("in_progress");
   } else if (!solo) {
     for (const [status, body] of workflow.blocks) {
-      // omp 受管角色仅接受已绑定的活动任务。
-      let text = delegation === "review" || (host === "omp" && status === "no_task")
-        ? body.replace(/ On only: .*$/gm, "") : body;
-      if (host === "omp") text = ompRoleNames(text)
-        .replaceAll("via acp_delegate", "via native task")
-        .replace("no design or independent review.", "no design. Self-check for routine validation only.");
+      const text = delegation === "review" ? body.replace(/ On only: .*$/gm, "") : body;
       workflow.blocks.set(status, text);
     }
   }
