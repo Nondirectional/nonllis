@@ -9,9 +9,8 @@ import { precheck, printCheck } from "./check.mjs";
 import { previewContext, printContext } from "./context.mjs";
 import { draftSpec, printDraft } from "./draft.mjs";
 import { matchSpecs, printMatches } from "./spec.mjs";
-import { setOmpSetting, setDelegation, setWorkflow } from "./delegate.ts";
-import { manageOmp } from "./omp.mjs";
-import { modelHome, ompHome } from "./home.ts";
+import { setDelegation, setWorkflow } from "./delegate.ts";
+import { modelHome } from "./home.ts";
 import { initialize } from "./init.ts";
 import { menu } from "./menu.ts";
 import { piModels } from "./pi.ts";
@@ -22,10 +21,6 @@ const root = fileURLToPath(new URL("../", import.meta.url));
 
 async function main(cmd) {
   switch (cmd.kind) {
-    case "omp": {
-      const home = ompHome(root, cmd.profile);
-      return console.log(cmd.action ? setOmpSetting(home.agent, cmd.command, cmd.action) : manageOmp(root, home, cmd));
-    }
     case "draft": return console.log(printDraft(draftSpec(), cmd.json));
     case "stats":
     case "explain":

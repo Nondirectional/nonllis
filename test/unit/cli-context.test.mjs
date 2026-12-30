@@ -16,13 +16,12 @@ import { sessionKey } from '../../codex/session.ts';
 import { runHook } from '../../codex/hooks.ts';
 import { aliases, entries } from '../../delegate/skills.mjs';
 import { disabledMarker, reviewMarker, workflowMarker } from '../../delegate/toggle.ts';
-import { identity } from '../../omp/session.ts';
 import { renderPiSections } from '../../extensions/nonllis/runtime.ts';
 import { taskGuide } from '../../delegate/guides.mjs';
 import { resolvePolyWorkspace } from '../../extensions/nonllis/workspace.ts';
 
 const src = fileURLToPath(new URL('../../', import.meta.url));
-const hosts = ['pi', 'codex', 'omp'];
+const hosts = ['pi', 'codex'];
 const name = '12-01-example';
 const session = 'my-own-session';
 const isBranch = args => args.join(' ') === 'rev-parse --symbolic-full-name HEAD';
@@ -64,9 +63,8 @@ beforeEach(({ onTestFinished }) => {
   root = join(home, 'package');
   dot = join(cwd, '.nonllis');
   mkdirSync(dot, { recursive: true });
-  keys = { codex: sessionKey(session), pi: session,
-    omp: identity({ cwd, agent: { kind: 'main' }, sessionManager: { getSessionId: () => session } }).key };
-  for (const pkg of [root, packageFor(root, 'omp')]) {
+  keys = { codex: sessionKey(session), pi: session, omp: 'omp-' + 'a'.repeat(64) };
+  for (const pkg of [root]) {
     for (const part of ['skills', 'prompts', 'workflow.md', 'workflow-solo.md']) {
       cpSync(join(src, part), join(pkg, part), { recursive: true });
     }
@@ -93,7 +91,6 @@ it.each(hosts)('%s 新窗口不采用旧镜像，显式会话按档位展开，�
     expect(result.bytes).toBe(Buffer.byteLength(Object.values(result.sections).join('')));
     expect(printContext(await preview(host, { session, phase: 'compact' }), false)).toContain('专属任务');
   }
-  expect((await preview('omp', { session })).sections.before_agent_start).toContain('nonllis_reviewer');
 });
 
 it.each(hosts)('%s 项目覆盖优先、缺块不回填、本地追加只出现一次', async host => {
@@ -135,8 +132,7 @@ it.each(hosts)('%s 九个入口均只读取对应资源，兼容章节与开关�
 
 it.each(hosts)('%s 只在检查和 prepare 兼容入口提供反例选择，保留模式边界', async host => {
   active('normal');
-  const prefix = join(home, host === 'omp' ? '.omp/agent/nonllis-omp-'
-    : host === 'pi' ? '.pi/agent/nonllis-' : '.codex/nonllis-');
+  const prefix = join(home, host === 'pi' ? '.pi/agent/nonllis-' : '.codex/nonllis-');
   for (const solo of [false, true]) {
     if (solo) save(prefix + 'delegate.disabled', disabledMarker);
     const view = async entry => {
@@ -157,14 +153,8 @@ it.each(hosts)('%s 只在检查和 prepare 兼容入口提供反例选择，保�
       expect(check).toContain('收到回执和提交前');
       expect(check).toContain('部分暂存');
     }
-    if (host === 'omp') {
-      expect(finish).toContain('非选中行');
-      expect(finish).not.toContain('review.commits');
-      if (solo) expect(finish).not.toContain('nonllis_reviewer');
-    } else {
-      expect(finish).toContain('结论未知');
-      expect(finish).toContain('部分暂存');
-    }
+    expect(finish).toContain('结论未知');
+    expect(finish).toContain('部分暂存');
     expect(await view('update-spec')).not.toContain('按风险选反例');
     expect(await view(undefined)).not.toContain('按风险选反例');
   }
@@ -195,8 +185,7 @@ it('Codex 复用真正的压缩、启动和普通轮次文本，预算不足不�
 });
 
 it.each(hosts)('%s 只读时在无任务、已有任务和收尾时都说明不能代写元数据', async host => {
-  const marker = join(home, host === 'omp' ? '.omp/agent/nonllis-omp-workflow.disabled'
-    : host === 'pi' ? '.pi/agent/nonllis-workflow.disabled' : '.codex/nonllis-workflow.disabled');
+  const marker = join(home, host === 'pi' ? '.pi/agent/nonllis-workflow.disabled' : '.codex/nonllis-workflow.disabled');
   const notice = /获准提交.*禁止代写.*\.nonllis\/.*任务.*归档.*日志/;
   expect(Object.values((await preview(host)).sections).join('')).not.toMatch(notice);
   save(join(dot, 'workflow.local.md'), '保留项目约束');
@@ -218,9 +207,8 @@ it.each(hosts)('%s 只读时在无任务、已有任务和收尾时都说明不�
 });
 
 it.each(hosts)('%s 关闭或损坏时不展开写入入口，关闭内置流程仍保留项目约束', async host => {
-  const omp = host === 'omp';
-  const base = join(home, omp ? '.omp/agent' : host === 'pi' ? '.pi/agent' : '.codex');
-  const prefix = join(base, omp ? 'nonllis-omp-' : 'nonllis-');
+  const base = join(home, host === 'pi' ? '.pi/agent' : '.codex');
+  const prefix = join(base, 'nonllis-');
   save(prefix + 'delegate.disabled', disabledMarker);
   expect((await preview(host)).sources[0].file).toBe(join(packageFor(root, host), 'workflow-solo.md'));
   save(prefix + 'delegate.disabled', 'unrecognised');
@@ -238,12 +226,12 @@ it.each(hosts)('%s 关闭或损坏时不展开写入入口，关闭内置流程�
   expect(off.entry).toBeUndefined();
 });
 
-it('显式 omp profile 隔离。Pi 的 review 与明确关闭不能互换', async () => {
+it('历史 OMP 会话身份保留隔离。Pi 的 review 与明确关闭不能互换', async () => {
   save(join(home, '.omp/profiles/work/agent/nonllis-omp-delegate.disabled'), disabledMarker);
   save(join(home, '.pi/agent/nonllis-delegate.review'), reviewMarker);
-  expect((await preview('omp')).delegation).toBe('review');
-  expect((await preview('omp', { profile: 'work' })).delegation).toBe('off');
   expect((await preview('pi')).sections.nonllis_delegation).toContain('Delegation: review');
+  await expect(preview('omp')).rejects.toThrow('Unsupported host');
+  expect(() => packageFor(root, 'omp')).toThrow('Unsupported host');
   for (const key of ['../bad', 'default', keys.omp, keys.codex, 'a'.repeat(81), 'DEFAULT', keys.omp.toUpperCase(), keys.codex.toUpperCase()]) {
     await expect(preview('pi', { session: key })).rejects.toThrow('Invalid Pi session');
   }
@@ -392,18 +380,7 @@ it('主检出和关联检出的分离索引不能因预览更新时间戳', asyn
   }
 });
 
-it('omp 客户线偏好悬空时报告完整项目规则来源，不加载内置操作', async () => {
-  save(join(dot, 'RUNTIME/lines', keys.omp + '.json'), { line: 'gone' });
-  save(join(dot, 'workflow.md'), '项目实体规则');
-  save(join(dot, 'workflow.local.md'), '工作区例外');
-  const result = await preview('omp', { session, entry: 'finish' });
-  expect(result.entry).toBeUndefined();
-  expect(result.sections.before_agent_start).toContain('项目实体规则');
-  expect(result.sections.before_agent_start).toContain('工作区例外');
-  expect(result.sources.map(s => [s.kind, s.file])).toEqual([
-    ['project', join(dot, 'workflow.md')], ['local', join(dot, 'workflow.local.md')],
-  ]);
-});
+
 
 it.each(['pi', 'codex'])('%s 在项目外及 Workflow 关闭时仍能查看只读 status 模板', async host => {
   const verify = async () => {
@@ -420,10 +397,6 @@ it.each(['pi', 'codex'])('%s 在项目外及 Workflow 关闭时仍能查看只�
   save(join(home, host === 'pi' ? '.pi/agent' : '.codex', 'nonllis-workflow.disabled'), workflowMarker);
   expect((await verify()).workflow).toBe('off');
   expect((await preview(host, { entry: 'finish' })).entry).toBeUndefined();
-  save(join(home, '.omp/agent/nonllis-omp-workflow.disabled'), workflowMarker);
-  const off = await preview('omp', { entry: 'status' });
-  expect(off.entry).toBeUndefined();
-  expect(off.sections.before_agent_start).toContain('Workflow: off');
 });
 
 // 用子进程保证旧版若阻塞也能回收，Vitest 主进程的超时无法打断同步文件读取。
@@ -497,40 +470,6 @@ it('允许已登记的关联检出继续读取自己的任务', async () => {
     expect(routed.matches.map(m => m.file)).toEqual(['.nonllis/spec/linked.md']);
   }
 });
-
-it.skipIf(process.platform === 'win32' || !existsSync(cli)).each(['manifest', 'gitdir'])(
-  'omp 在主检出清单或成员回指是命名管道时也能及时返回（%s）', target => {
-    const fx = makePolyrepo(join(home, 'platform'));
-    let file, project = fx.platform;
-    if (target === 'manifest') {
-      project = join(dirname(fx.platform), 'linked');
-      git('-C', fx.platform, 'worktree', 'add', '-q', '-b', 'linked', project);
-      save(join(fx.platform, '.nonllis/RUNTIME/sessions', keys.omp + '.json'), { task: name, checkout: '../linked' });
-      save(join(project, '.nonllis/tasks', name, 'task.json'), {
-        name, status: 'in_progress', title: '任务', worktree_path: 'trees/example',
-      });
-      file = fx.reposJson;
-    } else {
-      const gitLink = join(fx.lineRepo('hy', 'backend'), '.git');
-      const admin = readFileSync(gitLink, 'utf8').replace(/^gitdir: /, '').trim();
-      file = join(admin, 'gitdir');
-    }
-    rmSync(file);
-    execFileSync('mkfifo', [file]);
-    const result = spawnSync(process.execPath, [cli, 'context', 'omp', '--session', session, '--json'],
-      { cwd: project, timeout: 1800, encoding: 'utf8' });
-    expect(result.error).toBeUndefined();
-    const data = JSON.parse(result.stdout);
-    if (target === 'manifest') {
-      expect(result.status).toBe(1);
-      expect(data.error).toMatch(/file type/);
-    } else {
-      expect(result.status).toBe(0);
-      expect(data.sections.before_agent_start).not.toContain('DMS/HY/main');
-    }
-    expect(lstatSync(file).isFIFO()).toBe(true);
-  },
-);
 
 it.each(hosts)('%s 完成态的旧指针不再解析成员任务树，合法进行中任务保留代码根', async host => {
   const fx = makePolyrepo(join(home, 'members'));
@@ -805,8 +744,8 @@ it('不从任务正文猜测类型。只识别明确的单一首行标记，用�
 });
 
 it.each(hosts)('%s 保留不同派发模式的门禁和用户格式，工作流关闭、配置损坏、缺块、项目外不加载指引', async host => {
-  const base = join(home, host === 'omp' ? '.omp/agent' : host === 'pi' ? '.pi/agent' : '.codex');
-  const prefix = join(base, host === 'omp' ? 'nonllis-omp-' : 'nonllis-');
+  const base = join(home, host === 'pi' ? '.pi/agent' : '.codex');
+  const prefix = join(base, 'nonllis-');
   const run = () => preview(host, { guide: 'review', session });
   const denied = async () => {
     const result = await run();
@@ -815,15 +754,15 @@ it.each(hosts)('%s 保留不同派发模式的门禁和用户格式，工作流�
     expect(printContext(result, false)).not.toContain('本轮建议（');
   };
   active('large');
-  if (host !== 'omp') save(prefix + 'delegate.review', reviewMarker);
+  save(prefix + 'delegate.review', reviewMarker);
   const selected = await run();
   expect(selected.delegation).toBe('review');
   const visible = printContext(selected, false);
   expect(visible).toContain('用户指定格式');
   expect(visible).toContain('不代替必需的独立评审');
-  expect(visible).toContain({ pi: ' reviewer ', omp: 'nonllis_reviewer', codex: 'acp_reviewer' }[host]);
+  expect(visible).toContain({ pi: ' reviewer ', codex: 'acp_reviewer' }[host]);
   expect(visible).toContain('large');
-  if (host !== 'omp') rmSync(prefix + 'delegate.review');
+  rmSync(prefix + 'delegate.review');
   save(prefix + 'delegate.disabled', disabledMarker);
   expect((await run()).sources.some(s => s.kind === 'guide')).toBe(true);
   save(prefix + 'delegate.disabled', 'unrecognised');
@@ -1164,7 +1103,7 @@ it('线容器和成员都在根时，只过滤实际线前缀，保留单文件�
   await expect(match({ paths: ['hy/' + target] })).rejects.toThrow('相对路径');
 });
 
-it.each(['pi', 'codex', 'codex-compact', 'omp'])('%s 组合消息的两个阶段之间改选，不能留下旧线摘要或规范', async phase => {
+it.each(['pi', 'codex', 'codex-compact'])('%s 组合消息的两个阶段之间改选，不能留下旧线摘要或规范', async phase => {
   const host = phase.split('-')[0];
   const fx = makePolyrepo(join(home, 'late-line'));
   const project = fx.platform;
@@ -1194,9 +1133,6 @@ it.each(['pi', 'codex', 'codex-compact', 'omp'])('%s 组合消息的两个阶段
     const result = await codexContext(compact ? 'SessionStart' : 'UserPromptSubmit',
       { source: compact ? 'compact' : 'turn' }, binding, pkg);
     text = result.hookSpecificOutput.additionalContext;
-  } else {
-    const { ompContext } = await import('../../omp/host.mjs');
-    text = await ompContext(binding, { agent: { kind: 'main' } }, pkg);
   }
   expect(switched).toBe(true);
   expect(text).toContain('[nonllis-warning]');
@@ -1361,7 +1297,7 @@ it.each(['换分支', '移除后原址另建'])('CLI 采集期间任务树%s，�
   } finally { spy.mockRestore(); }
 });
 
-it.each(['extras', 'state', 'startup', 'pi', 'codex', 'omp'])('%s 任务树采集期间换分支，撤回旧摘要和推荐', async phase => {
+it.each(['extras', 'state', 'startup', 'pi', 'codex'])('%s 任务树采集期间换分支，撤回旧摘要和推荐', async phase => {
   const { collectInjectionExtras, renderSnapshot, renderStartup, renderState } = await import('../../extensions/nonllis/runtime.ts');
   const { code, fx, ws, switchDuring, changed } = await movingTree();
   const host = hosts.includes(phase) ? phase : 'pi';
@@ -1934,7 +1870,7 @@ it.each(hosts)('%s 正式任务预检不改变检出、索引或指针，计划�
   expect(unbound.task).toBeNull();
   expect(unbound.blockers.join()).toContain('--session');
   expect(await check([])).toMatchObject({ tier: 'normal', defaultTier: true, task: name, blockers: [],
-    review: { kind: host === 'omp' ? 'independent' : 'unknown' }, specs: ['.nonllis/spec/src.md'] });
+    review: { kind: 'unknown' }, specs: ['.nonllis/spec/src.md'] });
   const result = await check(['lib/context.ts', './lib/context.ts']);
   expect(result.review).toMatchObject({ kind: 'independent', facts: { files: 2, layers: 2, invariant: true } });
   expect(result.review.reasons).toEqual(expect.arrayContaining(['跨层改动', '碰不变量']));
@@ -1945,11 +1881,10 @@ it.each(hosts)('%s 正式任务预检不改变检出、索引或指针，计划�
 });
 
 it.each(hosts)('%s 保留正式提交的宿主要求、档位下限、设置异常与恢复提示', async host => {
-  const prefix = join(home, host === 'omp' ? '.omp/agent/nonllis-omp-'
-    : host === 'pi' ? '.pi/agent/nonllis-' : '.codex/nonllis-');
+  const prefix = join(home, host === 'pi' ? '.pi/agent/nonllis-' : '.codex/nonllis-');
   const check = (...paths) => precheck(root, { host, session, paths }, cwd);
   active('trivial');
-  expect((await check()).review.kind).toBe(host === 'omp' ? 'independent' : 'self');
+  expect((await check()).review.kind).toBe('self');
   expect((await check('src/a', 'src/b', 'src/c')).blockers.join()).toContain('须升档');
   active('large');
   expect((await check()).review.kind).toBe('independent');
@@ -2011,14 +1946,14 @@ it('客户线缺少成员会阻止正式收尾，正常共享仓不算回退', a
   ] });
 });
 
-it('omp 正式收尾要求在根目录，Pi 和 Codex 仍能从子目录查询', async () => {
+it('Pi 和 Codex 能从子目录查询', async () => {
   git('init', '-q', '-b', 'main');
   active('normal');
   const child = join(cwd, 'src');
   mkdirSync(child);
   for (const host of hosts) {
     const result = await precheck(root, { host, session }, child);
-    expect(result.blockers).toEqual(host === 'omp' ? [expect.stringContaining('检出根目录')] : []);
+    expect(result.blockers).toEqual([]);
   }
 });
 

@@ -31,14 +31,14 @@ max-lines: 100
 
 ## 职责与证据
 
-- `agents/` 是五份正文与通用守则的唯一维护源。Pi 注入运行协议，Codex 生成 `acp_` 原生角色，[omp](./omp.md) 生成插件内的 `nonllis_` 角色。不要将一个宿主的通知或角色名写入共享正文。
+- `agents/` 是五份正文与通用守则的唯一维护源。Pi 注入运行协议，Codex 生成 `acp_` 原生角色。不要将一个宿主的通知或角色名写入共享正文。
 - `on` 的角色选择和调度策略统一维护在 `delegate/guidance.ts`。Pi 分别使用工具 guidelines 和主会话 section，Codex 经 SessionStart 注入，首次初始化由工具补齐。主会话提示不可拼进五个角色正文。用真实请求核对父子隔离，避免只测试源码片段。
 - 修改派发条件时，同步检查 `acp-delegate` 的 description、正文和 `workflow.md` 的三个状态块。逐轮提示可能抵消启动指引。例如 `no_task` 要求只读工作一律直答，会跳过值得下放的单项检索。简单问答直接处理，单项调研和获批实现也按含交接与复核的预计总成本决定。提示注入测试不能证明实际派发率或节省金额。
 - DONE、PARTIAL、BLOCKED、NEEDS_DECISION 只表示分工完成度。评审结论独立判断，不能凭 DONE 放行。未指定严格格式时，评审者首行仅写 `DONE PASS` 或 `DONE FAIL`，另起行列证据。缺必要证据写 `BLOCKED 无法验证`。宿主仍按终止原因和最后一条完整回复确认交付。
 - 只有主会话派发、管理任务、落盘调研报告和提交。worker 按指定文件写入。其他四个角色只读。工具清单和角色指令无法隔离任意 shell 操作。
-- `delegate/context.ts` 只读当轮工作区与会话指针。Pi 和 Codex 未初始化时可独立派发。omp 的受管派发须绑定活动任务。没有本会话任务时不从其他窗口的镜像接管。客户线、任务或检出位置变化后重取上下文。
+- `delegate/context.ts` 只读当轮工作区与会话指针。Pi 和 Codex 未初始化时可独立派发。没有本会话任务时不从其他窗口的镜像接管。客户线、任务或检出位置变化后重取上下文。
 - `Code root:` 只标记工作树重定向，普通派发路径使用 `Dispatch paths:`。提供实际 PRD、可选设计、规范入口、客户线、代码根和验收证据。主会话按任务补齐目标与允许写入的文件。共享调度规则只附一次，路径段保留规划只读限制。按固定样例比较策略和路径总字节，另测实际请求。
-- `on` 和 `review` 的常规验证按档位。trivial 自检，normal 依 `skills/nonllis-check/SKILL.md` 的阈值，large 始终独立评审。内置 `start` 回执按当前档位提醒，未新增测试即使已有测试通过也命中 normal 阈值，暂缓提交仍须在交付前完成必需评审。保留项目覆盖及 [omp 的正式提交门禁](./omp.md#受管评审和选择性提交)。评审者只报告问题，实现者修复并复测后再次交审。一次列清范围、改动、校验结果和未验证项。主会话核证后只补缺口。仅范围、改动、依赖和验证证据都未变化时复用有效通过结论。修复或证据失效后复验，用新上下文独立复审，不让 worker 评审自己的改动。
+- `on` 和 `review` 的常规验证按档位。trivial 自检，normal 依 `skills/nonllis-check/SKILL.md` 的阈值，large 始终独立评审。内置 `start` 回执按当前档位提醒，未新增测试即使已有测试通过也命中 normal 阈值，暂缓提交仍须在交付前完成必需评审。保留项目覆盖。评审者只报告问题，实现者修复并复测后再次交审。一次列清范围、改动、校验结果和未验证项。主会话核证后只补缺口。仅范围、改动、依赖和验证证据都未变化时复用有效通过结论。修复或证据失效后复验，用新上下文独立复审，不让 worker 评审自己的改动。
 
 ## 宿主与工作流
 
@@ -49,12 +49,12 @@ max-lines: 100
 
 ## 模型与作用域
 
-- 可选的 `.nonllis/agents.json` 按角色、按字段解析。宿主专属值（pi、codex、omp）覆盖共享字段。未知角色、字段、非法等级或空 ID 拒绝，不能静默降级或记录凭据。
+- 可选的 `.nonllis/agents.json` 按角色、按字段解析。宿主专属值（pi、codex）覆盖共享字段。历史 OMP 配置块仅忽略，不用于路由。其他未知角色、字段、非法等级或空 ID 拒绝，不能静默降级或记录凭据。
 - Pi 显式调用优先，其后为项目宿主设置、共享设置和原有角色文件。子进程带 `PI_ACP_DELEGATE_DEPTH`，不注册派发与生命周期工具。
 - Pi 首次设置内置模型时，两种入口均保留头部并用 `builtinPreference` 生成引用。仅同名内置角色且正文去空白后完整等于 `<!-- nonllis:use-builtin -->` 时跟随包内描述、正文与守则。保留额外片段和工具收紧。旧文件按自定义正文处理，禁止按角色名批量替换。
 - Codex 项目先读宿主设置和共享设置，再回退到项目和用户的 `acp-delegate.json`、宿主默认。用户级不读某个项目。生成的 TOML 只在相应作用域生效，变更后重新生成并新开会话。
 - 单字段重置保留另一字段，完整重置清除策略。Pi 生成单行 YAML 映射，手写多行字段只读，避免按行修改误吞相邻字段。模型可用性由宿主确认，语法检查无法验证在线可用性。
-- Codex、Pi 的 model 与 thinking 分别支持固定、继承与 `auto`。批量自动设置须明确指定 all。按字段合并 `auto.strategy`（默认 balanced，另有 economy 和 quality）和 `auto.maxThinking`。OMP 忽略共享自动项。派发开关、任务授权与必需评审独立生效。
+- Codex、Pi 的 model 与 thinking 分别支持固定、继承与 `auto`。批量自动设置须明确指定 all。按字段合并 `auto.strategy`（默认 balanced，另有 economy 和 quality）和 `auto.maxThinking`。派发开关、任务授权与必需评审独立生效。
 - 主会话依据实时清单按次选择，不回写偏好。Codex 描述与技能只能提示，须获授权且角色允许覆盖，省略自动字段的 TOML 赋值。Pi 仅用 selection 为自动字段填具体 model 与 thinkingLevel（不传 auto 字面量），核对固定或继承等级与上限。无法满足时停止，缺宿主回执须标未确认。
 - Pi 自动路径用 `--model p/a --thinking low`，禁止拼为 `--model p/a:low`。宿主优先匹配完整 ID，可能命中同名模型并丢失等级。用真实请求核对两项，保留 `p/id:auto` 作为模型 ID。
 
@@ -71,7 +71,7 @@ edits.push({ path, before, after: before === null ? builtinPreference(after) : a
 
 - `nonllis init` 将调用目录和包根分别传给 `runInit`。npm 的 bin 可以是链接，资源路径从实际入口计算。
 - `nonllis submodel codex|pi` 仅操作当前用户层。拒绝 `--project`。预览、确认和读回均使用相同作用域，不调用项目脚本。已有项目覆盖只在宿主派发时生效。无操作参数时仅在输入和输出均为终端时进入菜单，管道中只读。
-- 宿主管理命令要求明确给出 codex、pi、[omp](./omp.md) 或 all，all 仍只含 Codex 和 Pi。适配旧安装脚本时只传校验过的参数，防止缺参触发旧版默认的双端操作。
+- 宿主管理命令要求明确给出 codex、pi 或 all，all 含 Codex 和 Pi。适配旧安装脚本时只传校验过的参数，防止缺参触发旧版默认的双端操作。
 - `npm run build` 同时交付离线 tgz 和旧压缩包。CLI 不依赖宿主 SDK。ESM 打包时保留 Codex 资源模块的原始文件位置，并为 YAML 的 CommonJS 依赖提供 createRequire。仅检查构建成功无法发现运行期加载错误。
 
 ```ts

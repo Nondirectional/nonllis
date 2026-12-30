@@ -6,7 +6,6 @@
  */
 
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { isolatedOmpHome } from "../fixtures/omp.ts";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -289,25 +288,6 @@ describe.skipIf(spawnSync("git", ["--version"]).status !== 0)("nonllis_journal �
     const result = await tool.execute("t", params, new AbortController().signal, undefined, { cwd: sessionCwd });
     return { result, execCwds };
   }
-
-  it("omp session_start → journal 查询实际成员仓", async () => {
-    isolatedOmpHome();
-    const tmp = mkdtempSync(join(tmpdir(), "nonllis-omp-journal-"));
-    cleanedDirs.push(tmp);
-    const fx = makePolyrepo(tmp);
-    writeJournalSkeleton(fx.platform);
-    const oid = await commitInFrontend(fx);
-    const { pi, tools, handlers, execCwds } = makePi(fx);
-    const { install } = await import("../../omp/host.mjs");
-    install({ ...pi, getActiveTools: () => [], setActiveTools: () => {} }, tmp, { PI_CODING_AGENT_DIR: tmp });
-    const ctx = { cwd: fx.backend, agent: { kind: "main" }, sessionManager: { getSessionId: () => "example" } };
-    await handlers.session_start({}, ctx);
-    execCwds.length = 0;
-    const journal = tools.find(t => t.name === "nonllis_journal");
-    const result = await journal.execute("id", { title: "test", summary: "ok", commits: oid }, undefined, undefined, ctx);
-    expect(result.content[0].text).toContain("Recorded session 1");
-    expect(execCwds).toContain(fx.frontend);
-  });
 
   it("frontend 仓的提交 oid 经工具记录成功，Git Commits 行带 @frontend", async () => {
     const tmp = mkdtempSync(join(tmpdir(), "nonllis-test-polyoid-tool-"));

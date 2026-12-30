@@ -2586,7 +2586,7 @@ describe("start 的下一步提示服从项目工作流", () => {
     for (const file of ["workflow.md", "workflow-solo.md"]) {
       writeFileSync(join(packageRoot, file), readFileSync(resolve(file)));
     }
-    for (const host of ["pi", "codex", "omp"] as const) {
+    for (const host of ["pi", "codex"] as const) {
       for (const delegation of ["review", "on", "off", { warning: "invalid" }] as const) {
         const result = await runTaskActionRaw({ action: "start", name }, wsFor(root), packageRoot, notGitExec, { host, delegation });
         if (!result.ok) throw Error(result.error);
@@ -2599,8 +2599,7 @@ describe("start 的下一步提示服从项目工作流", () => {
         }
         expect(text).toContain("nonllis-check prepare");
         expect(text).not.toContain("按风险选反例");
-        if (host === "omp") expect(text).toContain("选择性提交");
-        expect(text.includes("真实线程或报告标识")).toBe(host !== "omp" && delegation !== "off" && tier !== "trivial");
+        expect(text.includes("真实线程或报告标识")).toBe(delegation !== "off" && tier !== "trivial");
         if (delegation === "off" || tier === "trivial") {
           expect(text).toContain("every diff line");
           expect(text).not.toMatch(/DONE PASS|Always require independent|no added test coverage/);
@@ -2611,15 +2610,12 @@ describe("start 的下一步提示服从项目工作流", () => {
           expect(text.includes("仅未触发时")).toBe(tier === "normal");
           expect(text).toContain("即使暂缓提交");
           expect(text).toContain("等待独立评审");
-          expect(text).toContain(host === "pi" ? "`reviewer`" : host === "codex" ? "`acp_reviewer`" : "`nonllis_reviewer`");
-          if (host !== "omp") {
-            expect(text).toContain("DONE PASS");
-            expect(text).toContain("DONE FAIL");
-            expect(text).toContain("BLOCKED");
-          }
+          expect(text).toContain(host === "pi" ? "`reviewer`" : "`acp_reviewer`");
+          expect(text).toContain("DONE PASS");
+          expect(text).toContain("DONE FAIL");
+          expect(text).toContain("BLOCKED");
         }
         if (delegation === "off") expect(text).not.toMatch(/reviewer|独立评审/);
-        else if (host === "omp") expect(text).toContain("只读 nonllis_reviewer");
       }
     }
   });

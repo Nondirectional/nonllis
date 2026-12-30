@@ -7,22 +7,18 @@ import { guideNames } from "../delegate/guides.mjs";
 const manage = ["install", "doctor", "update", "uninstall"];
 const delegateActions = ["on", "off", "review", "status"];
 const delegateHosts = ["codex", "pi", "all"];
-const usage = `nonllis — Pi / Codex CLI / omp 共享工程工作流
+const usage = `nonllis — Pi / Codex CLI 共享工程工作流
 
 宿主集成
   nonllis install|doctor|update|uninstall <codex|pi|all> [--dry-run]
       安装 / 体检 / 刷新 / 卸载宿主集成；all 仅含 Pi 和 Codex
-  nonllis install|doctor|update|uninstall omp [--profile name] [--dry-run]
-      仅 omp 接受 --profile；update 只刷新已安装的宿主集成，升级 CLI 请先全局安装新版 tgz
+      update 只刷新已安装的宿主集成，升级 CLI 请先全局安装新版 tgz
 
 工作流与派发
   nonllis workflow <on|off|status> [codex|pi|all]
       切换或查询当前用户的工作流；省略宿主为 all，默认开启
   nonllis delegate <on|off|review|status> [codex|pi|all]
       切换或查询当前用户的派发模式；省略宿主为 all
-  nonllis workflow <on|off|status> omp [--profile name]
-  nonllis delegate <on|review|off|status> omp [--profile name]
-      omp 走命名 profile，默认只派发独立评审
       delegate 仅影响 nonllis 管理的派发，review 只启用独立评审，切换后新开会话生效
 
 项目与模型偏好
@@ -39,17 +35,17 @@ const usage = `nonllis — Pi / Codex CLI / omp 共享工程工作流
       submodel 只管理当前用户的全局设置，已有项目覆盖仍可能影响派发
 
 只读检查（不创建会话、不触发入口操作）
-  nonllis context <pi|codex|omp> [--session ID] [--phase start|turn|compact] [--entry 名称 | --guide 类型] [--json]
-      只读预览当前包的指引及来源。默认预览新会话普通输入。仅 omp 接受 --profile，只有 turn 可选入口或类型。
+  nonllis context <pi|codex> [--session ID] [--phase start|turn|compact] [--entry 名称 | --guide 类型] [--json]
+      只读预览当前包的指引及来源。默认预览新会话普通输入。只有 turn 可选入口或类型。
       --guide 支持 ${guideNames.join("、")}。
-  nonllis explain|check <pi|codex|omp> [--session ID] [--path 路径]... [--json]
-      只读解释正式任务的评审要求和收尾前提。check 有已知阻碍时退出 2。仅 omp 接受 --profile。
+  nonllis explain|check <pi|codex> [--session ID] [--path 路径]... [--json]
+      只读解释正式任务的评审要求和收尾前提。check 有已知阻碍时退出 2。
   nonllis spec draft [--json]
       只读预览当前目录的项目知识草稿，无需初始化
-  nonllis spec doctor <pi|codex|omp> [--path 路径]... [--session ID] [--json]
-      只读检查规范元数据，按显式路径和计划回查归档与回归测试。仅 omp 接受 --profile。
-  nonllis spec match <pi|codex|omp> [--path 路径]... [--session ID] [--json]
-      只读匹配相对路径。指定会话时合并本任务 PRD 计划和 Git 改动，否则需显式提供路径。仅 omp 接受 --profile。
+  nonllis spec doctor <pi|codex> [--path 路径]... [--session ID] [--json]
+      只读检查规范元数据，按显式路径和计划回查归档与回归测试。
+  nonllis spec match <pi|codex> [--path 路径]... [--session ID] [--json]
+      只读匹配相对路径。指定会话时合并本任务 PRD 计划和 Git 改动，否则需显式提供路径。
   nonllis stats [--run 相对目录] [--json]
       只读汇总当前目录项目日志，或指定的协议 7 真实评测明细
 
@@ -62,27 +58,27 @@ function inspectionCommand(argv: string[], kind: "context" | "match" | "specDoct
     args: argv, allowPositionals: true, tokens: true,
     options: {
       json: { type: "boolean" }, session: { type: "string" }, entry: { type: "string" }, guide: { type: "string" },
-      path: { type: "string", multiple: true }, profile: { type: "string" }, phase: { type: "string" }, help: { type: "boolean", short: "h" },
+      path: { type: "string", multiple: true }, phase: { type: "string" }, help: { type: "boolean", short: "h" },
     },
   });
   if (values.help) return { kind: "help", usage } as const;
   const [host] = positionals;
-  const { session, entry, guide, profile, phase = "turn" } = values;
+  const { session, entry, guide, phase = "turn" } = values;
   const keys = tokens.filter(t => t.kind === "option").map(t => t.name).filter(key => key !== "path");
   const paths = values.path ?? [];
   const invalid = kind !== "context"
     ? (kind === "match" && !session && !paths.length) || [entry, guide, values.phase].some(v => v !== undefined) || paths.some(p => !p)
     : paths.length > 0;
-  if (invalid || positionals.length !== 1 || !["pi", "codex", "omp"].includes(host) ||
-      new Set(keys).size !== keys.length || (profile !== undefined && host !== "omp") ||
+  if (invalid || positionals.length !== 1 || !["pi", "codex"].includes(host) ||
+      new Set(keys).size !== keys.length ||
       (entry !== undefined && (!entries.includes(entry) || phase !== "turn")) ||
       (guide !== undefined && (entry !== undefined || !guideNames.includes(guide) || phase !== "turn")) ||
       !["start", "turn", "compact"].includes(phase) ||
-      [session, profile].some(v => v !== undefined && (!v || v !== v.trim() || /[\x00-\x1f\x7f]/.test(v)))) {
+      [session].some(v => v !== undefined && (!v || v !== v.trim() || /[\x00-\x1f\x7f]/.test(v)))) {
     throw new Error("参数无效。\n" + usage);
   }
-  if (kind !== "context") return { kind, host, session, paths, profile, json: !!values.json } as const;
-  return { kind, host, phase, session, entry, guide, profile, json: !!values.json } as const;
+  if (kind !== "context") return { kind, host, session, paths, json: !!values.json } as const;
+  return { kind, host, phase, session, entry, guide, json: !!values.json } as const;
 }
 
 export function parseCommand(argv: string[]) {
@@ -118,25 +114,12 @@ export function parseCommand(argv: string[]) {
   const { positionals, values } = parseArgs({
     args: argv, allowPositionals: true, options: {
       help: { type: "boolean", short: "h" }, version: { type: "boolean", short: "v" },
-      "dry-run": { type: "boolean" }, profile: { type: "string" },
+      "dry-run": { type: "boolean" },
     },
   });
   const [command, host, ...args] = positionals;
   const dryRun = !!values["dry-run"];
   if (values.help || !argv.length) return { kind: "help", usage } as const;
-  const profile = values.profile;
-  if (profile !== undefined && (!profile.trim() || profile.trim() !== profile || argv.filter(a => /^--profile(=|$)/.test(a)).length !== 1)) {
-    throw new Error("Invalid omp profile");
-  }
-  if (!values.version && manage.includes(command) && host === "omp" && !args.length) {
-    return { kind: "omp", command, profile, dryRun } as const;
-  }
-  if (!values.version && !dryRun && args.length === 1 && args[0] === "omp" &&
-      ((command === "workflow" && ["on", "off", "status"].includes(host)) ||
-      (command === "delegate" && ["on", "review", "off", "status"].includes(host)))) {
-    return { kind: "omp", command, action: host, profile } as const;
-  }
-  if (profile !== undefined) throw new Error("Only omp accepts --profile");
   if (values.version && argv.length === 1) return { kind: "version" } as const;
   if (!values.version && command === "init" && positionals.length === 1 && !dryRun) {
     return { kind: "init" } as const;

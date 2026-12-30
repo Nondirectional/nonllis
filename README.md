@@ -1,10 +1,10 @@
 # nonllis
 
-在 Pi、Codex CLI 和 omp 之间共享任务、工程规范、工作树、日志和五个子代理角色。在没有 `.nonllis/` 的目录也能调研、评审或管理模型。已有项目无需重新初始化，切换窗口时显式选择要接续的任务。
+在 Pi 与 Codex CLI 之间共享任务、工程规范、工作树、日志和五个子代理角色。在没有 `.nonllis/` 的目录也能调研、评审或管理模型。已有项目无需重新初始化，切换窗口时显式选择要接续的任务。
 
 0.9.0 支持在 Codex 和 Pi 中按角色设置自动选模与思考等级。主 Agent 可在每次派发前根据任务和宿主能力选择，详见[配置全局子代理模型](#配置全局子代理模型)。已有项目无需重新初始化。
 
-用 `nonllis context codex --json` 查看指引和来源，也可将宿主换成 `pi` 或 `omp`。七类任务建议由用户按需选择。仓库中的 `bench/` 可对照六种配置，查看交付、评审和用量明细。
+用 `nonllis context codex --json` 查看指引和来源，也可将宿主换成 `pi`。七类任务建议由用户按需选择。仓库中的 `bench/` 可对照六种配置，查看交付、评审和用量明细。
 
 ## 快速上手
 
@@ -19,7 +19,7 @@ nonllis install codex
 nonllis doctor codex
 ```
 
-重启 Codex，在 `/hooks` 中审阅并信任需要的 Hook，再打开新会话。安装器不代为授权。Pi 用户运行 `nonllis install pi` 后重启 Pi。同时安装 Pi 和 Codex 用 `nonllis install all`。omp 需单独运行 `nonllis install omp`。
+重启 Codex，在 `/hooks` 中审阅并信任需要的 Hook，再打开新会话。安装器不代为授权。Pi 用户运行 `nonllis install pi` 后重启 Pi。同时安装 Pi 和 Codex 用 `nonllis install all`。
 
 在要初始化的项目根目录执行以下命令，无需启动宿主。
 
@@ -29,28 +29,11 @@ nonllis init
 
 该命令在**当前目录**创建 `.nonllis/`，列出新建和跳过的文件，并更新 `AGENTS.md` 中的受管块。再次执行会补齐缺失内容，保留已有任务、规范、日志和多仓清单。新建多仓清单继续使用 `nonllis_init` 的 `repos` 参数，见 [多仓接入](docs/polyrepo-rollout.md)。
 
-## omp 原生插件
+## OMP 宿主退役
 
-实测 Linux x64、`omp/19.8.14`。从 0.4.0 起，npm 包内含 omp 插件和五个角色。确保 PATH 中有 `omp`。从 npm 的 0.3.0 升级时，先运行 `npm install -g nonllis@latest`，再按下列步骤首次安装插件。用离线包安装 CLI 后也可执行相同步骤。
+当前源码只支持 Pi 和 Codex CLI，不再分发 OMP 插件或提供该宿主的命令。历史任务、日志和既有配置不会随升级删除。若已安装 OMP 集成，先在原先安装的 nonllis 0.9.0 下处理进行中的任务及待恢复收尾，再在相同 profile 和原用户环境中运行 `nonllis uninstall omp --dry-run` 核对范围，以及 `nonllis uninstall omp` 卸载受管插件；命名 profile 加原 `--profile`。升级后也可以在隔离 npm 前缀使用 0.9.0 的 CLI 完成卸载。遇到手改或冲突，保留现场，不强制删除。
 
-```sh
-nonllis install omp --dry-run
-nonllis install omp
-nonllis doctor omp
-nonllis workflow status omp
-nonllis delegate status omp
-```
-
-安装器将白名单内的插件复制到所选 profile，通过原生 `omp plugin link` 注册，五个角色随插件提供，不写入用户的 agents 目录。用 `--profile work` 指定命名 profile，例如 `nonllis install omp --profile work`，用 `omp --profile work` 启动。省略时依次读取 `OMP_PROFILE`、`PI_PROFILE`，缺省为 default。保持各次命令的环境一致。使用相对 HOME 的 `PI_CONFIG_DIR`（默认 .omp）。默认 profile 可用绝对路径 `PI_CODING_AGENT_DIR` 覆盖代理目录，命名 profile 使用自己的 agent 目录。请为 omp 单独设目录，避免指向项目、链接或其他宿主。旧命令的 `all` 仍只操作 Pi 和 Codex。
-
-- 重启后，在已有项目中用 `/nonllis-status` 查任务，核对原 PRD 和批准范围，再用 `/nonllis-start <任务目录名>` 接续。返回 Pi 或 Codex 也要按名接续，无需重新 init。新项目用 `/nonllis-init`。
-- 默认 Workflow 开启，派发为 review。用 `/nonllis-finish` 预览、评审和选择性提交。实测使用回环 OpenAI Completions。角色被遮蔽、请求隔离或评审来源无法核实时，停止提交和收尾，运行 `nonllis doctor omp`，检查项目同名角色和宿主设置，修复后重新验证和评审。
-- `/nonllis-check verify` 按档位做常规验证。omp 的 `review` 和 `on` 对每笔正式工作提交都要求预览并由 `nonllis_reviewer` 独立评审，包括 `trivial` 和未命中常规评审阈值的 `normal`。仅明确 `off` 时在预览中提供 `self` 逐行自检结论。项目要求更严格时也要满足。
-- `nonllis workflow off omp` 只保留 Core 查询，`nonllis workflow on omp` 恢复。仅用户明确选择 `nonllis delegate off omp` 时改为逐行自检，`nonllis delegate review omp` 恢复。修改后重启。原生 task 及其他角色保留。
-- 显式运行 `nonllis delegate on omp` 并重启后，在活动任务检出根用原生 `task`，一次派发一个角色并等待结果。调研、规划、比选分别使用 `nonllis_researcher`、`nonllis_planner`、`nonllis_oracle`。在 `task` 字段写目标，`solutionSpace` 传 JSON 字符串，例如 `{"read":["/repo/src/a.ts"],"acceptance":"列出调用链"}`。工具只能读取交接清单和任务材料。
-- 实施阶段用 `nonllis_worker` 时，主会话核对用户授权并补上 `approvedTask`（任务目录名）和 `write`（可写文件的绝对路径数组）。只开放 read 和 write，目录须已存在。可写路径须能用于当前检出的选择性提交，不能含空格、被 Git 忽略或属于其他独立仓。独立成员仓可按清单只读调研。受管角色绑定当前检出，不支持另传 `isolated: true` 或自定义工具集，遇到这些请求会拒绝派发。主会话检查实际差异并执行验证，预览提交时用 `grep` 明确选择 worker 的行。独立评审仍由 `/nonllis-finish` 绑定候选补丁。
-- 已有本地 omp 集成时，在原 npm 全局前缀下通过 npm 或离线包升级 CLI，再执行 `nonllis update omp` 和 `nonllis doctor omp`。回退到仅有 reviewer 的本地构建版前，先用新版切回 `nonllis delegate review omp`（已选 off 时保留 off），运行 `nonllis uninstall omp`，再安装旧版 CLI 并执行 `nonllis install omp`。遇手改或链接冲突，先备份并检查报告的路径，恢复原受管文件后重试。用 `nonllis uninstall omp` 移除注册和受管文件，保留开关及项目数据。命名 profile 的各条命令均加同一个 `--profile`。
-- 构建后运行 `npm run test:omp` 验证真实宿主。单跑 `npm run test:omp -- handoff` 检查四向接续和收尾，测试机需要三个宿主。
+切换到 Pi 或 Codex 时按名称接续已有任务，不需要重新 init；历史 OMP 专属模型字段会被忽略，不会替你重写配置。
 
 ## 只使用项目上下文
 
@@ -92,12 +75,11 @@ nonllis stats --run dist/bench/my-run --json
 ```sh
 nonllis explain pi --session "$SESSION_ID" --path src/main.ts --path test/main.test.ts
 nonllis check codex --session "$THREAD_ID" --json
-nonllis check omp --profile work --session "$SESSION_ID"
 ```
 
 两条命令共用只读检查，显示工作流来源、客户线、任务目录、代码根、档位和正式工作提交的评审要求。传入宿主原始会话 ID。不传时按新窗口处理，不接管其他窗口的任务。用 `context` 看完整指引，用 `spec doctor` 查诊断细节与历史。
 
-`--path` 和 PRD 中的计划文件合并，按成员仓内路径判断跨层、文件数和不变量。实际补丁可能不同。尤其是 `normal`，即使计划有测试文件，也仍须核实新增覆盖、接口和改动行数。omp 在 review 和 on 模式下每笔正式工作提交均要求受管独立评审。
+`--path` 和 PRD 中的计划文件合并，按成员仓内路径判断跨层、文件数和不变量。实际补丁可能不同。尤其是 `normal`，即使计划有测试文件，也仍须核实新增覆盖、接口和改动行数。
 
 `check` 遇到已识别的阻碍（例如未绑定任务、工作流关闭、档位降低或待恢复收尾）退出 2。`explain` 成功生成说明时退出 0。解析或读取失败均退出 1。JSON 分列 `blockers`、`unknown`、`warnings` 和规范问题 `issues`。退出 0 不能证明已获审批、补丁已验证或可以提交。命令不执行收尾，也不更改 Git 或任务状态。
 
@@ -108,14 +90,13 @@ nonllis check omp --profile work --session "$SESSION_ID"
 ```sh
 nonllis context pi --phase start
 nonllis context codex --session "$THREAD_ID" --phase compact --json
-nonllis context omp --profile work --entry status
 ```
 
-默认预览新会话的普通输入，忽略共享镜像。传入宿主原始会话 ID 才会查对应窗口的指针。Pi 仅接受可原样用作标识的 ID。其他窗口仍可能列在 `Others`。阶段可选 `start`、`turn`（默认）、`compact`。Codex 的启动与压缩对应 SessionStart，普通输入对应 UserPromptSubmit。Pi 压缩后看下一轮状态，omp 每轮重建。
+默认预览新会话的普通输入，忽略共享镜像。传入宿主原始会话 ID 才会查对应窗口的指针。Pi 仅接受可原样用作标识的 ID。其他窗口仍可能列在 `Others`。阶段可选 `start`、`turn`（默认）、`compact`。Codex 的启动与压缩对应 SessionStart，普通输入对应 UserPromptSubmit。Pi 压缩后看下一轮状态。
 
 普通输入可用 `--entry start` 等短名查看无参数模板和实际附带的兼容章节。Pi 的 journal 是原生命令。输出区分系统段和入口正文，列出使用的规则文件、覆盖与追加项。JSON 的 `sources` 记录实际读取的工作流块文件和入口，`bytes` 汇总 `sections` 和入口正文的 UTF-8 字节，不计标签和外部提示。项目正文与绝对路径可能敏感，分享前先检查。预览无法获取运行中宿主的旧设置、用户历史、其他扩展或工具描述。
 
-工作流关闭或设置异常时不展开写入指引，保留项目约束和诊断。Pi 和 Codex 在项目外或关闭时仍可查看只读 `status` 模板。omp 关闭时只显示宿主的只读提示。绑定失败返回非零状态。Git 查询禁用索引刷新、外部过滤器和子模块目录递归，特殊仓库的脏文件数量可能与交互终端不同。检测到分离索引文件时，为保留时间戳，会跳过索引及差异查询并提示规范命中可能不完整。
+工作流关闭或设置异常时不展开写入指引，保留项目约束和诊断。Pi 和 Codex 在项目外或关闭时仍可查看只读 `status` 模板。绑定失败返回非零状态。Git 查询禁用索引刷新、外部过滤器和子模块目录递归，特殊仓库的脏文件数量可能与交互终端不同。检测到分离索引文件时，为保留时间戳，会跳过索引及差异查询并提示规范命中可能不完整。
 
 ### 预览项目知识草稿
 
@@ -140,7 +121,6 @@ nonllis context omp --profile work --entry status
 ```sh
 nonllis spec match pi --path src/checkout/order.ts --path "test/checkout/new case.ts"
 nonllis spec match codex --session "$THREAD_ID" --json
-nonllis spec match omp --profile work --session "$SESSION_ID" --path backend/src/new.ts
 ```
 
 未传会话只查显式路径。指定当前宿主的原始会话 ID 时，需要该会话已绑定有效任务。命令合并该任务 PRD 的计划、命令行补充路径和 Git 改动，JSON 的 `matches[].hits` 列出来源、原路径、命中规则及必要的成员内路径。不会打开待改文件或持久化参数。
@@ -153,7 +133,6 @@ nonllis spec match omp --profile work --session "$SESSION_ID" --path backend/src
 ```sh
 nonllis spec doctor pi
 nonllis spec doctor codex --path extensions/nonllis/session-line.ts --json
-nonllis spec doctor omp --profile work --session "$SESSION_ID"
 ```
 
 在已初始化的项目中运行。无路径时检查当前可见的规范索引是否存在、路由字段、已声明的行数上限和非通配规则的目标。未找到目标也可能是可选配置或尚未创建的文件，请核实再处理。检查结果供参考，成功完成查询时退出码为零。路径和会话约定同 `spec match`，诊断只查显式路径和会话计划，不自动合并工作区改动。
@@ -183,7 +162,7 @@ nonllis spec doctor omp --profile work --session "$SESSION_ID"
 
 每次只选一种。普通输入不自动选择。只有工作流开启、项目有效且设置正常时，才会在该轮追加建议。建议遵循用户的格式与授权，不会替你批准任务、切换角色或完成独立评审。宿主可能保留先前消息。Codex 优先保留项目快照，长度不足时省略建议。
 
-用 `nonllis context pi --guide research --json` 检查效果，宿主也可换成 `codex` 或 `omp`。仅普通输入支持 `--guide`，不能与 `--entry` 合用。实际加载时 `sources` 的 `guide` 项标明包内源文件和类型，其余情况可查看 `warnings`。
+用 `nonllis context pi --guide research --json` 检查效果，宿主也可换成 `codex`。仅普通输入支持 `--guide`，不能与 `--entry` 合用。实际加载时 `sources` 的 `guide` 项标明包内源文件和类型，其余情况可查看 `warnings`。
 
 ### 验证本次改动
 
@@ -191,7 +170,7 @@ nonllis spec doctor omp --profile work --session "$SESSION_ID"
 
 例如修复重复写入时，先让第一次操作在写入成功后丢失回执。重试同一请求，检查记录数和最终结果。报告实际运行的测试、改前和改后各写了几次，以及哪些条件还没验证。旧版不可得时保留这一缺口。完整校验与评审要求照常执行。
 
-需要独立评审时，把验收项、基点、具体补丁、相关依赖和测试结果一次交给评审员。部分暂存时要区分选中行和其他改动。同一文件的工作区内容不变，暂存内容也可能变化。收到回执和提交前都要核对，任何一项变化后均需复验和独立复审。Pi 与 Codex 由主会话核对身份与实际候选。omp 还会核对受管预览、验收资料及实际提交。`close` 会拒绝“测试通过，复审缺失”一类明确矛盾的结论。
+需要独立评审时，把验收项、基点、具体补丁、相关依赖和测试结果一次交给评审员。部分暂存时要区分选中行和其他改动。同一文件的工作区内容不变，暂存内容也可能变化。收到回执和提交前都要核对，任何一项变化后均需复验和独立复审。Pi 与 Codex 由主会话核对身份与实际候选。`close` 会拒绝“测试通过，复审缺失”一类明确矛盾的结论。
 
 ## 选择派发模式
 
@@ -246,7 +225,7 @@ nonllis submodel pi reset worker
 
 模型、思考等级都能单独设为 `auto`，每次由主 Agent 按任务风险、上下文和成本从宿主可用组合中选取。省略策略默认 `balanced`，`economy` 优先低开销，`quality` 优先可靠性。`--max-thinking inherit` 清除本层上限。完整重置同时清除策略。旧模型 ID 恰为 `auto` 时请在升级前改为无歧义的 ID。
 
-项目可在 `.nonllis/agents.json` 写入 `{"worker":{"pi":{"model":"auto","thinking":"auto","auto":{"strategy":"economy","maxThinking":"medium"}}}}`。共享自动字段对 OMP 不生效。更新项目配置后重新安装项目级 Codex 角色。
+项目可在 `.nonllis/agents.json` 写入 `{"worker":{"pi":{"model":"auto","thinking":"auto","auto":{"strategy":"economy","maxThinking":"medium"}}}}`。更新项目配置后重新安装项目级 Codex 角色。
 
 Pi 主会话用 `subagent_models list` 获取候选，通过 `acp_delegate.selection` 为自动字段提交具体 model、thinkingLevel 与简短理由（不传 auto 字面量）。Codex 通过角色描述和技能引导，须经用户明确授权且宿主允许覆盖，无法在宿主内强制执行策略。无合法组合或无法保证上限时停止派发。只有能保留约束时才回退宿主默认，并说明原因。选择结果不写回偏好，缺少宿主回执时标为未确认。
 
@@ -261,10 +240,10 @@ Pi 主会话用 `subagent_models list` 获取候选，通过 `acp_delegate.selec
 | 刷新已安装的集成 | `nonllis update all` |
 | 移除集成，保留偏好和项目 | `nonllis uninstall codex` |
 
-四个命令都需要明确指定 `codex`、`pi`、`omp` 或 `all`，都支持 `--dry-run`。双端操作先预检两端。执行中途失败时，用 `doctor` 分别检查，再重试未完成的部分。
+四个命令都需要明确指定 `codex`、`pi` 或 `all`，都支持 `--dry-run`。双端操作先预检两端。执行中途失败时，用 `doctor` 分别检查，再重试未完成的部分。
 
 - 升级 CLI 时，在原 npm 全局前缀下运行 `npm install -g nonllis@latest` 或离线安装新版 tgz。对已安装的宿主分别运行 `nonllis update <宿主>` 和 `nonllis doctor <宿主>`。`all` 只包含 Pi 和 Codex。`update` 只刷新已有集成，不下载新版 CLI。
-- 宿主会引用全局包里的 Pi 扩展和 Codex marketplace。移除 CLI 前，先对已安装的宿主分别运行 `nonllis uninstall <宿主>`。若用 `nonllis uninstall all` 卸载 Pi 和 Codex，已安装的 omp 仍需单独运行 `nonllis uninstall omp`。最后执行 `npm uninstall -g nonllis`。
+- 宿主会引用全局包里的 Pi 扩展和 Codex marketplace。移除 CLI 前，先对已安装的宿主分别运行 `nonllis uninstall <宿主>`。最后执行 `npm uninstall -g nonllis`。
 - 从旧解压目录切换时，先从原目录运行 `node install.mjs uninstall <宿主>` 解除旧注册，再使用新命令安装。检测到其他来源时不会自动接管。
 
 ## 构建与旧入口
@@ -293,7 +272,7 @@ Pi 把调度规则加入主会话系统提示和工具指引。Codex 在已初�
 
 主会话收到 `DONE` 后核对证据，收到 `PARTIAL` 后补齐缺口，遇到 `BLOCKED` 时核实阻塞，遇到 `NEEDS_DECISION` 时处理取舍。评审员完成检查后仍可判定验收不通过。
 
-Pi 和 Codex 的评审员默认首行用 `DONE PASS` 或 `DONE FAIL` 单独给出完成度和验收结论，后续列证据。缺关键证据时用 `BLOCKED 无法验证`。omp 受管评审只接受与任务、预览和宿主回执一致的 `DONE PASS` 以及核验依据。只有状态词或缺少独立身份与范围证据时，必需评审仍待完成。
+Pi 和 Codex 的评审员默认首行用 `DONE PASS` 或 `DONE FAIL` 单独给出完成度和验收结论，后续列证据。缺关键证据时用 `BLOCKED 无法验证`。只有状态词或缺少独立身份与范围证据时，必需评审仍待完成。
 
 在 Codex 对话中可输入以下内容。
 
@@ -324,21 +303,19 @@ Pi 1.9 在等待子代理收尾时没有提供可用的 RPC 中止信号。扩�
 
 ## 模型偏好
 
-可选的 `.nonllis/agents.json` 按字段覆盖角色。示例里的 Pi 和 omp 模型 ID 是占位值，需替换为本机可用值。配置只存标识和思考等级，不存凭据。
+可选的 `.nonllis/agents.json` 按字段覆盖角色。示例里的 Pi 模型 ID 是占位值，需替换为本机可用值。配置只存标识和思考等级，不存凭据。
 
 ```json
 {
   "reviewer": {
     "thinking": "high",
     "pi": { "model": "provider/model-id" },
-    "omp": { "model": "provider/model-id" },
     "codex": { "model": "gpt-6.2-sol" }
   }
 }
 ```
 
-- 项目偏好中宿主专属字段优先，其次共享字段。共享等级为 `minimal / low / medium / high / xhigh / max`。专属值应放进 `pi`、`omp` 或 `codex`，并核实所选模型支持。
-- omp 无项目偏好时沿用宿主路由。显式模型要求精确的 `provider/model-id`，由原生 `task.perCallModel` 和操作者授权控制。思考等级还受 `task.maxEffort`、`task.capEffortAtParent` 和模型能力限制。仅指定等级时核对原生继承结果，无法证明一致便拒绝派发。当前核验范围为 OpenAI Completions 请求，非 off 等级须能核对 `reasoning_effort`。通过 omp 自身调整全局设置，nonllis 不写 `modelRoles`，不提供 `submodel omp`。
+- 项目偏好中宿主专属字段优先，其次共享字段。共享等级为 `minimal / low / medium / high / xhigh / max`。专属值应放进 `pi` 或 `codex`，并核实所选模型支持。
 - Pi 在派发时重读配置。沿用 `.pi/agents/`、用户角色目录和内置模板，`/submodel` 显示生效文件。显式派发参数按 Pi 规则优先。内置角色默认思考等级为 max。
 - Pi 首次通过 `/submodel` 或 `nonllis submodel pi` 设置内置角色时，用户文件的正文只保存 `<!-- nonllis:use-builtin -->`。保留这一行即可随包更新角色描述、正文和守则，模型与思考等级仍取自配置。要定制提示词，把标记换成自己的正文。旧文件不会自动改写。要让旧副本跟随更新，先备份并核对定制内容，再仅将头部结束线下方的正文替换为这行标记。
 - Codex 项目级解析在上述项目偏好之后，按字段回退到 `.codex/acp-delegate.json`、本机 `$CODEX_HOME/acp-delegate.json`（默认 `~/.codex/acp-delegate.json`）及宿主默认。用户级只读本机偏好和宿主默认。更改共享设置、本机偏好或用户级 Skill 安装状态后，对已有项目重新运行 `node install.mjs codex --project /path/to/project`，再新开会话。项目生成物可能含本机模型选择，跨设备只同步共享配置即可。

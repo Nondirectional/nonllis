@@ -78,7 +78,8 @@ it.skipIf(!existsSync(archive))("离线全局安装，从项目目录调用，�
   expect(run(bin, ["--help"])).toContain("submodel");
   const lock = JSON.parse(read(join(root, "package-lock.json")));
   expect([lock.version, lock.packages[""].version]).toEqual([version, version]);
-  expect(JSON.parse(read(join(pkg, "dist/omp/nonllis/package.json"))).version).toBe(version);
+  expect(existsSync(join(pkg, "dist/omp"))).toBe(false);
+  run(bin, ["install", "omp", "--dry-run"], 1);
 
   // Codex 从带版本号的缓存目录启动 MCP。只核对插件清单会漏掉旧版入口或服务端版本。
   const plugin = join(home, ".codex/plugins/cache/nonllis-local/nonllis", version);
@@ -105,7 +106,7 @@ it.skipIf(!existsSync(archive))("离线全局安装，从项目目录调用，�
   expect(existsSync(join(cwd, ".nonllis"))).toBe(false);
   expect(run(bin, ["init"])).toContain("创建");
   expect(run(bin, ["init"])).toContain("跳过");
-  for (const host of ["pi", "codex", "omp"]) {
+  for (const host of ["pi", "codex"]) {
     const report = JSON.parse(run(bin, ["spec", "doctor", host, "--path", "new.ts", "--json"]));
     expect(report.issues).toContainEqual({ kind: "uncovered", path: "new.ts" });
     const result = JSON.parse(run(bin, ["context", host, "--entry", "status", "--json"]));
@@ -120,7 +121,7 @@ it.skipIf(!existsSync(archive))("离线全局安装，从项目目录调用，�
     expect(Object.values(result.sections).join("")).toContain("Status: no_task");
   }
   writeFileSync(join(cwd, ".nonllis/spec/entry.md"), "---\napplies-to:\n  - src/**/*.ts\nread-when: check\n---\n");
-  for (const host of ["pi", "codex", "omp"]) {
+  for (const host of ["pi", "codex"]) {
     const result = JSON.parse(run(bin, ["spec", "match", host, "--path", "src/api.ts", "--json"]));
     expect(result.matches).toEqual([{ file: ".nonllis/spec/entry.md", hits: [
       { path: "src/api.ts", source: "planned", kind: "glob", rule: "src/**/*.ts" },

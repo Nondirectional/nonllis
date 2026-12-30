@@ -13,14 +13,7 @@ export const skillReferences = [
   "skills/nonllis-check/references/write-guide.md",
 ];
 
-export const ompFiles = [
-  "package.json", "LICENSE", "dist/omp.mjs", "workflow.md", "workflow-solo.md",
-  ...roleNames.map(name => "agents/nonllis_" + name + ".md"), "references/interaction.md",
-  ...entries.map(piSource).filter(Boolean), ...skillReferences, ...templates,
-];
-
 export const releaseFiles = [
-  ...ompFiles.map(path => "dist/omp/nonllis/" + path),
   "dist/cli.mjs", "install.mjs", "package.json", "LICENSE", "README.md", "workflow.md", "workflow-solo.md",
   "agents/_shared/subagent-conduct.md", ...roleNames.map(name => "agents/" + name + ".md"),
   "delegate/models.mjs", "delegate/skills.mjs", "delegate/guides.mjs", "delegate/context.ts", "delegate/guidance.ts", "delegate/toggle.ts", "cli/home.ts",

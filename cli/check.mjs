@@ -36,10 +36,9 @@ function plannedReview(scope, paths, resolver, caps, tier, blockers) {
   if (caps.delegation === 'off') {
     result.kind = 'self';
     result.reasons.unshift('明确关闭派发，须逐行自检并全量验证');
-  } else if (caps.host === 'omp' || tier === 'large' || result.reasons.length) {
+  } else if (tier === 'large' || result.reasons.length) {
     result.kind = 'independent';
     if (tier === 'large') result.reasons.unshift('large 必须独立评审');
-    if (caps.host === 'omp') result.reasons.unshift('omp 每笔正式工作提交须由 nonllis_reviewer 独立评审');
   } else if (tier === 'trivial') {
     result.kind = 'self';
     result.reasons.push('trivial 在未越界时逐行自检并全量验证');
@@ -65,15 +64,14 @@ export async function precheck(root, cmd, cwd, env) {
     if (binding.ws.isWorktree || binding.ws.checkoutRoot !== binding.ws.repoRoot) blockers.push('请合入主检出后回主检出收尾。');
     if (localStat(binding.ws.repoRoot, PENDING)) blockers.push('收尾可能中断，保留现场，回主检出核实原会话与参数后恢复 close。');
   }
-  if (!inspected || binding.repair) {
-    blockers.push(binding.repair || '未找到项目，请从已初始化的项目目录查询。');
+  if (!inspected) {
+    blockers.push('未找到项目，请从已初始化的项目目录查询。');
     return result;
   }
   const { ws, active, guard, view } = inspected;
   const scope = active ?? { root: ws.checkoutRoot, line: ws.line, repos: ws.repos };
   const stamp = checkoutStamp(scope.root, scope.repos);
   if (scope.root !== ws.checkoutRoot) blockers.push('任务位于关联检出，请先合入主检出。');
-  if (host === 'omp' && binding.cwd !== ws.checkoutRoot) blockers.push('omp 需要在检出根目录执行收尾。');
   // 任务树可能只包含部分仓库。正式收尾还须核对常驻检出的全部成员。
   const members = (scope.repos ?? []).map(({ id, root, fallback }) => ({ id, root, fallback }));
   for (const repo of ws.repos ?? []) {

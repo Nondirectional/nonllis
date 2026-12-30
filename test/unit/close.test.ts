@@ -4,10 +4,11 @@
  */
 
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { existsSync, readdirSync, readlinkSync, symlinkSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync, readdirSync, readlinkSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { localDate } from "../../extensions/nonllis/tasks.ts";
 import { runClose } from "../../extensions/nonllis/close.ts";
+import { digest } from "../../extensions/nonllis/close-files.ts";
 import { fallbackWorkspace } from "../../extensions/nonllis/workspace.ts";
 import { createStartedTask, makeCloseRepo, type CloseParams, type CloseTool } from "../fixtures/close.ts";
 
@@ -394,28 +395,16 @@ describe("nonllis_task close 写前拒绝", () => {
   });
 });
 
-it("选择性收尾拒绝在宿主核验后换到未评审的 HEAD", async () => {
+it("历史 OMP 选择性收尾保留现场并拒绝由新宿主续接", async () => {
   const fx = repo();
   const { name, oid } = await ready(fx);
-  fx.commit("chore: concurrent dependency", ["dependency.txt"]);
-  const result = await runClose({ ...params(name, oid) }, fallbackWorkspace(fx.root, "close-test"),
-    fx.exec, "review", undefined, { head: oid, branch: "main", preview: () => "unexpected" });
-  expect(result.ok ? result.text : result.error).toContain("Verified close base changed");
+  const path = join(fx.root, ".nonllis/RUNTIME/close-pending.json");
+  mkdirSync(join(fx.root, ".nonllis/RUNTIME"), { recursive: true });
+  const data = { selective: true, name };
+  const previous = JSON.stringify({ checksum: digest(JSON.stringify(data)), data });
+  writeFileSync(path, previous);
+  const result = await runClose({ ...params(name, oid) }, fallbackWorkspace(fx.root, "close-test"), fx.exec, "review");
+  expect(result.ok ? result.text : result.error).toContain("retired OMP host");
+  expect(readFileSync(path, "utf8")).toBe(previous);
   expect(existsSync(join(fx.root, ".nonllis/tasks", name))).toBe(true);
-  expect(existsSync(join(fx.root, ".nonllis/RUNTIME/close-pending.json"))).toBe(false);
-});
-
-it("选择性草稿的路径限制在保存恢复计划之前检查", async () => {
-  const fx = repo();
-  const { name } = await ready(fx);
-  const oid = fx.commit("chore: add notes", [`.nonllis/tasks/${name}/review notes.md`]);
-  const work = fx.git(["rev-parse", "HEAD^"]);
-  const result = await runClose({ ...params(name, work) }, fallbackWorkspace(fx.root, "close-test"),
-    fx.exec, "review", undefined, { head: oid, branch: "main", preview({ paths }) {
-      if (paths.some(path => path.includes(" "))) throw Error("Unsafe draft selector");
-      return "";
-    } });
-  expect(result.ok ? result.text : result.error).toContain("Unsafe draft selector");
-  expect(existsSync(join(fx.root, ".nonllis/tasks", name))).toBe(true);
-  expect(existsSync(join(fx.root, ".nonllis/RUNTIME/close-pending.json"))).toBe(false);
 });
